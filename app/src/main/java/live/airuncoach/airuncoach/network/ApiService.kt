@@ -488,7 +488,8 @@ interface ApiService {
         @Query("goalType") goalType: String,
         @Query("goalId") goalId: String? = null,
         @Query("firstSessionStart") firstSessionStart: String = "tomorrow",
-        @Query("tz") tz: String = java.util.TimeZone.getDefault().id
+        @Query("tz") tz: String = java.util.TimeZone.getDefault().id,
+        @Query("targetDate") targetDate: String? = null
     ): live.airuncoach.airuncoach.network.model.PlanGoalMatchResponse
 
     @GET("/api/training-plans/jobs/{jobId}")

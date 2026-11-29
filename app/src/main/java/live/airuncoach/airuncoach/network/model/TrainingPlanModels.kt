@@ -27,7 +27,7 @@ data class InjuryRequest(
 
 /** POST /api/training-plans/generate */
 data class GeneratePlanRequest(
-    @SerializedName("goalType") val goalType: String,       // "5k","10k","half_marathon","marathon","custom"
+    @SerializedName("goalType") val goalType: String,       // "5k","10k","half_marathon","marathon","custom", or a no-distance type (WELLBEING_PLAN_TYPES)
     @SerializedName("targetDistance") val targetDistance: Double, // km
     @SerializedName("targetTime") val targetTime: Int?,     // seconds
     @SerializedName("targetDate") val targetDate: String?,  // ISO
@@ -35,6 +35,7 @@ data class GeneratePlanRequest(
     @SerializedName("experienceLevel") val experienceLevel: String, // beginner/intermediate/advanced
     @SerializedName("daysPerWeek") val daysPerWeek: Int = 4,
     @SerializedName("goalId") val goalId: String? = null,   // optionally link to a Goal
+    @SerializedName("planGoal") val planGoal: PlanGoalRequest? = null, // no goal yet: the server saves this one
     @SerializedName("firstSessionStart") val firstSessionStart: String = "flexible", // "today" | "tomorrow" | "flexible"
     @SerializedName("regularSessions") val regularSessions: List<RegularSessionRequest> = emptyList(),
     // User demographics for AI to calculate BMI, fitness level, health metrics
@@ -73,7 +74,9 @@ data class PlanGoalMatchResponse(
     @SerializedName("raceTooFar") val raceTooFar: Boolean = false,
     /** Weeks to the race however far out it is. */
     @SerializedName("weeksToRace") val weeksToRace: Int? = null,
-    @SerializedName("maxRaceWeeks") val maxRaceWeeks: Int = 20
+    @SerializedName("maxRaceWeeks") val maxRaceWeeks: Int = 20,
+    /** Weeks to the target date sent in the query (no saved goal yet). */
+    @SerializedName("targetDateWeeks") val targetDateWeeks: Int? = null
 )
 
 data class PlanGoalMatchGoal(
@@ -84,7 +87,29 @@ data class PlanGoalMatchGoal(
     @SerializedName("distanceTarget") val distanceTarget: String? = null,
     @SerializedName("timeTargetSeconds") val timeTargetSeconds: Int? = null,
     /** yyyy-MM-dd, only when the race is still ahead. */
-    @SerializedName("targetDate") val targetDate: String? = null
+    @SerializedName("targetDate") val targetDate: String? = null,
+    /** EVENT | DISTANCE_TIME | HEALTH_WELLBEING | CONSISTENCY */
+    @SerializedName("type") val type: String? = null,
+    @SerializedName("healthTarget") val healthTarget: String? = null
+)
+
+/**
+ * The goal the server saves with a plan made without one (POST generate `planGoal`): the
+ * plan screen's answers to the Create Goal questions, minus the title.
+ */
+data class PlanGoalRequest(
+    @SerializedName("type") val type: String,               // EVENT | DISTANCE_TIME | HEALTH_WELLBEING | CONSISTENCY
+    @SerializedName("targetDate") val targetDate: String? = null, // yyyy-MM-dd
+    @SerializedName("healthTarget") val healthTarget: String? = null,
+    @SerializedName("startingWeightKg") val startingWeightKg: Double? = null,
+    @SerializedName("targetWeightKg") val targetWeightKg: Double? = null,
+    @SerializedName("weeklyRunTarget") val weeklyRunTarget: Int? = null,
+    @SerializedName("eventName") val eventName: String? = null,
+    @SerializedName("eventLocation") val eventLocation: String? = null,
+    @SerializedName("injuryBodyPart") val injuryBodyPart: String? = null,
+    @SerializedName("injuryDate") val injuryDate: String? = null,
+    @SerializedName("injurySeverity") val injurySeverity: String? = null,
+    @SerializedName("injuryNotes") val injuryNotes: String? = null
 )
 
 /** Response from generate: planId when built straight away (older servers), jobId when building in the background. */

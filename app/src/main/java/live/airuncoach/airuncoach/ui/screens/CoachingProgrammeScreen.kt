@@ -1599,10 +1599,23 @@ fun formatGoalType(goalType: String): String = when (goalType) {
     "half_marathon" -> "Half Marathon Plan"
     "marathon" -> "Marathon Plan"
     "ultra" -> "Ultra Marathon Plan"
+    "lose_weight" -> "Weight Loss Plan"
+    "general_fitness" -> "Fitness Plan"
+    "build_endurance" -> "Endurance Plan"
+    "injury_comeback" -> "Injury Recovery Plan"
+    "consistency" -> "Consistency Plan"
     else -> "${goalType.replace("_", " ").replaceFirstChar { it.uppercase() }} Plan"
 }
 
 fun formatGoalWithTime(goalType: String, targetDistance: Double?, targetTimeSeconds: Int?): String {
+    // Health / consistency plans have no distance or time (server/plan-wellbeing.ts).
+    when (goalType) {
+        "lose_weight" -> return "Goal: lose weight"
+        "general_fitness" -> return "Goal: improve fitness"
+        "build_endurance" -> return "Goal: improve endurance"
+        "injury_comeback" -> return "Goal: return safely from injury"
+        "consistency" -> return "Goal: run consistently"
+    }
     val distance = when (goalType) {
         "5k" -> "5km"
         "10k" -> "10km"
@@ -1730,6 +1743,10 @@ fun AiPlanSummary(details: TrainingPlanDetails) {
             Text("Your Focus", style = AppTextStyles.h4.copy(fontWeight = FontWeight.Bold), color = Colors.textPrimary)
             Spacer(modifier = Modifier.height(Spacing.sm))
             Text(
+                if (details.plan.goalType in live.airuncoach.airuncoach.viewmodel.WELLBEING_PLAN_TYPES)
+                    "This plan builds your fitness step by step with mostly easy, comfortable sessions, " +
+                    "so moving regularly becomes a habit you can keep."
+                else
                 "This plan will build your aerobic base through consistent Zone 2 running, " +
                 "develop your speed and power with targeted intensity sessions, " +
                 "and prepare you to achieve your ${formatGoalType(details.plan.goalType).lowercase()} goal.",

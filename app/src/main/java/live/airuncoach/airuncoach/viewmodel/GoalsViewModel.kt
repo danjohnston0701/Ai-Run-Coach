@@ -264,7 +264,14 @@ class GoalsViewModel(
         distanceTarget: String?,
         timeTargetSeconds: Int?,
         healthTarget: String?,
-        weeklyRunTarget: Int?
+        weeklyRunTarget: Int?,
+        targetWeightKg: Double? = null,
+        startingWeightKg: Double? = null,
+        injuryBodyPart: String? = null,
+        injuryDate: String? = null,
+        injurySeverity: String? = null,
+        injuryNotes: String? = null,
+        injurySide: String? = null
     ) {
         viewModelScope.launch {
             try {
@@ -280,7 +287,14 @@ class GoalsViewModel(
                     distanceTarget = distanceTarget,
                     timeTargetSeconds = timeTargetSeconds,
                     healthTarget = healthTarget,
-                    weeklyRunTarget = weeklyRunTarget
+                    weeklyRunTarget = weeklyRunTarget,
+                    targetWeightKg = targetWeightKg,
+                    startingWeightKg = startingWeightKg,
+                    injuryBodyPart = injuryBodyPart,
+                    injuryDate = injuryDate,
+                    injurySeverity = injurySeverity,
+                    injuryNotes = injuryNotes,
+                    injurySide = injurySide
                 )
 
                 apiService.updateGoal(goalId, request)

@@ -60,6 +60,16 @@ fun EditGoalScreen(
     // Health & Wellbeing fields
     var selectedHealthTarget by remember { mutableStateOf(goal.healthTarget ?: "") }
     var customHealthGoal by remember { mutableStateOf("") }
+    // Lose weight: shown in the runner's unit, sent as kg.
+    val editPrefs = LocalContext.current.getSharedPreferences("user_prefs", android.content.Context.MODE_PRIVATE)
+    var weightUnit by remember { mutableStateOf(live.airuncoach.airuncoach.utils.WeightUnits.load(editPrefs, null)) }
+    var startingWeightText by remember { mutableStateOf(live.airuncoach.airuncoach.utils.WeightUnits.format(goal.startingWeightKg, weightUnit)) }
+    var targetWeightText by remember { mutableStateOf(live.airuncoach.airuncoach.utils.WeightUnits.format(goal.targetWeightKg, weightUnit)) }
+    // Injury Recovery: kept and editable (the server clears any field it isn't sent).
+    var injuryBodyPart by remember { mutableStateOf(goal.injuryBodyPart ?: "") }
+    var injuryDate by remember { mutableStateOf(goal.injuryDate ?: "") }
+    var injurySeverity by remember { mutableStateOf(goal.injurySeverity ?: "") }
+    var injuryNotes by remember { mutableStateOf(goal.injuryNotes ?: "") }
     
     // Consistency fields
     var weeklyRunTarget by remember { mutableStateOf(goal.weeklyRunTarget?.toString() ?: "") }
@@ -107,6 +117,8 @@ fun EditGoalScreen(
     val handleUpdateGoal: () -> Unit = {
         if (goalTitle.isBlank()) {
             showError = "Please enter a goal title"
+        } else if (selectedType == GoalType.HEALTH_WELLBEING && selectedHealthTarget == "Injury Recovery" && injuryBodyPart.isBlank()) {
+            showError = "Please select or enter the injured body part"
         } else {
             // Calculate time target in seconds
             val timeTargetSeconds = if (timeHours.isNotBlank() || timeMinutes.isNotBlank() || timeSeconds.isNotBlank()) {
@@ -137,7 +149,14 @@ fun EditGoalScreen(
                     distanceTarget = finalDistanceTarget,
                     timeTargetSeconds = timeTargetSeconds,
                     healthTarget = finalHealthTarget,
-                    weeklyRunTarget = finalWeeklyTarget
+                    weeklyRunTarget = finalWeeklyTarget,
+                    targetWeightKg = if (finalHealthTarget == "Lose weight") live.airuncoach.airuncoach.utils.WeightUnits.toKg(targetWeightText, weightUnit) else null,
+                    startingWeightKg = if (finalHealthTarget == "Lose weight") live.airuncoach.airuncoach.utils.WeightUnits.toKg(startingWeightText, weightUnit) else null,
+                    injuryBodyPart = if (finalHealthTarget == "Injury Recovery") injuryBodyPart.ifBlank { null } else null,
+                    injuryDate = if (finalHealthTarget == "Injury Recovery") injuryDate.ifBlank { null } else null,
+                    injurySeverity = if (finalHealthTarget == "Injury Recovery") injurySeverity.ifBlank { null } else null,
+                    injuryNotes = if (finalHealthTarget == "Injury Recovery") injuryNotes.ifBlank { null } else null,
+                    injurySide = null
                 )
             }
         }
@@ -297,10 +316,38 @@ fun EditGoalScreen(
                             HealthTargetSection(
                                 selectedTarget = selectedHealthTarget,
                                 customGoal = customHealthGoal,
-                                onTargetSelected = { selectedHealthTarget = it },
-                                onCustomGoalChange = { customHealthGoal = it }
+                                onTargetSelected = { selectedHealthTarget = it; customHealthGoal = "" },
+                                onCustomGoalChange = { customHealthGoal = it; selectedHealthTarget = "" }
                             )
                             Spacer(modifier = Modifier.height(Spacing.md))
+                        }
+                        if (selectedHealthTarget == "Lose weight") {
+                            item {
+                                WeightTargetSection(
+                                    startingWeight = startingWeightText,
+                                    targetWeight = targetWeightText,
+                                    unit = weightUnit,
+                                    onUnitChange = { unit ->
+                                        startingWeightText = live.airuncoach.airuncoach.utils.WeightUnits.convertText(startingWeightText, weightUnit, unit)
+                                        targetWeightText = live.airuncoach.airuncoach.utils.WeightUnits.convertText(targetWeightText, weightUnit, unit)
+                                        weightUnit = unit
+                                        live.airuncoach.airuncoach.utils.WeightUnits.save(editPrefs, unit)
+                                    },
+                                    onStartingWeightChange = { startingWeightText = it },
+                                    onTargetWeightChange = { targetWeightText = it }
+                                )
+                                Spacer(modifier = Modifier.height(Spacing.md))
+                            }
+                        }
+                        if (selectedHealthTarget == "Injury Recovery") {
+                            item {
+                                InjuryRecoverySection(
+                                    bodyPart = injuryBodyPart, date = injuryDate, severity = injurySeverity, notes = injuryNotes,
+                                    onBodyPartChange = { injuryBodyPart = it }, onDateChange = { injuryDate = it },
+                                    onSeverityChange = { injurySeverity = it }, onNotesChange = { injuryNotes = it }
+                                )
+                                Spacer(modifier = Modifier.height(Spacing.md))
+                            }
                         }
                     }
                     GoalType.CONSISTENCY -> {

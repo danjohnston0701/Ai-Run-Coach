@@ -120,7 +120,8 @@ import { resolveGarminUser, resolveGarminUserByActivity } from "./garmin-user-re
 import { normalizeSeriesFields, RECORDING_SOURCES, NON_PLAN_WORKOUT_TYPES, parseWeightKg, localDateTime, defaultRunName, upgradedSessionName } from "./utils/run-derivation";
 import { firstNameOf } from "./utils/first-name";
 import { parseGoalDate } from "./utils/parse-goal-date";
-import { findGoalForPlan, MAX_RACE_PLAN_WEEKS } from "./plan-goal-match";
+import { findGoalForPlan, MAX_RACE_PLAN_WEEKS, weeksToRace } from "./plan-goal-match";
+import { isWellbeingPlanType, standardDistanceKm, planTypeForHealthTarget, wellbeingGoalTitle } from "./plan-wellbeing";
 import { recordHeartRateDeviceReported } from "./hr-source";
 import { saneWatchElevation } from "./utils/watch-elevation";
 import { capForNewPlan, isWorkoutLocked, lockedWorkoutIdsForPlan, activePlanCap, PLAN_SESSION_LOCKED, TRIAL_PLAN_SESSION_CAP } from "./plan-trial-cap";
@@ -17123,7 +17124,14 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const tz = req.query.tz ? String(req.query.tz) : null;
       const firstSessionStart = req.query.firstSessionStart ? String(req.query.firstSessionStart) : "tomorrow";
       const match = await findGoalForPlan(req.user!.userId, goalType, goalId, tz, firstSessionStart);
+      // A target date picked on the plan screen (no saved goal yet): the weeks it gives, counted
+      // the way the plan lays weeks out. Null when it isn't after the first session day.
+      const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.targetDate ?? ""));
+      const targetDateWeeks = dateMatch
+        ? weeksToRace(new Date(Date.UTC(+dateMatch[1], +dateMatch[2] - 1, +dateMatch[3])), tz, firstSessionStart)
+        : null;
       res.json({
+        targetDateWeeks,
         goal: match ? {
           id: match.goal.id,
           title: match.goal.title,
@@ -17132,6 +17140,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           distanceTarget: match.goal.distanceTarget ?? null,
           timeTargetSeconds: match.goal.timeTargetSeconds ?? null,
           targetDate: match.raceDate ? match.raceDate.toISOString().slice(0, 10) : null,
+          type: match.goal.type ?? null,
+          healthTarget: match.goal.healthTarget ?? null,
         } : null,
         raceWeeks: match?.raceWeeks ?? null,
         raceTooFar: match?.raceTooFar ?? false,
@@ -17146,6 +17156,16 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
 
   app.post("/api/training-plans/generate", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     let keepLock = false; // a background job releases the lock itself when it finishes
+    // A goal saved for this plan (health / consistency plans) is removed if no plan comes of it.
+    let createdGoalId: string | null = null;
+    let planBuilt = false;
+    const dropCreatedGoal = async () => {
+      if (!createdGoalId || planBuilt) return;
+      const id = createdGoalId;
+      createdGoalId = null;
+      await db.delete(goals).where(eq(goals.id, id))
+        .catch((e: any) => console.warn(`[Training Plan] Could not remove goal ${id}:`, e?.message ?? e));
+    };
     try {
       const userId = req.user!.userId;
       let {
@@ -17232,7 +17252,22 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
 
       planGenerationInProgress.add(userId);
 
-      if (!goalType || !targetDistance) {
+      // Health & wellbeing / consistency plans have no distance or target time (plan-wellbeing.ts).
+      const wellbeingPlan = isWellbeingPlanType(goalType);
+      if (wellbeingPlan) {
+        targetDistance = null;
+        targetTime = undefined;
+      } else {
+        // The standard types fix the distance: Android sent 5 km for every 10K plan made by
+        // tapping the 10K tile (GeneratePlanViewModel never updated it, fixed 2026-11-30).
+        const standardKm = standardDistanceKm(String(goalType));
+        if (standardKm != null && Number(targetDistance) !== standardKm) {
+          console.log(`[Training Plan] ${goalType} plan sent targetDistance=${targetDistance}: using ${standardKm} km`);
+          targetDistance = standardKm;
+        }
+      }
+
+      if (!goalType || (!wellbeingPlan && !targetDistance)) {
         return res.status(400).json({ error: "goalType and targetDistance are required" });
       }
 
@@ -17240,13 +17275,71 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // The app's goalId when it sent one, else the runner's active goal of the same distance.
       // A goal with a race date sets the plan length so it ends on race day; its target time
       // fills in when the app sent none. The goal's event name and notes reach the prompt via goalId.
-      const goalMatch = await findGoalForPlan(userId, goalType, requestedGoalId, userTimezone, firstSessionStart)
+      let goalMatch = await findGoalForPlan(userId, goalType, requestedGoalId, userTimezone, firstSessionStart)
         .catch((err: any) => { console.warn(`[Training Plan] Goal match failed:`, err?.message ?? err); return null; });
-      const goalId = goalMatch?.goal.id ?? requestedGoalId;
+      // A plan made without a goal saves the goal the plan screen asked about (the same choices
+      // as Create Goal, but no title: it's named from the target), so the Goals screen tracks it
+      // and later blocks can read it. Removed again if the plan isn't built. Only when the
+      // runner has no matching goal already (that one is used instead).
+      const planGoal = req.body.planGoal;
+      if (!goalMatch && !requestedGoalId && planGoal && typeof planGoal === "object") {
+        const text = (v: any, n: number) => (String(v ?? "").trim().slice(0, n) || null);
+        const kg = (v: any) => { const n = Number(v); return n >= 20 && n <= 350 ? n : null; };
+        const goalDate = (() => {
+          const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(planGoal.targetDate ?? ""));
+          return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+        })();
+        let values: typeof goals.$inferInsert;
+        if (wellbeingPlan) {
+          const isConsistency = goalType === "consistency";
+          const healthTarget = isConsistency ? null : text(planGoal.healthTarget, 120);
+          const weeklyRunTarget = Number(planGoal.weeklyRunTarget) > 0 ? Math.min(14, Math.round(Number(planGoal.weeklyRunTarget))) : null;
+          const injuryRecovery = !isConsistency && planTypeForHealthTarget(healthTarget) === "injury_comeback";
+          values = {
+            userId,
+            type: isConsistency ? "CONSISTENCY" : "HEALTH_WELLBEING",
+            title: wellbeingGoalTitle(goalType, healthTarget, weeklyRunTarget),
+            healthTarget,
+            weeklyRunTarget,
+            targetWeightKg: goalType === "lose_weight" ? kg(planGoal.targetWeightKg) : null,
+            startingWeightKg: goalType === "lose_weight" ? kg(planGoal.startingWeightKg) : null,
+            injuryBodyPart: injuryRecovery ? text(planGoal.injuryBodyPart, 40) : null,
+            injuryDate: injuryRecovery ? text(planGoal.injuryDate, 20) : null,
+            injurySeverity: injuryRecovery ? text(planGoal.injurySeverity, 20) : null,
+            injuryNotes: injuryRecovery ? text(planGoal.injuryNotes, 1000) : null,
+          };
+        } else {
+          const distanceLabel: Record<string, string> = { "5k": "5K", "10k": "10K", half_marathon: "Half Marathon", marathon: "Marathon", ultra: "Ultra Marathon" };
+          const km = Number(targetDistance);
+          const distanceTarget = distanceLabel[String(goalType)] ?? (km > 0 ? `${Math.round(km * 10) / 10} km` : null);
+          const eventName = text(planGoal.eventName, 120);
+          const secs = Number(targetTime) > 0 ? Math.round(Number(targetTime)) : null;
+          const fmt = (t: number) => `${Math.floor(t / 3600) ? `${Math.floor(t / 3600)}:` : ""}${String(Math.floor((t % 3600) / 60)).padStart(Math.floor(t / 3600) ? 2 : 1, "0")}:${String(t % 60).padStart(2, "0")}`;
+          values = {
+            userId,
+            type: String(planGoal.type).toUpperCase() === "EVENT" ? "EVENT" : "DISTANCE_TIME",
+            title: eventName ?? `${distanceTarget ?? "Distance"}${secs ? ` in ${fmt(secs)}` : ""}`,
+            distanceTarget,
+            timeTargetSeconds: secs,
+            eventName,
+            eventLocation: text(planGoal.eventLocation, 120),
+          };
+        }
+        const [created] = await db.insert(goals).values({
+          ...values,
+          status: "active",
+          targetDate: goalDate,
+          notes: text(planGoal.notes, 1000),
+        }).returning();
+        createdGoalId = created.id;
+        console.log(`[Training Plan] Created ${created.type} goal ${created.id} ("${created.title}") for a ${goalType} plan`);
+        goalMatch = await findGoalForPlan(userId, goalType, created.id, userTimezone, firstSessionStart).catch(() => null);
+      }
+      const goalId = goalMatch?.goal.id ?? createdGoalId ?? requestedGoalId;
       if (goalMatch && !requestedGoalId) {
         console.log(`[Training Plan] Matched ${goalType} plan to goal ${goalMatch.goal.id} ("${goalMatch.goal.title}")`);
       }
-      if (goalMatch?.raceDate && goalMatch.raceWeeks) {
+      if (goalMatch?.raceDate && goalMatch.raceWeeks && !(wellbeingPlan && goalMatch.raceWeeks < 2)) {
         if (Number(durationWeeks) !== goalMatch.raceWeeks) {
           console.log(`[Training Plan] Race ${goalMatch.raceDate.toISOString().slice(0, 10)}: ${goalMatch.raceWeeks} weeks (app asked for ${durationWeeks ?? "none"})`);
         }
@@ -17257,7 +17350,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       }
       // The goal's target time only when the plan runs to that race (or the goal has no date):
       // a time for a race months beyond this plan would set paces it isn't building to.
-      if (!(Number(targetTime) > 0) && goalMatch?.goal.timeTargetSeconds && !goalMatch.raceTooFar) {
+      if (!wellbeingPlan && !(Number(targetTime) > 0) && goalMatch?.goal.timeTargetSeconds && !goalMatch.raceTooFar) {
         targetTime = goalMatch.goal.timeTargetSeconds;
       }
 
@@ -17340,7 +17433,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const planId = await generateTrainingPlan(
           userId,
           goalType,
-          safeTargetDistance ?? targetDistance,
+          safeTargetDistance ?? (wellbeingPlan ? 0 : targetDistance),
           safeTargetTime,
           parsedTargetDate,
           experienceLevel || "intermediate",
@@ -17361,6 +17454,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           // Free trial: only the first sessions are generated and unlocked (plan-trial-cap.ts)
           await capForNewPlan(userId),
         );
+        planBuilt = true;
 
         // Link plan to goal if goalId was provided
         if (goalId) {
@@ -17405,6 +17499,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
               errorMessage: err?.message ?? String(err), platform: clientPlatform(req), details: { jobId, background: true } });
             await failPlanJob(jobId, "We couldn't build your plan this time. Please try again.", "PLAN_GENERATION_FAILED")
               .catch(e => console.error(`[Training Plan] Could not mark job ${jobId} failed:`, e));
+            await dropCreatedGoal();
           } finally {
             planGenerationInProgress.delete(userId);
           }
@@ -17422,7 +17517,10 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       res.status(500).json({ error: error.message || "Failed to generate training plan" });
     } finally {
       // Always release the lock so the user can try again if something fails
-      if (!keepLock) planGenerationInProgress.delete(req.user!.userId);
+      if (!keepLock) {
+        planGenerationInProgress.delete(req.user!.userId);
+        await dropCreatedGoal();
+      }
     }
   });
   

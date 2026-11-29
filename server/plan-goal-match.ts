@@ -14,6 +14,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { goals, trainingPlans } from "@shared/schema";
+import { isWellbeingPlanType, wellbeingPlanTypeForGoal } from "./plan-wellbeing";
 
 /** A race this many weeks out or fewer sets the plan length (the apps' longest plan); further
  *  out, the race is a long-term goal and the runner's chosen length stands. */
@@ -114,10 +115,13 @@ export async function findGoalForPlan(
   const active = await db.select().from(goals)
     .where(and(eq(goals.userId, userId), eq(goals.status, "active")))
     .orderBy(desc(goals.createdAt));
-  // Only a goal this plan is relevant to: the same distance, and not a race that's already been.
+  // Only a goal this plan is relevant to: the same distance (or, for a health / consistency
+  // plan, the same kind of goal: plan-wellbeing.ts), and not one whose date has passed.
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+  const wellbeing = isWellbeingPlanType(goalType);
   const sameDistance = active.filter(g =>
-    planGoalTypeForGoal(g) === goalType && !(g.targetDate && new Date(g.targetDate).getTime() < today.getTime()));
+    (wellbeing ? wellbeingPlanTypeForGoal(g) === goalType : planGoalTypeForGoal(g) === goalType) &&
+    !(g.targetDate && new Date(g.targetDate).getTime() < today.getTime()));
   if (sameDistance.length === 0) return null;
 
   // A goal already linked to a plan that's still active belongs to that plan.
