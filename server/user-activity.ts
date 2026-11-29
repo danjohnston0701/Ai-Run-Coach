@@ -90,6 +90,9 @@ const RULES: Rule[] = [
   // Account
   { method: "POST", path: "/api/auth/register", action: "New user registration" },
   { method: "POST", path: "/api/auth/login", action: "User logged in" },
+  // Teams (routes-teams.ts)
+  { method: "POST", path: "/api/teams/join", action: "Joined a team" },
+  { method: "POST", path: "/api/teams/:teamId/leave", action: "Left a team" },
   { method: "POST", path: "/api/auth/forgot-password", action: "Reset password request" },
   { method: "POST", path: "/api/auth/reset-password", action: "Reset password" },
   { method: "POST", path: "/api/auth/change-password", action: "Changed password" },

@@ -34,6 +34,11 @@ import ResetPassword from "@/pages/ResetPassword";
 import Support from "@/pages/Support";
 import RunVideoShare from "@/pages/RunVideoShare";
 import ObserveLive from "@/pages/ObserveLive";
+import JoinTeam from "@/pages/JoinTeam";
+import Coach from "@/pages/Coach";
+import CoachPlayer from "@/pages/CoachPlayer";
+import CoachRun from "@/pages/CoachRun";
+import MyTeams from "@/pages/MyTeams";
 import { migrateLocalDataToDatabase } from "@/lib/dataMigration";
 
 function ScrollToTop() {
@@ -110,6 +115,11 @@ function Router() {
       <Route path="/admin/costs" component={AdminCostDashboard} />
       <Route path="/admin/dev-updates" component={AdminDevUpdates} />
       <Route path="/observe/:code" component={ObserveLive} />
+      <Route path="/join/:code" component={JoinTeam} />
+      <Route path="/teams" component={MyTeams} />
+      <Route path="/coach" component={Coach} />
+      <Route path="/coach/:teamId/players/:userId" component={CoachPlayer} />
+      <Route path="/coach/:teamId/runs/:runId" component={CoachRun} />
       {!hasProfile && (
         <>
           <Route path="/" component={LandingPage} />

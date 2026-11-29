@@ -144,6 +144,47 @@ export async function runAutoMigrations(): Promise<void> {
         )
       `,
     },
+    // ── teams / team_members — coaches see consented players' runs (server/teams.ts, /coach) ──
+    {
+      name: "teams.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS teams (
+          id                VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          name              TEXT NOT NULL,
+          invite_code       TEXT NOT NULL UNIQUE,
+          coach_invite_code TEXT NOT NULL UNIQUE,
+          sponsor_tier      TEXT,
+          sponsor_until     TIMESTAMPTZ,
+          timezone          TEXT NOT NULL DEFAULT 'Pacific/Auckland',
+          groups            TEXT[] NOT NULL DEFAULT '{}',
+          created_by        VARCHAR,
+          created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `,
+    },
+    {
+      name: "team_members.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS team_members (
+          id                VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          team_id           VARCHAR NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+          user_id           VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role              TEXT NOT NULL DEFAULT 'player',
+          group_name        TEXT,
+          consented_at      TIMESTAMPTZ,
+          consent_version   INTEGER,
+          sponsored         BOOLEAN NOT NULL DEFAULT false,
+          prior_entitlement JSONB,
+          joined_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          left_at           TIMESTAMPTZ,
+          UNIQUE (team_id, user_id)
+        )
+      `,
+    },
+    {
+      name: "idx_team_members_user",
+      sql: "CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id) WHERE left_at IS NULL",
+    },
     // ── dev_updates — Development updates & asks (server/routes-dev-updates.ts, /admin/dev-updates) ──
     {
       name: "dev_updates.create_table",

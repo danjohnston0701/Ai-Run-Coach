@@ -312,6 +312,13 @@ export function startScheduler(): void {
   console.log('[Scheduler] Garmin wellness sync DISABLED (Garmin API unavailable)');
   
   // Coaching plan reminders (⚡ Optimized: hourly → once daily at 8 AM UTC, respects user timezone)
+  // Team sponsorships past their end date go back to the player's previous subscription (teams.ts).
+  cron.schedule('20 12 * * *', () => {
+    import('./teams').then(m => m.expireTeamSponsorships())
+      .catch(err => console.error('[Scheduler] Team sponsorship expiry error:', err));
+  });
+  console.log('[Scheduler] Team sponsorship expiry scheduled (daily at 12:20 UTC)');
+
   cron.schedule('0 8 * * *', () => {
     sendCoachingPlanReminders().catch(error => {
       console.error('[Scheduler] Coaching plan reminder error:', error);
