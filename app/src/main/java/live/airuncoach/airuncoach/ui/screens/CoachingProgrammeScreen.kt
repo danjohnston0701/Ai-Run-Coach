@@ -68,8 +68,9 @@ fun CoachingProgrammeScreen(
     onOpenPlan: (String) -> Unit,  // planId
     onNavigateToSubscription: () -> Unit = {},  // For upgrading subscription
     isActiveDestination: Boolean = true,  // true when this route is the current nav destination
-    onDesignSession: () -> Unit = {},  // one-off AI session (CreateSingleSessionScreen)
-    onOpenSession: (live.airuncoach.airuncoach.network.model.SingleSessionItem) -> Unit = {},
+    // No defaults: the AI Plans tab once omitted these and "Single session" silently did nothing.
+    onDesignSession: () -> Unit,  // one-off AI session (CreateSingleSessionScreen)
+    onOpenSession: (live.airuncoach.airuncoach.network.model.SingleSessionItem) -> Unit,
 ) {
     val trainingPlanViewModel: TrainingPlanViewModel = hiltViewModel()
     val subscriptionViewModel: SubscriptionViewModel = hiltViewModel()

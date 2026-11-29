@@ -1023,7 +1023,15 @@ fun MainScreen(
                     },
                     onOpenPlan = { planId -> navController.navigate("training_plan/$planId") },
                     onNavigateToSubscription = { navController.navigate(Screen.Profile.route) },
-                    isActiveDestination = currentBackStack?.destination?.route == Screen.AiPlans.route
+                    isActiveDestination = currentBackStack?.destination?.route == Screen.AiPlans.route,
+                    onDesignSession = { navController.navigate("create_single_session") },
+                    onOpenSession = { item ->
+                        WorkoutHolder.currentWorkout = item.workout
+                        WorkoutHolder.planContext = WorkoutPlanContext(
+                            planId = item.planId, goalType = SINGLE_SESSION_GOAL_TYPE, weekNumber = 1, totalWeeks = 1
+                        )
+                        navController.navigate("workout_detail")
+                    }
                 )
             }
             // Keep legacy route for backwards compatibility with ProfileScreen
