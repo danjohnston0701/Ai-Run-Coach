@@ -268,6 +268,9 @@ export const CLIENT_ACTIONS = new Set([
   // and the watch started while the phone was still behind it (Carsell, 26 Nov).
   "Run location gate shown",
   "Watch started before phone was ready",
+  // iOS: "Send to Watch" without Always + Precise location shows the set-up guide first.
+  "Watch location guide shown",
+  "Watch location guide completed",
 ]);
 
 export function registerUserActivityRoutes(app: Express) {
