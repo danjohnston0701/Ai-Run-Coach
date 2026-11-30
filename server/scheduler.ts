@@ -11,7 +11,7 @@ import { reconcileGooglePlaySubscriptions } from './google-play-billing';
 import { backfillRunWeather, backfillRunStartPoints } from './run-weather';
 import { backfillRunDerivedFields } from './run-derived-fields';
 import { shiftStalledPlans } from './plan-stall';
-import { findPlansNeedingEnrichment, enrichWorkoutBlock, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek, correctImplausibleHRZoneBPMs } from './session-enrichment-service';
+import { findPlansNeedingEnrichment, enrichWorkoutBlock, enrichmentSucceeded, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek, correctImplausibleHRZoneBPMs } from './session-enrichment-service';
 
 // Track which users have already received a reminder today (user_id -> timestamp of last send)
 // Stores the reminder send timestamp so we don't send twice in the same calendar day for a user
@@ -368,7 +368,8 @@ export function startScheduler(): void {
           // extra OpenAI call here to keep that cache correct.
           const { enriched, failed } = await enrichWorkoutBlock(userId, workoutIds, true);
           const throughWeek = Math.max(...nextWeeksToEnrich);
-          await markPlanEnrichedThroughWeek(planId, throughWeek);
+          // A failed call leaves the mark, so tomorrow's run tries these weeks again.
+          if (enrichmentSucceeded({ enriched, failed })) await markPlanEnrichedThroughWeek(planId, throughWeek);
 
           console.log(
             `[Scheduler] Enrichment: plan ${planId} — weeks ${nextWeeksToEnrich.join(",")} ` +

@@ -384,10 +384,20 @@ Apply your exercise physiology knowledge to ANY session type, including novel on
         { role: "user", content: userPrompt },
       ],
       temperature: 0.2, // Low temperature — numeric precision matters here
-      maxTokens: 3000,
+      // ~280 output tokens per session with Claude: a flat 3000 cut every block of 11+ sessions
+      // off mid-array (all 3-week next blocks), so the reply never parsed and nothing was enriched.
+      maxTokens: enrichmentMaxTokens(enrichableWorkouts.length),
     });
 
-    const parsed = JSON.parse(response.choices[0].message.content ?? "{}");
+    const content = response.choices[0].message.content ?? "{}";
+    let parsed: any;
+    try {
+      parsed = JSON.parse(content);
+    } catch (parseErr) {
+      const at = Number(/position (\d+)/.exec(String(parseErr))?.[1] ?? content.length);
+      console.error(`[Enrichment] Unreadable reply (${response.provider}, finish=${response.choices[0].finish_reason}, ${content.length} chars). Around ${at}: ${JSON.stringify(content.slice(Math.max(0, at - 300), at + 100))}`);
+      throw parseErr;
+    }
     const enrichedWorkouts: Array<{
       id: string;
       targetPace?: string | null;
@@ -571,6 +581,20 @@ Apply your exercise physiology knowledge to ANY session type, including novel on
 }
 
 // ─── Helpers for the scheduler and plan generation ─────────────────────────
+
+/** Output budget for an enrichment reply: room for every session's targets and note. */
+export function enrichmentMaxTokens(sessions: number): number {
+  return Math.min(16000, Math.max(3000, 1000 + 400 * sessions));
+}
+
+/**
+ * Whether a block's enrichment worked well enough to mark those weeks enriched. A failed call
+ * (every session failed) must leave the mark where it was, so the daily job tries again —
+ * marking it anyway left those weeks on placeholder targets for good.
+ */
+export function enrichmentSucceeded(result: { enriched: number; failed: number }): boolean {
+  return result.enriched > 0 || result.failed === 0;
+}
 
 /**
  * Get workout IDs for specific week numbers in a training plan.

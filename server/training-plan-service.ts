@@ -19,7 +19,7 @@ import { generateSessionInstructions } from "./session-coaching-service";
 import { getRunnerProfile, runnerProfileBlock } from "./runner-profile-service";
 import { generateOrientationCoachingPrompt } from "./orientation-session-service";
 import { ensureOrientationFirst } from "./plan-orientation";
-import { enrichWorkoutBlock, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek } from "./session-enrichment-service";
+import { enrichWorkoutBlock, enrichmentSucceeded, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek } from "./session-enrichment-service";
 import { jsonrepair } from "jsonrepair";
 import {
   levelBaseline, derivePaceAnchor, describeAnchor, anchorRunKm, anchorRunSecs, fmtDuration,
@@ -1959,9 +1959,11 @@ App capabilities available in every session: real-time GPS pace/distance, live a
         console.log(`[Plan] Enriching weeks 1-2 synchronously for returning user ${userId} (HR data: ${hasHRHistory ? 'yes' : 'no — pace-only estimate'})`);
         const workoutIdsToEnrich = await getWorkoutIdsForPlanWeeks(planId, [1, 2]);
         if (workoutIdsToEnrich.length > 0) {
-          await enrichWorkoutBlock(userId, workoutIdsToEnrich);
-          await markPlanEnrichedThroughWeek(planId, 2);
-          console.log(`[Plan] ✅ Weeks 1-2 enriched (synchronous) for plan ${planId}`);
+          const result = await enrichWorkoutBlock(userId, workoutIdsToEnrich);
+          // On failure mark 0, not nothing: the daily job only picks up marked plans, and
+          // retries weeks 1-2 from week 0 (two days after the first session).
+          await markPlanEnrichedThroughWeek(planId, enrichmentSucceeded(result) ? 2 : 0);
+          console.log(`[Plan] ${enrichmentSucceeded(result) ? "✅ Weeks 1-2 enriched" : "⚠️ Weeks 1-2 enrichment failed, left for the daily job"} (synchronous) for plan ${planId}`);
         }
       } else {
         // New user — mark plan as using enrichment architecture with week 0 (nothing enriched yet)
@@ -2500,9 +2502,13 @@ STRUCTURAL CONSTRAINTS:
     for (let w = nextBlockStart; w <= nextBlockEnd; w++) weekNumbers.push(w);
     const workoutIds = await getWorkoutIdsForPlanWeeks(planId, weekNumbers);
     if (workoutIds.length > 0) {
-      await enrichWorkoutBlock(userId, workoutIds);
-      await markPlanEnrichedThroughWeek(planId, nextBlockEnd);
-      console.log(`[NextBlock] ✅ Enriched weeks ${nextBlockStart}–${nextBlockEnd} (synchronous) for plan ${planId}`);
+      const result = await enrichWorkoutBlock(userId, workoutIds);
+      if (enrichmentSucceeded(result)) {
+        await markPlanEnrichedThroughWeek(planId, nextBlockEnd);
+        console.log(`[NextBlock] ✅ Enriched weeks ${nextBlockStart}–${nextBlockEnd} (synchronous) for plan ${planId}`);
+      } else {
+        console.warn(`[NextBlock] Enrichment of weeks ${nextBlockStart}–${nextBlockEnd} failed for plan ${planId}; the daily job will retry`);
+      }
     }
   } catch (err) {
     console.error(`[NextBlock] Enrichment failed for weeks ${nextBlockStart}–${nextBlockEnd}:`, err);

@@ -142,7 +142,7 @@ Every plan block (`generateTrainingPlan` and `generateNextBlock`) goes through t
   - Deload weeks are lower in both volume and long run.
   - Tempo/threshold is Zone 4.
 - **Enforcement:** the model gets two correction rounds, then `repairPlanLoad` fixes whatever is left.
-- **Enrichment** (`session-enrichment-service.ts`) uses the same anchor to clamp paces and the same category to set HR zones.
+- **Enrichment** (`session-enrichment-service.ts`) uses the same anchor to clamp paces and the same category to set HR zones. Its output budget scales with the block (`enrichmentMaxTokens`, ~400 tokens a session): a flat 3000 cut Claude off mid-array on every block of 11+ sessions, i.e. every 3-week next block (2026-11-30). Weeks are only marked enriched when the call worked (`enrichmentSucceeded`), so the daily job retries a failed block instead of leaving it on placeholders.
 - **Regular sessions** (club runs) the runner lists count toward their starting volume and stay on their own day (rule 9, `fixedSessions`).
 - **Volume cap floor:** the weekly cap never drops below n − 1 thirty-minute runs plus the long-run floor, so the trim can't undo the minimum session length.
 - **Max HR:** run peaks can only raise the age estimate (`estimateMaxHR`, `HeartRateZones.estimateMaxHRFromHistory`). An easy-only runner's peak isn't their max.

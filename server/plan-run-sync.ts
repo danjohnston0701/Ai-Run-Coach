@@ -18,7 +18,7 @@
 import { db } from "./db";
 import { runs, trainingPlans, weeklyPlans, plannedWorkouts, sessionInstructions as sessionInstructionsTable } from "@shared/schema";
 import { eq, and, desc, lt, inArray, ne, sql } from "drizzle-orm";
-import { enrichWorkoutBlock, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek } from "./session-enrichment-service";
+import { enrichWorkoutBlock, enrichmentSucceeded, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek } from "./session-enrichment-service";
 import { checkAndGeneratePendingBlocks } from "./training-plan-service";
 import { isWorkoutLocked } from "./plan-trial-cap";
 
@@ -39,7 +39,12 @@ export function enrichWeeksAfterOrientation(planId: string, userId: string, sour
         .from(plannedWorkouts).where(inArray(plannedWorkouts.id, allIds)))
         .filter(w => !w.isCompleted).map(w => w.id);
       if (open.length > 0) {
-        await enrichWorkoutBlock(userId, open);
+        const result = await enrichWorkoutBlock(userId, open);
+        if (!enrichmentSucceeded(result)) {
+          // Left at week 0: the stalled-plan sweep retries weeks 1-2 two days after orientation.
+          console.warn(`[${source}] Enrichment after orientation failed for plan ${planId}; the daily job will retry`);
+          return;
+        }
         await db.update(sessionInstructionsTable).set({ generatedVersion: "0" })
           .where(inArray(sessionInstructionsTable.plannedWorkoutId, open));
       }
