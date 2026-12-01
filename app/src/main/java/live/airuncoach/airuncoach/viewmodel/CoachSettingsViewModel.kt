@@ -38,10 +38,10 @@ class CoachSettingsViewModel(private val context: Context) : ViewModel() {
     private val _coachName = MutableStateFlow("AI Coach")
     val coachName: StateFlow<String> = _coachName.asStateFlow()
 
-    private val _voiceGender = MutableStateFlow("male")
+    private val _voiceGender = MutableStateFlow("female")
     val voiceGender: StateFlow<String> = _voiceGender.asStateFlow()
 
-    private val _accent = MutableStateFlow("british")
+    private val _accent = MutableStateFlow("American")
     val accent: StateFlow<String> = _accent.asStateFlow()
 
     private val _coachingTone = MutableStateFlow("energetic")
@@ -84,6 +84,10 @@ class CoachSettingsViewModel(private val context: Context) : ViewModel() {
         "British", "American", "Australian", "Irish",
         "Scottish", "New Zealand"
     )
+
+    /** Polly has only a female voice for these (server polly-service.ts VOICES). */
+    val femaleOnlyAccents = setOf("irish", "new zealand")
+    fun isFemaleOnlyAccent(accent: String) = accent.lowercase() in femaleOnlyAccents
     val availableTones = listOf(
         CoachingTone("Energetic", "High energy, upbeat encouragement"),
         CoachingTone("Motivational", "Inspiring and supportive coaching"),
@@ -136,8 +140,8 @@ class CoachSettingsViewModel(private val context: Context) : ViewModel() {
     fun onAccentChanged(accent: String) {
         _accent.value = accent
         
-        // New Zealand only supports female voice
-        if (accent.equals("New Zealand", ignoreCase = true) && _voiceGender.value == "male") {
+        // Irish and New Zealand only have a female voice
+        if (isFemaleOnlyAccent(accent) && _voiceGender.value == "male") {
             _voiceGender.value = "female"
         }
     }

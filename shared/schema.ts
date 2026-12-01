@@ -38,8 +38,8 @@ export const users = pgTable("users", {
   deviceAppVersion: text("device_app_version"),    // app version that last signed in
   deviceLastSeenAt: timestamp("device_last_seen_at"),
   isAdmin: boolean("is_admin").default(false),
-  coachGender: text("coach_gender").default("male"),
-  coachAccent: text("coach_accent").default("british"),
+  coachGender: text("coach_gender").default("female"),   // new runners: American female (Daniel, 2026-12-01)
+  coachAccent: text("coach_accent").default("American"),
   coachTone: text("coach_tone").default("energetic"),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),

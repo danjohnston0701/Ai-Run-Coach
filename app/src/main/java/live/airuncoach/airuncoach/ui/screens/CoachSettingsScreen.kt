@@ -147,7 +147,7 @@ fun CoachSettingsScreen(
 
             item {
                 SectionTitle(title = "Voice Gender")
-                val isNewZealand = accent.equals("New Zealand", ignoreCase = true)
+                val isFemaleOnly = viewModel.isFemaleOnlyAccent(accent)
                 
                 Row(modifier = Modifier.fillMaxWidth()) {
                     GenderButton(
@@ -155,7 +155,7 @@ fun CoachSettingsScreen(
                         isSelected = voiceGender == "male",
                         onClick = { viewModel.onVoiceGenderChanged("male") },
                         modifier = Modifier.weight(1f),
-                        enabled = !isNewZealand
+                        enabled = !isFemaleOnly
                     )
                     Spacer(modifier = Modifier.width(Spacing.md))
                     GenderButton(
@@ -166,11 +166,11 @@ fun CoachSettingsScreen(
                     )
                 }
                 
-                // Help text for New Zealand voice limitation
-                if (isNewZealand) {
+                // Help text for accents with only a female voice
+                if (isFemaleOnly) {
                     Spacer(modifier = Modifier.height(Spacing.md))
                     Text(
-                        text = "New Zealand accent only supports a female voice",
+                        text = "The $accent accent only supports a female voice",
                         style = AppTextStyles.caption,
                         color = Colors.textSecondary,
                         modifier = Modifier.padding(horizontal = Spacing.xs)
@@ -193,10 +193,10 @@ fun CoachSettingsScreen(
                         // Help text for accents with limited voice options
                         if (accent.equals(accentName, ignoreCase = true)) {
                             when {
-                                accentName.equals("New Zealand", ignoreCase = true) -> {
+                                viewModel.isFemaleOnlyAccent(accentName) -> {
                                     Spacer(modifier = Modifier.height(Spacing.sm))
                                     Text(
-                                        text = "ℹ️ New Zealand only supports a female voice",
+                                        text = "ℹ️ $accentName only supports a female voice",
                                         style = AppTextStyles.caption,
                                         color = Colors.textSecondary,
                                         modifier = Modifier.padding(start = Spacing.lg, end = Spacing.md)

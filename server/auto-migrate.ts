@@ -222,6 +222,11 @@ export async function runAutoMigrations(): Promise<void> {
       name: "idx_dev_update_images_update",
       sql: "CREATE INDEX IF NOT EXISTS idx_dev_update_images_update ON dev_update_images(update_id, position)",
     },
+    // ── New runners' coach voice defaults to American female (Daniel, 2026-12-01) ──
+    {
+      name: "users.coach_voice_default_american_female",
+      sql: "ALTER TABLE users ALTER COLUMN coach_gender SET DEFAULT 'female', ALTER COLUMN coach_accent SET DEFAULT 'American'",
+    },
     // ── strava_slot_swaps — new Strava connections swap out inactive athletes (strava-slot-swap.ts) ──
     {
       name: "strava_slot_swaps.create_table",
