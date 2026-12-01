@@ -73,6 +73,11 @@ export const accentDirective = (accent?: string): string => {
     case 'newzealand':
     case 'nz':
       return 'Write with New Zealand English phrasing, using words like — "sweet as", "good on ya", "choice", "chur". Understated Kiwi warmth. Use "kilometres".';
+    case 'indian':
+      return 'Write with Indian English phrasing, using words like — "shabash", "superb", "very good pace", "well done, keep it up". Warm and encouraging; use the local words sparingly. Use "kilometres".';
+    case 'singaporean':
+    case 'singapore':
+      return 'Write with Singaporean English phrasing, using words like — "steady", "can do", "power", and an occasional "lah". Upbeat and practical; use the local words sparingly. Use "kilometres".';
     case 'american':
       return 'Write with American English phrasing, using words like — "awesome", "great job", "crushing it". High energy and direct.';
     case 'south african':
@@ -1969,6 +1974,13 @@ STOP nagging about the target. Switch to: acknowledge the effort they ARE puttin
     case 'nz':
       runnerProfileContext += '\nWrite with natural New Zealand English phrasing — use New Zealand slang and words like, but not limited to "sweet as", "good on ya", "choice", "chur". Understated, genuine warmth — not over the top. Kiwi style, and use kilometers for distance.';
       break;
+    case 'indian':
+      runnerProfileContext += '\nWrite with natural Indian English phrasing — words like, but not limited to "shabash", "superb", "very good pace", "well done, keep it up". Warm and encouraging; use local words sparingly, never as a caricature, and use kilometers for distance.';
+      break;
+    case 'singaporean':
+    case 'singapore':
+      runnerProfileContext += '\nWrite with natural Singaporean English phrasing — words like, but not limited to "steady", "can do", "power", an occasional "lah". Upbeat and practical; use local words sparingly, never as a caricature, and use kilometers for distance.';
+      break;
     case 'american':
       runnerProfileContext += '\nWrite with natural American English phrasing — use American slang and words like, but not limited to "awesome", "great job", "crushing it", "miles" if user prefers or "kilometres". High energy and direct, and use kilometers for distance.';
       break;
@@ -3156,7 +3168,8 @@ export async function generateTTS(
   voice: string = "alloy",
   instructions?: string,
   coachAccent?: string,
-  coachGender?: string
+  coachGender?: string,
+  coachTone?: string,  // picks the voice within the accent (polly-service VOICES)
 ): Promise<Buffer> {
   // Belt and braces with the prompt rule: a model that ignores "no emojis" must still never
   // reach a TTS engine with one. Applied here rather than in polly-service so the OpenAI
@@ -3168,18 +3181,19 @@ export async function generateTTS(
   
   if (isPollyConfigured()) {
     try {
-      const pollyVoice = mapAccentToPollyVoice(coachAccent, coachGender);
+      const pollyVoice = mapAccentToPollyVoice(coachAccent, coachGender, coachTone);
       const awsRegion = process.env.AWS_REGION || "ap-southeast-2";
       console.log(`[TTS] Using Polly Neural — accent: ${coachAccent}, gender: ${coachGender}, voice: ${pollyVoice}, region: ${awsRegion}`);
       const buffer = await synthesizeSpeech(
         text,
         coachAccent,
         coachGender,
-        instructions
+        instructions,
+        coachTone
       );
       return buffer;
     } catch (pollyError: any) {
-      console.warn(`[TTS] Polly synthesis failed, falling back to OpenAI. accent: ${coachAccent}, voice: ${mapAccentToPollyVoice(coachAccent, coachGender)}, region: ${process.env.AWS_REGION || "ap-southeast-2"}, error:`, pollyError.message);
+      console.warn(`[TTS] Polly synthesis failed, falling back to OpenAI. accent: ${coachAccent}, voice: ${mapAccentToPollyVoice(coachAccent, coachGender, coachTone)}, region: ${process.env.AWS_REGION || "ap-southeast-2"}, error:`, pollyError.message);
       // Fall through to OpenAI fallback
     }
   } else {
@@ -3242,6 +3256,13 @@ export function buildTTSInstructions(
     case 'newzealand':
     case 'nz':
       parts.push('Speak with a New Zealand accent. Short "i" vowels (like "fush and chups"), flat vowels, slight Kiwi lilt. Genuine and understated warmth — not over the top.');
+      break;
+    case 'indian':
+      parts.push('Speak with an Indian English accent. Clear, warm and encouraging, with a natural Indian English rhythm.');
+      break;
+    case 'singaporean':
+    case 'singapore':
+      parts.push('Speak with a Singaporean English accent. Crisp and upbeat, with a natural Singaporean rhythm.');
       break;
     case 'american':
       parts.push('Speak with a General American accent. Clear, confident, energetic delivery.');

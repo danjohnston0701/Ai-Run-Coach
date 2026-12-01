@@ -5993,9 +5993,9 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
 
   app.post("/api/ai/tts", requireEntitledUser, requireCoachingQuota, async (req: Request, res: Response) => {
     try {
-      const { text, voice, coachAccent, coachGender } = req.body;
+      const { text, voice, coachAccent, coachGender, coachTone } = req.body;
       const aiService = await import("./ai-service");
-      const audioBuffer = await aiService.generateTTS(text, voice || "alloy", undefined, coachAccent, coachGender);
+      const audioBuffer = await aiService.generateTTS(text, voice || "alloy", undefined, coachAccent, coachGender, coachTone);
       res.set("Content-Type", "audio/mpeg");
       res.send(audioBuffer);
     } catch (error: any) {
@@ -11747,7 +11747,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       
       const aiService = await import("./ai-service");
       const talkTTSInstructions = await getCoachTTSInstructions(user?.coachAccent, coachTone, user?.coachGender, user?.coachName);
-      const audioBuffer = await aiService.generateTTS(text, userVoice, talkTTSInstructions, user?.coachAccent, user?.coachGender);
+      const audioBuffer = await aiService.generateTTS(text, userVoice, talkTTSInstructions, user?.coachAccent, user?.coachGender, user?.coachTone ?? undefined);
       
       // Return as base64 for mobile playback
       const base64Audio = audioBuffer.toString('base64');
@@ -11790,7 +11790,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         "default",  // voice (not used for Polly, but kept for API compatibility)
         ttsInstructions,
         coachAccent,
-        coachGender
+        coachGender,
+        coachTone
       );
 
       // Return as base64 for mobile playback
@@ -11835,7 +11836,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         "default",  // voice (not used for Polly, but kept for API compatibility)
         ttsInstructions,
         coachAccent,
-        coachGender
+        coachGender,
+        coachTone
       );
 
       // Return as base64 for mobile playback
@@ -11864,7 +11866,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
   // Response:     { audios: Array<{ text, audio: string (base64 mp3) | null, format }> }
   app.post("/api/coaching/batch-tts", authMiddleware, requireCoachingQuota, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { texts, accent: clientAccent, gender: clientGender } = req.body;
+      const { texts, accent: clientAccent, gender: clientGender, tone: clientTone } = req.body;
 
       if (!Array.isArray(texts) || texts.length === 0) {
         return res.status(400).json({ error: "texts must be a non-empty array" });
@@ -11886,7 +11888,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const settled = await Promise.allSettled(
         texts.map(async (text: string) => {
           if (!text || text.trim().length === 0) return { text, audio: null, format: "mp3" };
-          const buffer = await synthesizeSpeech(text.trim(), accent, gender);
+          const buffer = await synthesizeSpeech(text.trim(), accent, gender, undefined, clientTone || user?.coachTone || undefined);
           return { text: text.trim(), audio: buffer.toString("base64"), format: "mp3" };
         })
       );
@@ -12045,7 +12047,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // Generate TTS audio from AI-generated text (Polly Neural or OpenAI fallback)
       let base64Audio: string | null = null;
       try {
-        const audioBuffer = await aiService.generateTTS(speechText, voice, audioBriefingTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(speechText, voice, audioBriefingTTSInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Pre-run briefing TTS failed, returning text only:", ttsError);
@@ -12209,7 +12211,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // Generate TTS audio from AI-generated text (Polly Neural or OpenAI fallback)
       let base64Audio: string | null = null;
       try {
-        const audioBuffer = await aiService.generateTTS(speechText, voice, audioBriefingTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(speechText, voice, audioBriefingTTSInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Pre-walk briefing TTS failed, returning text only:", ttsError);
@@ -12552,7 +12554,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Pace update TTS failed, returning text only:", ttsError);
@@ -12613,7 +12615,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, coachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, coachTone, coachGender, coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Target-reached TTS failed, returning text only:", ttsError);
@@ -12666,7 +12668,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, dbCoachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, dbCoachTone, coachGender, dbCoachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, dbCoachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Session trigger TTS failed, returning text only:", ttsError);
@@ -12752,7 +12754,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Struggle coaching TTS failed, returning text only:", ttsError);
@@ -12804,7 +12806,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const { coachTone } = req.body;
         const voice = mapCoachVoice(coachGender, coachAccent, coachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, coachTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Cadence coaching TTS failed, returning text only:", ttsError);
@@ -12853,7 +12855,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const { coachTone } = req.body;
         const voice = mapCoachVoice(coachGender, coachAccent, coachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, coachTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Elevation coaching TTS failed, returning text only:", ttsError);
@@ -12944,7 +12946,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const { coachTone } = req.body;
         const voice = mapCoachVoice(coachGender, coachAccent, coachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, coachTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Elite coaching TTS failed, returning text only:", ttsError);
@@ -13042,7 +13044,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const phaseTTSInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, phaseTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, phaseTTSInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Phase coaching TTS failed, returning text only:", ttsError);
@@ -13094,7 +13096,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const intervalTTSInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, intervalTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, intervalTTSInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Interval coaching TTS failed, returning text only:", ttsError);
@@ -13192,7 +13194,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const coachAccent = user?.coachAccent || 'british';
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const eliteTTSInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, user?.coachName);
-        const audioBuffer = await aiService.generateTTS(response, voice, eliteTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(response, voice, eliteTTSInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Talk to coach TTS failed, returning text only:", ttsError);
@@ -13325,7 +13327,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const coachAccent = user?.coachAccent || 'british';
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const eliteTTSInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, user?.coachName);
-        const audioBuffer = await aiService.generateTTS(response, voice, eliteTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(response, voice, eliteTTSInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("HR coaching TTS failed, returning text only:", ttsError);

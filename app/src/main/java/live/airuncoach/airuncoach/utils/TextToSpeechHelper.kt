@@ -91,6 +91,9 @@ class TextToSpeechHelper(context: Context) : TextToSpeech.OnInitListener {
             "new_zealand", "new zealand" -> Locale("en", "NZ")  // New Zealand English
             "australian", "aussie" -> Locale("en", "AU")  // Australian English
             "irish" -> Locale("en", "IE")  // Irish English
+            "indian" -> Locale("en", "IN")  // Indian English
+            "south african", "south_african" -> Locale("en", "ZA")  // South African English
+            "singaporean" -> Locale("en", "SG")  // Singaporean English
             "american", "american english" -> Locale.US  // American English
             "british", "english", "standard" -> Locale.UK  // British English
             else -> Locale.UK  // Default to British

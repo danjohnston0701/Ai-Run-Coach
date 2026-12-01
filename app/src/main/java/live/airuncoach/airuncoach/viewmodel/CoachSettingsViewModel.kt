@@ -82,11 +82,11 @@ class CoachSettingsViewModel(private val context: Context) : ViewModel() {
 
     val availableAccents = listOf(
         "British", "American", "Australian", "Irish",
-        "Scottish", "New Zealand"
+        "Scottish", "New Zealand", "Indian", "South African", "Singaporean"
     )
 
     /** Polly has only a female voice for these (server polly-service.ts VOICES). */
-    val femaleOnlyAccents = setOf("irish", "new zealand")
+    val femaleOnlyAccents = setOf("irish", "new zealand", "south african", "singaporean")
     fun isFemaleOnlyAccent(accent: String) = accent.lowercase() in femaleOnlyAccents
     val availableTones = listOf(
         CoachingTone("Energetic", "High energy, upbeat encouragement"),
