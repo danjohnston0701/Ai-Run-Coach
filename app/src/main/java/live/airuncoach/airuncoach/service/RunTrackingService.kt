@@ -613,6 +613,9 @@ class RunTrackingService : Service(), SensorEventListener {
     // Real-time grade: current slope % from smoothed altitude (NOT the whole-run average)
     // Used for isOnHill and hill coaching triggers — updated every GPS point
     private var currentSmoothedGrade: Double = 0.0
+    // (totalDistance m, 100 m window grade %) for the last STRUGGLE_HILL_LOOKBACK_M — see struggleGrade().
+    private val recentWindowGrades = ArrayDeque<Pair<Double, Double>>()
+    private val STRUGGLE_HILL_LOOKBACK_M = 200.0
     // True once GPS altitude data has been received — lets coaching payloads signal terrain awareness
     private var hasGpsElevation: Boolean = false
 
@@ -794,6 +797,12 @@ class RunTrackingService : Service(), SensorEventListener {
     // Turn-by-turn navigation state for route-guided runs — see the engine section below.
     // Turn-by-turn navigation — see navigation/RouteNavigator.kt
     private var routeNavigator: RouteNavigator? = null
+    /**
+     * Coach-voice audio for every "turn now" cue, fetched when the route loads, so the cue at the
+     * turn is in the coach's voice with no wait. They used to be device TTS, a different voice
+     * from the advance warning (Daniel 2026-12-01). Text → (base64 audio, format).
+     */
+    private val navTurnAudio = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
     private var navPendingCue: String? = null        // cue deferred by the post-coaching gap
     private val NAV_TTS_TIMEOUT_MS = 2_500L        // coach-voice warning: fall back to device TTS after this
     
@@ -1016,6 +1025,8 @@ class RunTrackingService : Service(), SensorEventListener {
         const val EXTRA_HAS_ROUTE = "EXTRA_HAS_ROUTE"
         const val EXTRA_SESSION_TYPE = "EXTRA_SESSION_TYPE"
         const val EXTRA_AI_COACH_ENABLED = "EXTRA_AI_COACH_ENABLED"
+        /** The run screen's COACH ON/OFF switch, mid-run. */
+        const val ACTION_SET_AI_COACH = "ACTION_SET_AI_COACH"
         const val EXTRA_ACTIVE_RUN = "extra_active_run"
         // Coaching programme context
         const val EXTRA_TRAINING_PLAN_ID = "EXTRA_TRAINING_PLAN_ID"
@@ -1825,7 +1836,14 @@ class RunTrackingService : Service(), SensorEventListener {
             // send it BEFORE they update RunConfigHolder, which at that moment still holds the
             // previous (backed-out-of) session's config.
             // RunConfigHolder target/plan recovery runs below, once this intent's plan extras are parsed.
-            hasRoute = intent?.getBooleanExtra(EXTRA_HAS_ROUTE, false) == true
+            // Only from an intent that states it, and never mid-run. The watch-start push
+            // (AiRunCoachMessagingService) and the no-listener bootstrap send a bare
+            // ACTION_START_TRACKING_FROM_WATCH; reading "false" from it switched navigation off on
+            // every watch-started route run (Daniel 2026-12-01: no turn cues, logged as
+            // "Started run without route").
+            if (intent?.hasExtra(EXTRA_HAS_ROUTE) == true && !isTracking) {
+                hasRoute = intent.getBooleanExtra(EXTRA_HAS_ROUTE, false)
+            }
             intent?.getStringExtra(EXTRA_SESSION_TYPE)?.let { requestedType ->
                 currentActivityType = if (requestedType.equals("walk", ignoreCase = true)) "walk" else "run"
                 activityTypeSetFromSessionIntent = true
@@ -1840,7 +1858,11 @@ class RunTrackingService : Service(), SensorEventListener {
                     Log.d("RunTrackingService", "🏷️ Session type=$chosenWorkoutType planSessionChoice=$planSessionChoice")
                 }
             }
-            aiCoachEnabledForSession = intent?.getBooleanExtra(EXTRA_AI_COACH_ENABLED, true) ?: true
+            // Only from an intent that states it, and not mid-run: a bare watch START (push or
+            // bootstrap) read "true" and switched coaching back on.
+            if (intent?.hasExtra(EXTRA_AI_COACH_ENABLED) == true && !isTracking) {
+                aiCoachEnabledForSession = intent.getBooleanExtra(EXTRA_AI_COACH_ENABLED, true)
+            }
             navSimulationPolyline = intent?.getStringExtra("EXTRA_ROUTE_POLYLINE")
             // Coaching programme context — only overwrite if the intent carries plan extras.
             // ACTION_START_TRACKING_FROM_WATCH and ACTION_START_TRACKING (from ViewModel's
@@ -1968,6 +1990,10 @@ class RunTrackingService : Service(), SensorEventListener {
 
         when (intent?.action) {
             ACTION_START_TRACKING -> startTracking()
+            ACTION_SET_AI_COACH -> {
+                aiCoachEnabledForSession = intent?.getBooleanExtra(EXTRA_AI_COACH_ENABLED, true) ?: true
+                Log.d("RunTrackingService", "AI coach ${if (aiCoachEnabledForSession) "on" else "off (navigation only)"}")
+            }
             ACTION_STOP_TRACKING -> stopTracking(intent?.getStringExtra(EXTRA_COMPANION_RUN_ID))
             ACTION_PAUSE_TRACKING -> pauseTracking()
             ACTION_RESUME_TRACKING -> resumeTracking()
@@ -2103,6 +2129,8 @@ class RunTrackingService : Service(), SensorEventListener {
         dynamicCoachingPlan = null
         chosenWorkoutType = null
         planSessionChoice = null
+        hasRoute = false
+        aiCoachEnabledForSession = true
     }
 
     private fun startTracking() {
@@ -2268,6 +2296,7 @@ class RunTrackingService : Service(), SensorEventListener {
         totalElevationGain = 0.0
         hasGpsElevation = false
         currentSmoothedGrade = 0.0
+        recentWindowGrades.clear()
         steepestWindowInclinePct = 0f
         steepestWindowDeclinePct = 0f
         totalElevationLoss = 0.0
@@ -2628,9 +2657,32 @@ class RunTrackingService : Service(), SensorEventListener {
         }
         routeNavigator = RouteNavigator(points, turns)
         navPendingCue = null
+        prefetchTurnAudio(routeNavigator!!.turnNowTexts())
         Log.d("Navigation", "Loaded ${turns.size} turn instructions, ${points.size} polyline points, route ${routeNavigator?.totalMeters?.toInt()}m")
         turns.forEachIndexed { i, t -> Log.d("Navigation", "  [$i] ${t.text}") }
         publishNavUiState()
+    }
+
+    private fun prefetchTurnAudio(texts: List<String>) {
+        navTurnAudio.clear()
+        if (!::apiService.isInitialized) return
+        val todo = texts.distinct()
+        serviceScope.launch {
+            // Three at a time: the first turns are needed soonest, and the server isn't flooded.
+            todo.chunked(3).forEach { batch ->
+                batch.map { text ->
+                    async {
+                        try {
+                            val tts = apiService.generateTts(GenerateTtsRequest(text = text, coachGender = currentUser?.coachGender, coachAccent = currentUser?.coachAccent))
+                            if (!tts.audio.isNullOrBlank()) navTurnAudio[text] = tts.audio to tts.format
+                        } catch (e: Exception) {
+                            Log.w("Navigation", "Turn audio prefetch failed (device TTS at that turn): ${e.message}")
+                        }
+                    }
+                }.awaitAll()
+            }
+            Log.d("Navigation", "Turn audio ready for ${navTurnAudio.size}/${todo.size} turns")
+        }
     }
 
     private fun currentSpeedMpsForNav(): Double? {
@@ -2653,22 +2705,24 @@ class RunTrackingService : Service(), SensorEventListener {
         navPendingCue?.let { cue ->
             if (!isMuted && canFireCoaching(isNavigation = true)) {
                 navPendingCue = null
-                announceNavigationNow(cue)
+                if (navTurnAudio.containsKey(cue)) announceNavigationNow(cue) else announceNavigationInCoachVoice(cue)
             }
         }
 
         val cues = nav.update(currentLat, currentLng, accuracyM.toDouble(), currentSpeedMpsForNav(), System.currentTimeMillis())
         for (cue in cues) {
             Log.d("Navigation", "${cue.kind}: ${cue.text}")
-            if (cue.kind == RouteNavigator.CueKind.WARNING) announceNavigationInCoachVoice(cue.text)
-            else announceNavigationNow(cue.text)
+            // Only the turn itself can't wait for a round-trip, and its audio is pre-fetched.
+            // Everything else is in the coach's voice too (device TTS only if that fails).
+            if (cue.kind == RouteNavigator.CueKind.TURN_NOW) announceNavigationNow(cue.text)
+            else announceNavigationInCoachVoice(cue.text)
         }
         publishNavUiState()
     }
 
     /**
-     * Time-critical cue (at the turn, off-route, rejoin): device TTS through the PRIORITY queue,
-     * no network round-trip. Deferred — not dropped — if the post-coaching gap blocks it.
+     * The turn itself: the pre-fetched coach-voice audio through the PRIORITY queue, no network
+     * round-trip; device TTS if it isn't there. Deferred — not dropped — if the post-coaching gap blocks it.
      */
     private fun announceNavigationNow(text: String) {
         if (isMuted) { Log.d("Navigation", "Muted — skipping: $text"); return }
@@ -2680,10 +2734,11 @@ class RunTrackingService : Service(), SensorEventListener {
         recordCoachingFired()
         _latestCoachingText.value = text
         coachingHistory.add(AiCoachingNote(time = getActiveRunDuration(), message = "Nav: $text"))
+        val cached = navTurnAudio[text]
         CoachingAudioQueue.enqueueNavigation(
             context = this@RunTrackingService,
-            base64Audio = null,
-            format = null,
+            base64Audio = cached?.first,
+            format = cached?.second,
             fallbackText = text,
             accent = currentUser?.coachAccent,
             gender = currentUser?.coachGender,
@@ -4146,6 +4201,11 @@ class RunTrackingService : Service(), SensorEventListener {
                         if (-windowGrade > steepestWindowDeclinePct) steepestWindowDeclinePct = (-windowGrade).toFloat()
                         // Track current real-time grade for isOnHill (not the whole-run average)
                         currentSmoothedGrade = windowGrade
+                        recentWindowGrades.addLast(totalDistance to windowGrade)
+                        while (recentWindowGrades.isNotEmpty() &&
+                            totalDistance - recentWindowGrades.first().first > STRUGGLE_HILL_LOOKBACK_M) {
+                            recentWindowGrades.removeFirst()
+                        }
                         updateElevationCoaching(distanceIncrement, windowGrade, smoothedElevChange)
                     }
                 }
@@ -6794,6 +6854,7 @@ class RunTrackingService : Service(), SensorEventListener {
     }
 
     private fun playCoachingAudio(base64Audio: String?, format: String?, fallbackText: String) {
+        if (!aiCoachEnabledForSession) return
         // Clean the message (normalize pace differences, format time values)
         val cleanedText = cleanCoachingMessage(fallbackText)
         
@@ -6829,6 +6890,8 @@ class RunTrackingService : Service(), SensorEventListener {
      * Returns true if coaching is allowed, false if it should be suppressed.
      */
     private fun canFireCoaching(isNavigation: Boolean = false, bypassDistanceGate: Boolean = false): Boolean {
+        // AI Coach off: navigation only (and pause/resume, which don't come through here).
+        if (!isNavigation && !aiCoachEnabledForSession) return false
         val now = System.currentTimeMillis()
         val minGapMs = if (isNavigation) NAV_COACHING_MIN_GAP_MS else GLOBAL_COACHING_MIN_GAP_MS
         val timeSinceLastCoaching = now - lastGlobalCoachingTime
@@ -7195,6 +7258,7 @@ class RunTrackingService : Service(), SensorEventListener {
         eventType: String,
         eventPhase: String
     ) {
+        if (!aiCoachEnabledForSession) return
         if (!coachingFeaturePrefs.motivationalCoachingEnabled) return
         hasCoachingFiredThisTick = true
         recordCoachingFired()
@@ -9001,6 +9065,7 @@ class RunTrackingService : Service(), SensorEventListener {
         overrideAudio: String? = null,
         overrideAudioFormat: String? = null,
     ) {
+        if (!aiCoachEnabledForSession) return
         if (hasCoachingFiredThisTick) return
         hasCoachingFiredThisTick = true
         recordCoachingFired()
@@ -9186,6 +9251,17 @@ class RunTrackingService : Service(), SensorEventListener {
         lastPhase = newPhase
     }
     
+    /**
+     * Grade to explain a slowdown with. It was the whole run's net average, so a struggle point
+     * halfway up a 13% climb went to the coach as 0.5% and was blamed on wind (Daniel
+     * 2026-12-01, steps and a hill at 1.6 km). Now the live 100 m grade, or the steepest climb
+     * in the last 200 m when the runner has just crested it and is still slow.
+     */
+    private fun struggleGrade(): Double {
+        val recentPeak = recentWindowGrades.maxOfOrNull { it.second } ?: 0.0
+        return if (currentSmoothedGrade < 3.0 && recentPeak >= 3.0) recentPeak else currentSmoothedGrade
+    }
+
     private fun triggerStruggleCoaching(currentPaceSeconds: Float, paceDropPercent: Float) {
         if (!coachingFeaturePrefs.struggleDetectionEnabled) return
         if (!canFireCoaching()) return
@@ -9207,7 +9283,7 @@ class RunTrackingService : Service(), SensorEventListener {
             paceAtStruggle = currentPaceFormatted,
             baselinePace = baselinePaceFormatted,
             paceDropPercent = paceDropPercent.toDouble(),
-            currentGrade = calculateAverageGradient().toDouble(),
+            currentGrade = struggleGrade(),
             heartRate = if (currentHeartRate > 0) currentHeartRate else null,
             location = routePoints.lastOrNull()
         )
@@ -9221,7 +9297,7 @@ class RunTrackingService : Service(), SensorEventListener {
                     currentPace = currentPaceFormatted,
                     baselinePace = baselinePaceFormatted,
                     paceDropPercent = paceDropPercent.toDouble(),
-                    currentGrade = calculateAverageGradient().toDouble(),
+                    currentGrade = struggleGrade(),
                     totalElevationGain = totalElevationGain,
                     wind = currentWindContext(),
                     elevationRangeM = currentElevationRangeM(),

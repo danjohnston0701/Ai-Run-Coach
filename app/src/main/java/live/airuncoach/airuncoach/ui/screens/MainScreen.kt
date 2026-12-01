@@ -384,8 +384,11 @@ fun MainScreen(
                         val m = dashboardViewModel.targetMinutes.value
                         val s = dashboardViewModel.targetSeconds.value
                         val sessionType = user?.defaultSessionType ?: "RUN"
-                        // For route mode: always default to AI Coach disabled
-                        navController.navigate("map_my_run_setup/route/$dist/$timeOn/$h/$m/$s/false/$sessionType")
+                        // Same default as a free run: the dashboard's AI Coach setting (on unless the
+                        // runner turned it off). Route runs used to open with the coach off; coaching
+                        // now fits around navigation, so Daniel made it the default (2026-12-01).
+                        val aiCoach = dashboardViewModel.isAiCoachEnabled.value
+                        navController.navigate("map_my_run_setup/route/$dist/$timeOn/$h/$m/$s/$aiCoach/$sessionType")
                     } },
                     onNavigateToFreeRunSetup = { gated {
                         val dist = dashboardViewModel.targetDistance.value
@@ -849,7 +852,7 @@ fun MainScreen(
                     onBack = { navController.popBackStack() },
                     onRegenerateRoutes = {
                         viewModel.clearRoutes()
-                        navController.navigate("map_my_run_setup/route/${distanceKm}/${hasTargetTime}/${targetHours}/${targetMinutes}/${targetSeconds}/${aiCoachEnabled}") {
+                        navController.navigate("map_my_run_setup/route/${distanceKm}/${hasTargetTime}/${targetHours}/${targetMinutes}/${targetSeconds}/${aiCoachEnabled}/${routeActivityType}") {
                             popUpTo("route_selection/${distanceKm.toInt()}") { inclusive = true }
                         }
                     },

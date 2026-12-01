@@ -674,7 +674,7 @@ class RunSessionViewModel @Inject constructor(
                     }
                     putExtra(RunTrackingService.EXTRA_HAS_ROUTE, cfg.route != null)
                     putExtra(RunTrackingService.EXTRA_SESSION_TYPE, cfg.activityType.name.lowercase())
-                    putExtra(RunTrackingService.EXTRA_AI_COACH_ENABLED, cfg.aiCoachEnabled)
+                    putExtra(RunTrackingService.EXTRA_AI_COACH_ENABLED, _runState.value.isCoachEnabled)
                     cfg.trainingPlanId?.let { id -> putExtra(RunTrackingService.EXTRA_TRAINING_PLAN_ID, id) }
                     cfg.workoutId?.let      { id -> putExtra(RunTrackingService.EXTRA_WORKOUT_ID, id) }
                     cfg.workoutType?.let    { t  -> putExtra(RunTrackingService.EXTRA_WORKOUT_TYPE, t) }
@@ -1514,6 +1514,10 @@ class RunSessionViewModel @Inject constructor(
         // Reset the cancelled flag when setting a new config - allows a new run attempt
         isSetupCancelled = false
         runConfig = config
+        // The setup screen's AI Coach switch decides this session. The run screen used the saved
+        // dashboard preference instead (default on), so "off" on setup still got a briefing and
+        // full coaching (Daniel 2026-12-01, route run).
+        _runState.update { it.copy(isCoachEnabled = config.aiCoachEnabled) }
 
         val isWalk = config.activityType.name.equals("walk", ignoreCase = true)
         val sessionWord = if (isWalk) "walk" else "run"
@@ -1930,6 +1934,8 @@ class RunSessionViewModel @Inject constructor(
                         putExtra(RunTrackingService.EXTRA_TARGET_TIME, targetTimeMs)
                     }
                     putExtra(RunTrackingService.EXTRA_HAS_ROUTE, it.route != null)
+                    // The phone start never sent this, so the service always coached.
+                    putExtra(RunTrackingService.EXTRA_AI_COACH_ENABLED, _runState.value.isCoachEnabled)
                     // Coaching programme context
                     it.trainingPlanId?.let { id -> putExtra(RunTrackingService.EXTRA_TRAINING_PLAN_ID, id) }
                     it.workoutId?.let { id -> putExtra(RunTrackingService.EXTRA_WORKOUT_ID, id) }
@@ -2496,6 +2502,17 @@ class RunSessionViewModel @Inject constructor(
 
     fun toggleCoach() {
         _runState.update { it.copy(isCoachEnabled = !it.isCoachEnabled) }
+        // Mid-run the switch has to reach the service, which does the coaching.
+        if (RunTrackingService.isServiceRunning.value) {
+            try {
+                context.startService(Intent(context, RunTrackingService::class.java).apply {
+                    action = RunTrackingService.ACTION_SET_AI_COACH
+                    putExtra(RunTrackingService.EXTRA_AI_COACH_ENABLED, _runState.value.isCoachEnabled)
+                })
+            } catch (e: Exception) {
+                Log.w("RunSessionViewModel", "Couldn't pass the coach switch to the service: ${e.message}")
+            }
+        }
     }
 
     /** The month's AI-coaching km are used up; what to show the runner before they start. */
