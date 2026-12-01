@@ -289,7 +289,12 @@ router.post('/api/strava/disconnect', authMiddleware, async (req: AuthenticatedR
     // Deauthorize with Strava (non-fatal). This used to send the stored access token, usually
     // expired after 6 h, to /api/v3/athlete/deauthorize, which doesn't exist, so no disconnect
     // ever freed the athlete's slot on Strava. Now: refresh, then POST /oauth/deauthorize.
-    try {
+    // While new connections are closed (capacity increase under review, 2026-12-01) the
+    // authorisation is kept, so a disconnect can't drop the app below its 10-athlete cap: the
+    // row goes inactive and nothing is imported, and the runner can still revoke on Strava.
+    if (process.env.STRAVA_NEW_CONNECTIONS_ENABLED !== 'true') {
+      console.log('[Strava Disconnect] Connections closed: Strava authorisation kept to hold the athlete count');
+    } else try {
       const result = await deauthorizeStravaAthlete(device.refreshToken ?? null, device.accessToken ?? null);
       console.log(`[Strava Disconnect] Deauthorized with Strava (${result})`);
     } catch (error: any) {
