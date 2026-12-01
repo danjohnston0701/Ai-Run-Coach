@@ -3710,26 +3710,14 @@ class RunTrackingService : Service(), SensorEventListener {
     /** Whole-second form of [currentWatchClockMs] for the km-split clock. */
     private fun currentWatchClockSeconds(): Int = (currentWatchClockMs() / 1000L).toInt()
 
-    /** Fine or approximate location granted (either satisfies a location foreground service). */
-    private fun hasLocationPermission(): Boolean =
-        ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-
     /**
-     * startForeground with an explicit type. With location permission: LOCATION, exactly as
-     * before (the manifest used to declare only that). Without it: CONNECTED_DEVICE, so a watch
-     * session still gets its foreground service. Android 14+ refuses a location-type service
-     * without location permission, so a runner who sent a session to the watch without granting
-     * location got no standby and the phone missed the watch's START: a watch-only run with no
-     * coaching (the Android twin of Carsell's case, 2026-12-01). The watch records the run; the
-     * phone only needs to stay alive. Its prerequisite, CHANGE_NETWORK_STATE, is a normal
-     * permission granted at install.
+     * startForeground as a location service (the manifest's only type). Location is compulsory
+     * before a watch session is sent (PrepareRunOnWatchButton / iOS WatchLocationGate), and a
+     * phone run needs it anyway, so this is always allowed when it runs.
      */
     private fun startForegroundTyped(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val type = if (hasLocationPermission()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                       else ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }

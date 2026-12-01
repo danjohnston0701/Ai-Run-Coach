@@ -55,6 +55,60 @@ fun PrepareRunOnWatchButton(
     isSamsungWatch: Boolean = false
 ) {
     val sendLabel = "Send to ${if (isSamsungWatch) "Samsung" else "Garmin"} Watch"
+
+    // ── Compulsory: Precise location before anything reaches the watch (Daniel, 2026-12-01) ──
+    // The watch records the run, but the phone must keep running with the screen locked to
+    // hear the watch, coach, and save the run and its summary, and it backs up the watch's GPS
+    // if the watch drops out. Its run service is a location service, which Android won't start
+    // without location. Asked here, before the session is sent, never on a run screen the
+    // runner has already put in a pocket. iOS mirror: WatchLocationGate.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var locationDialog by remember { mutableStateOf<String?>(null) }   // "ask" | "settings"
+    fun hasPreciseLocation() = androidx.core.content.ContextCompat.checkSelfPermission(
+        context, android.Manifest.permission.ACCESS_FINE_LOCATION
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val locationLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        if (result[android.Manifest.permission.ACCESS_FINE_LOCATION] == true) onPrepare()
+        else locationDialog = "settings"
+    }
+    val gatedPrepare: () -> Unit = { if (hasPreciseLocation()) onPrepare() else locationDialog = "ask" }
+
+    locationDialog?.let { kind ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { locationDialog = null },
+            title = { Text(if (kind == "ask") "Allow precise location" else "Turn on precise location") },
+            text = {
+                Text(
+                    "Your watch tracks the run. Your phone needs precise location so Ai Run Coach keeps " +
+                        "running with the screen locked: that's how your coach hears your watch and talks to you, " +
+                        "your run is saved with its summary, and the phone takes over the GPS if your watch drops out." +
+                        if (kind == "settings") "\n\nIn Settings, tap Permissions, then Location: choose Allow only while using the app and turn on Use precise location." else ""
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    locationDialog = null
+                    if (kind == "ask") {
+                        locationLauncher.launch(arrayOf(
+                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ))
+                    } else {
+                        context.startActivity(android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", context.packageName, null),
+                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }) { Text(if (kind == "ask") "Continue" else "Open Settings") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { locationDialog = null }) { Text("Not now") }
+            },
+        )
+    }
+
     AnimatedVisibility(
         visible = companionInstalled,
         enter = fadeIn(tween(300)),
@@ -67,7 +121,7 @@ fun PrepareRunOnWatchButton(
                 if (isPrimary) {
                     // Filled teal — watch is the primary action
                     Button(
-                        onClick = onPrepare,
+                        onClick = gatedPrepare,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = teal),
                         shape = RoundedCornerShape(16.dp),
@@ -92,7 +146,7 @@ fun PrepareRunOnWatchButton(
                 } else {
                     // Outlined / dark background — secondary
                     Button(
-                        onClick = onPrepare,
+                        onClick = gatedPrepare,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A1628)),
                         shape = RoundedCornerShape(16.dp),
