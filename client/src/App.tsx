@@ -22,6 +22,7 @@ import Login from "@/pages/Login";
 import AdminAIConfig from "@/pages/AdminAIConfig";
 import AdminCostDashboard from "@/pages/AdminCostDashboard";
 import AdminDevUpdates from "@/pages/AdminDevUpdates";
+import AdminSendPush from "@/pages/AdminSendPush";
 import AdminHub from "@/pages/AdminHub";
 import Routes from "@/pages/Routes";
 import Events from "@/pages/Events";
@@ -114,6 +115,7 @@ function Router() {
       <Route path="/admin/ai-config" component={AdminAIConfig} />
       <Route path="/admin/costs" component={AdminCostDashboard} />
       <Route path="/admin/dev-updates" component={AdminDevUpdates} />
+      <Route path="/admin/push" component={AdminSendPush} />
       <Route path="/observe/:code" component={ObserveLive} />
       <Route path="/join/:code" component={JoinTeam} />
       <Route path="/teams" component={MyTeams} />

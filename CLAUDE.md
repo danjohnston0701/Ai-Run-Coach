@@ -219,6 +219,9 @@ Built 2026-11-29 for the Otago University U21s (Ai Run Coach sponsors the squad;
 ### Development updates & asks (`server/routes-dev-updates.ts`, web `/admin/dev-updates`)
 Daniel asked (2026-11-21) for agents to report through this page on airuncoach.live (admin users only): **questions** he must decide and **tests** he must run (he answers on the page), plus a record of **changes**, **reviews** and **UX testing**, with screenshots. Post with `tools/dev-updates/post.ts entries.json`, using `DEV_UPDATES_URL` and `DEV_UPDATES_API_KEY` (a Replit secret; agents have no admin login). The tool downsizes screenshots with `sips`. Posting by key can't answer entries; only the admin JWT can. Tables `dev_updates` and `dev_update_images` (bytea) are auto-migrated. Read the open entries' answers at the start of a session (`GET /api/dev-updates` with the key). Entries not yet posted wait in `tools/dev-updates/outbox/<date>/`.
 
+### Admin "Send push" (`server/routes-admin-push.ts`, web `/admin/push`)
+One push to one runner (e.g. "we've replied to your support ticket", since Gmail often files the reply under Promotions/Spam). Find by email or user ID (shows whether they have a push registration), write or pick the "support reply" message, send. It's also saved to their in-app notifications (`type = 'admin_message'`). Admin JWT only. Added 2026-12-01.
+
 ### Testing new server code before a redeploy (Neon branch + local server)
 - **Branch:** create a Neon branch (a copy of production) and run `server/index.ts` against it with `EXTERNAL_DATABASE_URL`/`DATABASE_URL` = the branch, `RESEND_API_KEY=` and `DISABLE_SCHEDULER=1`. Never run the local server on a production copy with the scheduler on: its sweeps email and push-notify real users.
 - **Android emulator:** point the debug app at it by writing `debug_api_base_url` = `http://10.0.2.2:3000` into `shared_prefs/user_prefs.xml` (`adb shell run-as live.airuncoach.airuncoach`). No code change is needed.

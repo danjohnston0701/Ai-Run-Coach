@@ -107,6 +107,7 @@ import realtimeCoachingRouter from "./real-time-coaching-integration";
 import { registerSessionCoachingRoutes } from "./routes-session-coaching";
 import { registerSingleSessionRoutes } from "./routes-single-sessions";
 import { registerDevUpdatesRoutes } from "./routes-dev-updates";
+import { registerAdminPushRoutes } from "./routes-admin-push";
 import { registerTeamRoutes } from "./routes-teams";
 import { registerRunEndTrimRoutes } from "./routes-run-end-trim";
 import { registerLifecycleEmailRoutes } from "./routes-lifecycle-emails";
@@ -186,6 +187,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use("/api", guestTourRouter); // pre-login "Take a Tour" tracking — see routes-guest-tour.ts
   registerSessionCoachingRoutes(app);
   registerSingleSessionRoutes(app); // one-off AI-designed sessions — see routes-single-sessions.ts
+  registerAdminPushRoutes(app); // Admin "Send push" to one runner (/admin/push) — see routes-admin-push.ts
   registerDevUpdatesRoutes(app); // Development updates & asks (/admin/dev-updates) — see routes-dev-updates.ts
   registerTeamRoutes(app); // teams + coach console (/join/:code, /coach) — see teams.ts
   registerRunEndTrimRoutes(app, transformRunForAndroid); // "forgot to stop" Run Summary trim
