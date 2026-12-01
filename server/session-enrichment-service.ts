@@ -32,6 +32,7 @@
  *   preceding weeks — genuinely adaptive, not guessed at day one.
  */
 
+import { alignBpmInText } from "./plan-text-sync";
 import { userHasHeartRateSource } from "./hr-source";
 import { planChat } from "./plan-ai";
 import { db } from "./db";
@@ -505,12 +506,23 @@ Apply your exercise physiology knowledge to ANY session type, including novel on
         const safeHRMin = finalHRMin;
         const safeHRMax = finalHRMax;
 
-        // Compute corrected duration in seconds from distance × pace (fixes the "45 min for 35 min run" bug)
+        // Duration from distance × pace — only for sessions run at one pace (fixes the "45 min
+        // for 35 min run" bug). A tempo, fartlek or interval session's targetPace is its work
+        // pace (clamped to the tempo/interval band), while its warm-up, cool-down and recoveries
+        // are easy, so distance × that pace cut Ravi's 44-minute fartlek to 37.6 min
+        // (2026-12-01). Those keep the generated duration, which is the whole session.
+        const steadyPace = category === "easy" || category === "long" || category === "recovery";
         const effectivePaceSecs = parsePaceToSecs(safePace ?? workoutRecord.targetPace);
         const correctedDurationSecs =
-          workoutRecord.distance && effectivePaceSecs
+          (steadyPace || !(Number(workoutRecord.duration) > 0)) && workoutRecord.distance && effectivePaceSecs
             ? Math.round(workoutRecord.distance * effectivePaceSecs)
             : workoutRecord.duration ?? null;
+
+        // The text's bpm figures follow the zone stored here (plan-text-sync.ts)
+        const textMin = hasHeartRateSource ? (safeHRMin ?? workoutRecord.hrZoneMinBpm) : null;
+        const textMax = hasHeartRateSource ? (safeHRMax ?? workoutRecord.hrZoneMaxBpm) : null;
+        const alignedInstructions = alignBpmInText(workoutRecord.instructions, textMin, textMax, hasHeartRateSource);
+        const alignedDescription = alignBpmInText(workoutRecord.description, textMin, textMax, hasHeartRateSource);
 
         await db
           .update(plannedWorkouts)
@@ -532,6 +544,8 @@ Apply your exercise physiology knowledge to ANY session type, including novel on
                   hrZoneNumber: null, hrZoneMinBpm: null, hrZoneMaxBpm: null, hrZoneScenario: null,
                   intervalHeartRateMin: null, intervalHeartRateMax: null, restHeartRateMax: null,
                 }),
+            instructions: alignedInstructions,
+            description: alignedDescription,
             isEnrichmentPending: false, // Mark as enriched — app can show real targets now
           } as any)
           .where(eq(plannedWorkouts.id, enrichment.id));

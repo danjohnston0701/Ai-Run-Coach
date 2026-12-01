@@ -18581,22 +18581,50 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         return res.status(404).json({ error: "Plan not found or not authorized" });
       }
 
-      // Update each workout with new day of week and scheduled date
-      for (const update of updates) {
-        // Parse date string "yyyy-MM-dd" as UTC date at midnight
-        const [year, month, day] = update.scheduledDate.split('-').map(Number);
-        const scheduledDate = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-        
-        if (isNaN(scheduledDate.getTime())) {
-          return res.status(400).json({ error: `Invalid date format: ${update.scheduledDate}` });
+      // The new date is worked out here from the session's own plan week (Monday–Sunday, as
+      // plans are generated) and the chosen day, not taken from the app. Ravi (iOS 1.8.32,
+      // 2026-12-01) got "Invalid date format": iOS couldn't read the timestamp it was sent, so
+      // it sent the session's old timestamp straight back. Both apps also counted weeks from
+      // Sunday, so a move to Sunday landed in the previous week. Apps send Sunday as 0 (older)
+      // or 7 (newer, Monday-first picker); stored dayOfWeek stays as plan generation saves it,
+      // 0 = Sunday … 6 = Saturday (JS getDay), which both apps display via day % 7.
+      const parseDay = (v: unknown): Date | null => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? ""));
+        if (!m) return null;
+        const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        return isNaN(d.getTime()) ? null : d;
+      };
+      const isoWeekday = (d: Date) => ((d.getUTCDay() + 6) % 7) + 1; // 1 = Mon … 7 = Sun
+      const resolved: Array<{ workoutId: string; dayOfWeek: number; scheduledDate: Date }> = [];
+      for (const update of updates ?? []) {
+        const [existing] = await db.select({ scheduledDate: plannedWorkouts.scheduledDate })
+          .from(plannedWorkouts)
+          .where(and(eq(plannedWorkouts.id, update.workoutId), eq(plannedWorkouts.trainingPlanId, planId)))
+          .limit(1);
+        if (!existing) {
+          return res.status(404).json({ success: false, error: "Session not found in this plan", message: "Session not found in this plan" });
         }
-        
+        const targetDay = update.dayOfWeek === 0 ? 7 : update.dayOfWeek; // 1 = Mon … 7 = Sun
+        let scheduledDate: Date | null = null;
+        const current = existing.scheduledDate ? new Date(existing.scheduledDate) : null;
+        if (current && targetDay >= 1 && targetDay <= 7) {
+          const base = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()));
+          const monday = new Date(base.getTime() - (isoWeekday(base) - 1) * 86_400_000);
+          scheduledDate = new Date(monday.getTime() + (targetDay - 1) * 86_400_000);
+        } else {
+          scheduledDate = parseDay(update.scheduledDate);
+        }
+        if (!scheduledDate) {
+          const msg = "Couldn't work out the new date for that session. Please try again.";
+          return res.status(400).json({ success: false, error: msg, message: msg });
+        }
+        resolved.push({ workoutId: update.workoutId, dayOfWeek: scheduledDate.getUTCDay(), scheduledDate });
+      }
+
+      for (const r of resolved) {
         await db.update(plannedWorkouts)
-          .set({
-            dayOfWeek: update.dayOfWeek,
-            scheduledDate: scheduledDate
-          })
-          .where(eq(plannedWorkouts.id, update.workoutId));
+          .set({ dayOfWeek: r.dayOfWeek, scheduledDate: r.scheduledDate })
+          .where(and(eq(plannedWorkouts.id, r.workoutId), eq(plannedWorkouts.trainingPlanId, planId)));
       }
 
       res.json({ success: true, message: "Workouts rescheduled successfully" });

@@ -27,7 +27,7 @@ import java.util.*
  */
 data class ScheduleEditState(
     val workout: WorkoutDetails,
-    val currentDay: Int,  // 0=Sun, 1=Mon, etc.
+    val currentDay: Int,  // 1 = Mon … 7 = Sun, like the plans
     val currentDate: String,  // ISO date
     var selectedDay: Int = -1,  // -1 means not changed
     var selectedDate: String? = null
@@ -47,18 +47,19 @@ fun ChangeScheduleDialog(
             week.workouts.map { workout ->
                 ScheduleEditState(
                     workout = workout,
-                    currentDay = workout.dayOfWeek,
+                    currentDay = if (workout.dayOfWeek == 0) 7 else workout.dayOfWeek, // older reschedules stored 0 for Sunday
                     currentDate = workout.scheduledDate ?: ""
                 )
             }
         )
     }
 
+    // Indexed by dayOfWeek % 7, so 7 (Sunday) → "Sun".
     val dayNames = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
-    
-    // Calculate week start date for context
+
+    // Monday of this plan week (plans run Monday–Sunday)
     val weekStartDate = remember {
-        calculateWeekStartDate(planCreatedAt, week.weekNumber)
+        calculateWeekStartDate(week, planCreatedAt)
     }
 
     AlertDialog(
@@ -250,11 +251,11 @@ private fun DayPickerGrid(
     onDaySelected: (day: Int, date: String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 7 rows, one for each day of the week (Sunday through Saturday)
-        for (dayOfWeek in 0 until 7) {
+        // 7 rows, Monday (1) through Sunday (7), like the plan weeks
+        for (dayOfWeek in 1..7) {
             DayButtonRow(
                 dayOfWeek = dayOfWeek,
-                dayName = dayNames[dayOfWeek],
+                dayName = dayNames[dayOfWeek % 7],
                 isSelected = selectedDay == dayOfWeek,
                 isCurrent = currentDay == dayOfWeek,
                 weekStartDate = weekStartDate,
@@ -278,8 +279,8 @@ private fun DayButtonRow(
     val dateString = remember(weekStartDate, dayOfWeek) {
         if (weekStartDate != null) {
             val cal = weekStartDate.clone() as Calendar
-            cal.add(Calendar.DAY_OF_MONTH, dayOfWeek)
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            cal.add(Calendar.DAY_OF_MONTH, dayOfWeek - 1)
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
             sdf.format(cal.time)
         } else ""
     }
@@ -331,34 +332,24 @@ private fun DayButtonRow(
 
 
 /**
- * Calculate the Sunday of the week given plan creation date and week number
- * (Sun=0, Mon=1, Tue=2, Wed=3, Thu=4, Fri=5, Sat=6)
+ * Monday of the plan week, in UTC (plan dates are UTC calendar days). Taken from any session's
+ * scheduledDate ("2026-12-02T00:00:00.000Z"); the plan's createdAt is only a fallback. The old
+ * version counted Sunday-first weeks from createdAt, so a move to Sunday showed (and sent) the
+ * previous week's Sunday.
  */
-private fun calculateWeekStartDate(planCreatedAt: String?, weekNumber: Int): Calendar? {
-    if (planCreatedAt == null) return null
-    
-    return try {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
-        val planCreatedDate = sdf.parse(planCreatedAt) ?: return null
-        
-        val planCalendar = Calendar.getInstance().apply {
-            time = planCreatedDate
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            
-            // Adjust to Sunday of that week (DAY_OF_WEEK: 1=Sun, 2=Mon, 3=Tue ... 7=Sat)
-            val dayOfWeek = get(Calendar.DAY_OF_WEEK)
-            val daysToSunday = dayOfWeek - 1  // 0 if already Sunday, 1 if Monday, etc.
-            add(Calendar.DAY_OF_MONTH, -daysToSunday)
-            
-            // Move forward to the requested week
-            add(Calendar.WEEK_OF_YEAR, weekNumber - 1)
+private fun calculateWeekStartDate(week: WeekDetails, planCreatedAt: String?): Calendar? {
+    val utc = TimeZone.getTimeZone("UTC")
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utc }
+    fun mondayOf(dateStr: String): Calendar? = try {
+        val date = sdf.parse(dateStr.take(10)) ?: return null
+        Calendar.getInstance(utc, Locale.US).apply {
+            time = date
+            val dow = get(Calendar.DAY_OF_WEEK) // 1 = Sun … 7 = Sat
+            add(Calendar.DAY_OF_MONTH, -((dow + 5) % 7))
         }
-        
-        planCalendar
     } catch (_: Exception) {
         null
     }
+    week.workouts.firstNotNullOfOrNull { w -> w.scheduledDate?.let { mondayOf(it) } }?.let { return it }
+    return planCreatedAt?.let { mondayOf(it) }?.apply { add(Calendar.DAY_OF_MONTH, (week.weekNumber - 1) * 7) }
 }

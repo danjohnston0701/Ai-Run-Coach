@@ -5,6 +5,7 @@
  * Plans are tailored to user's fitness level, goals, and current training load.
  */
 
+import { alignBpmInText } from "./plan-text-sync";
 import { userHasHeartRateSource } from "./hr-source";
 import { weeksToRace } from "./plan-goal-match";
 import { trialWeeksToGenerate, isPlanCapped } from "./plan-trial-cap";
@@ -1908,8 +1909,9 @@ App capabilities available in every session: real-time GPS pace/distance, live a
             effortDescription: workout.effortLabel ?? effortDescription, // Store GPT's effort intent
             effortLabel: workout.effortLabel ?? null,
             isEnrichmentPending,
-            description: workout.description,
-            instructions: workout.instructions,
+            // The AI's own bpm figures in the text become the stored zone (plan-text-sync.ts)
+            description: alignBpmInText(workout.description, hrZoneMinBpm, hrZoneMaxBpm, hasHeartRateSource),
+            instructions: alignBpmInText(workout.instructions, hrZoneMinBpm, hrZoneMaxBpm, hasHeartRateSource),
             isCompleted: false,
             // Interval/rep structure — set by GPT at generation time
             intervalCount:          workout.intervalCount ?? null,
