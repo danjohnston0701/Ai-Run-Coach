@@ -3,6 +3,8 @@ package live.airuncoach.airuncoach.service
 import live.airuncoach.airuncoach.util.AppAnalytics
 import android.Manifest
 import android.app.Notification
+import android.content.pm.ServiceInfo
+import androidx.core.app.ServiceCompat
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -2101,10 +2103,7 @@ class RunTrackingService : Service(), SensorEventListener {
             return
         }
         try {
-            startForeground(
-                NOTIFICATION_ID,
-                createNotification("Watch Ready", "Press START on your watch to begin")
-            )
+            startForegroundTyped(createNotification("Watch Ready", "Press START on your watch to begin"))
             isInWatchStandby = true
             Log.d("RunTrackingService", "⌚ Service in standby — foreground started, waiting for watch START")
         } catch (e: Exception) {
@@ -2188,7 +2187,7 @@ class RunTrackingService : Service(), SensorEventListener {
         // CRITICAL: Call startForeground IMMEDIATELY to avoid ANR
         try {
             val startingLabel = if (currentActivityType == "walk") "Starting walk..." else "Starting run..."
-            startForeground(NOTIFICATION_ID, createNotification(startingLabel, "Initializing GPS"))
+            startForegroundTyped(createNotification(startingLabel, "Initializing GPS"))
             Log.d("RunTrackingService", "Foreground service started successfully")
         } catch (e: Exception) {
             // Most common cause: Android 14+ blocks starting a location-type foreground
@@ -3711,8 +3710,39 @@ class RunTrackingService : Service(), SensorEventListener {
     /** Whole-second form of [currentWatchClockMs] for the km-split clock. */
     private fun currentWatchClockSeconds(): Int = (currentWatchClockMs() / 1000L).toInt()
 
+    /** Fine or approximate location granted (either satisfies a location foreground service). */
+    private fun hasLocationPermission(): Boolean =
+        ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * startForeground with an explicit type. With location permission: LOCATION, exactly as
+     * before (the manifest used to declare only that). Without it: CONNECTED_DEVICE, so a watch
+     * session still gets its foreground service. Android 14+ refuses a location-type service
+     * without location permission, so a runner who sent a session to the watch without granting
+     * location got no standby and the phone missed the watch's START: a watch-only run with no
+     * coaching (the Android twin of Carsell's case, 2026-12-01). The watch records the run; the
+     * phone only needs to stay alive. Its prerequisite, CHANGE_NETWORK_STATE, is a normal
+     * permission granted at install.
+     */
+    private fun startForegroundTyped(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val type = if (hasLocationPermission()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                       else ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
     private fun requestLocationUpdates() {
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            // A watch run carries on without phone GPS: the watch is the source and this was only
+            // the fallback for a quiet watch. Stopping here ended the whole run.
+            if (wasRunStartedByWatch || isInWatchStandby) {
+                Log.w("RunTrackingService", "No location permission: no phone GPS fallback, the watch run continues")
+                return
+            }
             Log.e("RunTrackingService", "Location permission not granted - stopping service")
             stopSelf()
             return
@@ -6246,7 +6276,7 @@ class RunTrackingService : Service(), SensorEventListener {
         withContext(Dispatchers.Main) {
             try {
                 val label = if (isWalk) "Reconnecting to your walk…" else "Reconnecting to your run…"
-                startForeground(NOTIFICATION_ID, createNotification(label, "Syncing with your Garmin watch"))
+                startForegroundTyped(createNotification(label, "Syncing with your Garmin watch"))
             } catch (e: Exception) {
                 Log.e("RunTrackingService", "Failed to start foreground service during reattach", e)
                 com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().recordException(e)
