@@ -16,13 +16,21 @@ appId: live.airuncoach.airuncoach
 - scroll
 - runFlow: pause.yaml
 - runFlow: pause.yaml
+- scrollUntilVisible:
+    element: "Graphs"
+    direction: UP
+    speed: 60
 - tapOn: "Graphs"
 - runFlow: pause.yaml
 - runFlow: pause.yaml
 - scroll
 - runFlow: pause.yaml
 - runFlow: pause.yaml
-- tapOn: "Ai Insights"
+- scrollUntilVisible:
+    element: "A[Ii] Insights"
+    direction: UP
+    speed: 60
+- tapOn: "A[Ii] Insights"
 - runFlow: pause.yaml
 - scrollUntilVisible:
     element: "Generate AI Insights"

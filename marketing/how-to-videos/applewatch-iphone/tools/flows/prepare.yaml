@@ -1,4 +1,4 @@
-# Scene 4 (phone): 5 km / 26:40 preset on the dashboard → Run Without Route → Prepare for Watch
+# Scene 4 (phone): 5 km / 26:40 preset on the dashboard → Run Without Route → Send to Apple Watch
 # → Waiting for Watch. Target time is preset in the app's
 # container prefs (see RECORDING.md).
 appId: live.airuncoach.Ai-Run-Coach
@@ -13,7 +13,7 @@ appId: live.airuncoach.Ai-Run-Coach
 - tapOn: "RUN WITHOUT ROUTE"
 - runFlow: pause.yaml
 - runFlow: pause.yaml
-- tapOn: "Prepare for Watch"
+- tapOn: "Send to Apple Watch"
 - runFlow: pause.yaml
 - extendedWaitUntil:
     visible: "Waiting for Watch"
