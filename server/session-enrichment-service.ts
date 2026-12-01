@@ -513,9 +513,18 @@ Apply your exercise physiology knowledge to ANY session type, including novel on
         // (2026-12-01). Those keep the generated duration, which is the whole session.
         const steadyPace = category === "easy" || category === "long" || category === "recovery";
         const effectivePaceSecs = parsePaceToSecs(safePace ?? workoutRecord.targetPace);
+        const hasGeneratedDuration = Number(workoutRecord.duration) > 0;
+        // A quality session the generator gave no duration: its warm-up, cool-down and
+        // recoveries are easy, so estimate on the midpoint of its work pace and easy pace
+        // (Ravi's 5.5 km fartlek came out at 31 min on the tempo pace alone; ~35 min really).
+        const easyMidSecs = paceAnchor ? (paceAnchor.easy.min + paceAnchor.easy.max) / 2 : null;
+        const qualityEstimateSecs = !steadyPace && effectivePaceSecs && easyMidSecs
+          ? (effectivePaceSecs + easyMidSecs) / 2 : effectivePaceSecs;
         const correctedDurationSecs =
-          (steadyPace || !(Number(workoutRecord.duration) > 0)) && workoutRecord.distance && effectivePaceSecs
+          steadyPace && workoutRecord.distance && effectivePaceSecs
             ? Math.round(workoutRecord.distance * effectivePaceSecs)
+            : !hasGeneratedDuration && workoutRecord.distance && qualityEstimateSecs
+            ? Math.round(workoutRecord.distance * qualityEstimateSecs)
             : workoutRecord.duration ?? null;
 
         // The text's bpm figures follow the zone stored here (plan-text-sync.ts)
