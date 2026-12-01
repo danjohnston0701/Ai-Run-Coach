@@ -16,7 +16,7 @@ Nothing is deleted until Railway has run cleanly for 7 days.
 | Railway service (US East, `ai-run-coach-production.up.railway.app`) | ✅ deploys from `main` (auto-deploy on push), on a **test copy** of the database, jobs off |
 | All 47 secrets on Railway, checked against the code | ✅ |
 | Every page and API response matches live Replit | ✅ login ~25% faster server-side |
-| Domain DNS can point at Railway | ⏳ Cloudflare zone ready (all 15 records verified); waiting on Replit Support to switch nameservers (0.3) |
+| Domain DNS can point at Railway | ✅ nameservers on Cloudflare (2026-12-01); domain in Daniel's name.com account, auto-renew on; transfer to Cloudflare Registrar next (0.5) |
 | Live production | Still 100% on Replit |
 
 ## Phase 0: Move the domain's DNS off Replit (start now, takes days)
@@ -36,7 +36,10 @@ supports the bare-domain CNAME that Railway needs).
       Done 2026-11-15: the scan missed `zb10269481`, `171847._domainkey` and `_railway-verify` (added by hand) and had
       proxied `@` and `www` (switched to DNS only). Querying `desi.ns.cloudflare.com` directly gives answers identical to
       the current name.com nameservers for every record. DNSSEC is off (no DS record), so nothing to disable first.
-- [ ] **0.3** Contact **Replit Support** and ask them to either change the nameservers to the two Cloudflare gives you,
+- [x] **0.3** Done 2026-12-02: Replit moved the domain into Daniel's own name.com account (account push, no ICANN transfer);
+      auto-renew is on there; nameservers switched to Cloudflare in name.com, live at the `.live` registry 2026-12-01 ~22:57 UTC.
+      Note: name.com re-locked the domain after the move; unlock it before step 0.5.
+      Original plan: contact **Replit Support** and ask them to either change the nameservers to the two Cloudflare gives you,
       or unlock the domain and send the transfer (EPP/auth) code. Ask for both; nameservers first is fastest.
       Message to send:
       > Hi, I own the domain **airuncoach.live**, registered through Replit Domains on this account. I'm moving its DNS to Cloudflare.
