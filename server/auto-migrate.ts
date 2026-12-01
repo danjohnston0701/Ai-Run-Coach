@@ -222,6 +222,23 @@ export async function runAutoMigrations(): Promise<void> {
       name: "idx_dev_update_images_update",
       sql: "CREATE INDEX IF NOT EXISTS idx_dev_update_images_update ON dev_update_images(update_id, position)",
     },
+    // ── strava_slot_swaps — new Strava connections swap out inactive athletes (strava-slot-swap.ts) ──
+    {
+      name: "strava_slot_swaps.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS strava_slot_swaps (
+          id                    SERIAL PRIMARY KEY,
+          evicted_user_id       VARCHAR NOT NULL UNIQUE,
+          status                TEXT NOT NULL,
+          deauth_result         TEXT,
+          evicted_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          reserved_for_user_id  VARCHAR,
+          reserved_at           TIMESTAMPTZ,
+          filled_by_user_id     VARCHAR,
+          filled_at             TIMESTAMPTZ
+        )
+      `,
+    },
     // ── plan_generation_jobs — background plan generation (server/plan-jobs.ts) ──
     {
       name: "plan_generation_jobs.create_table",

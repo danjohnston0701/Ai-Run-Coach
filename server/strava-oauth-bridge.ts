@@ -22,6 +22,7 @@ import {
   retrieveTemporaryToken,
   refreshStravaToken,
 } from './strava-oauth-service';
+import { claimStravaSlot, markStravaSlotFilled, deauthorizeStravaAthlete } from './strava-slot-swap';
 
 const router = express.Router();
 
@@ -108,7 +109,9 @@ router.post('/api/strava/auth/authorize', authMiddleware, async (req: Authentica
         .select({ id: connectedDevices.id })
         .from(connectedDevices)
         .where(and(eq(connectedDevices.userId, userId), eq(connectedDevices.deviceType, 'strava')));
-      if (!existing) {
+      // A runner with no connection gets one by swapping out an inactive athlete, so the app
+      // stays at its full 10 while the capacity increase is reviewed (strava-slot-swap.ts).
+      if (!existing && !(await claimStravaSlot(userId))) {
         return res.status(503).json({
           success: false,
           error: 'Strava connections are temporarily unavailable. Please try again later.',
@@ -240,6 +243,8 @@ router.get('/strava/callback', async (req: Request, res: Response) => {
       console.log('[Strava Callback] Created new device');
     }
 
+    await markStravaSlotFilled(userId).catch((e: any) => console.error('[StravaSlot] mark filled:', e.message));
+
     // Mark state as processed (instead of deleting) so Chrome replays of the same
     // redirect URL return success rather than throwing a CSRF error.
     // The record will expire naturally via the expiresAt timestamp (10 minutes).
@@ -281,15 +286,14 @@ router.post('/api/strava/disconnect', authMiddleware, async (req: AuthenticatedR
       return res.status(404).json({ error: 'Strava not connected' });
     }
 
-    // Deauthorize with Strava (non-fatal — a 404 just means the token already expired
-    // or the athlete already revoked access in the Strava app, both of which are fine)
-    if (device.accessToken) {
-      try {
-        const { deregisterFromStrava } = await import('./strava-upload-service');
-        await deregisterFromStrava(device.accessToken);
-      } catch (error) {
-        console.warn('[Strava Disconnect] Deregistration failed (non-fatal):', error);
-      }
+    // Deauthorize with Strava (non-fatal). This used to send the stored access token, usually
+    // expired after 6 h, to /api/v3/athlete/deauthorize, which doesn't exist, so no disconnect
+    // ever freed the athlete's slot on Strava. Now: refresh, then POST /oauth/deauthorize.
+    try {
+      const result = await deauthorizeStravaAthlete(device.refreshToken ?? null, device.accessToken ?? null);
+      console.log(`[Strava Disconnect] Deauthorized with Strava (${result})`);
+    } catch (error: any) {
+      console.warn('[Strava Disconnect] Deauthorization failed (non-fatal):', error?.response?.data ?? error?.message);
     }
 
     // Mark ALL strava device rows for this user inactive, not just the first one.
