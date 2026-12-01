@@ -60,6 +60,14 @@ import live.airuncoach.airuncoach.R
 import live.airuncoach.airuncoach.data.SessionManager
 import live.airuncoach.airuncoach.domain.model.AiCoachingNote
 import live.airuncoach.airuncoach.domain.model.KmSplit
+import live.airuncoach.airuncoach.domain.model.ManualSessionStructure
+import live.airuncoach.airuncoach.domain.model.SessionKind
+import live.airuncoach.airuncoach.domain.model.SessionPhaseRecord
+import live.airuncoach.airuncoach.domain.model.SessionTypeOption
+import live.airuncoach.airuncoach.domain.model.SessionTypes
+import live.airuncoach.airuncoach.ui.components.ConfigureSessionCard
+import live.airuncoach.airuncoach.ui.components.ManualStructureDraft
+import live.airuncoach.airuncoach.ui.components.SessionTypePickerRow
 import live.airuncoach.airuncoach.domain.model.LatLng
 import live.airuncoach.airuncoach.domain.model.LocationPoint
 import live.airuncoach.airuncoach.domain.model.RunSession
@@ -480,7 +488,7 @@ private fun tailPages(watchChoice: TourWatchChoice): List<InfoPage> = listOf(
     // Watch users get the pairing pointer here now that the Connected Devices step is gone.
     InfoPage(
         Icons.AutoMirrored.Filled.DirectionsRun, "You're Ready to Run",
-        "That's the tour. Set a goal, start a free run, or generate a route from your Dashboard whenever you're ready — your AI coach will be with you every step of the way." +
+        "That's the tour. Set a goal, start a free run or a session like intervals, or generate a route from your Dashboard whenever you're ready. Run with friends in a group run, or let them follow you live. Your AI coach is with you every step of the way." +
             when (watchChoice) {
                 TourWatchChoice.GARMIN_WATCH -> "\n\nPair your Garmin from Profile → Connected Devices and the app walks you through installing the watch app."
                 TourWatchChoice.SAMSUNG_WATCH -> "\n\nPair your Galaxy Watch from Profile → Connected Devices."
@@ -508,6 +516,8 @@ private fun TourStepController(
     val tail = remember { tailPages(watchChoice) }
     val totalSteps = lead.size + INTERACTIVE_STEP_COUNT + tail.size
     var step by remember { mutableIntStateOf(0) }
+    // What the runner set up on the setup step, carried to the run screen and the summary.
+    var chosen by remember { mutableStateOf(TourChosen(SessionTypes.FREE_RUN, null)) }
 
     // One "step" event per page shown (step is 0-based here, 1-based on the wire — 0 is the
     // watch-choice screen). This is what answers "how far did they get?".
@@ -548,6 +558,8 @@ private fun TourStepController(
                 interactiveIndex in 0 until INTERACTIVE_STEP_COUNT -> InteractiveStep(
                     index = interactiveIndex,
                     watchChoice = watchChoice,
+                    chosen = chosen,
+                    onChosen = { chosen = it },
                     onAdvance = ::advance,
                 )
                 else -> {
@@ -616,13 +628,18 @@ private fun InfoPageContent(
 // and why. Only the highlighted element responds to taps, matching a scripted guided-tour
 // convention (Duolingo-style) rather than free exploration.
 
+/** The session the runner set up on the tour's setup step (reps only for a REPS type). */
+private data class TourChosen(val type: SessionTypeOption, val structure: ManualSessionStructure?)
+
 @Composable
-private fun InteractiveStep(index: Int, watchChoice: TourWatchChoice, onAdvance: () -> Unit) {
+private fun InteractiveStep(
+    index: Int, watchChoice: TourWatchChoice, chosen: TourChosen, onChosen: (TourChosen) -> Unit, onAdvance: () -> Unit,
+) {
     when (index) {
         0 -> MockDashboardScreen(onRunWithoutRoute = onAdvance)
-        1 -> MockRunSetupScreen(watchChoice = watchChoice, onProceed = onAdvance)
-        2 -> MockRunSessionScreen(watchChoice = watchChoice, onFinished = onAdvance)
-        3 -> MockRunSummaryScreen(onFinished = onAdvance)
+        1 -> MockRunSetupScreen(watchChoice = watchChoice, onChosen = onChosen, onProceed = onAdvance)
+        2 -> MockRunSessionScreen(watchChoice = watchChoice, chosen = chosen, onFinished = onAdvance)
+        3 -> MockRunSummaryScreen(chosen = chosen, onFinished = onAdvance)
         4 -> MockAiPlansScreen(onAdvance = onAdvance)
     }
 }
@@ -828,8 +845,8 @@ private fun MockDashboardScreen(onRunWithoutRoute: () -> Unit) {
 /**
  * Faithful clone of MapMyRunSetupScreen for both of its modes ("no_route" = Dashboard's RUN
  * WITHOUT ROUTE, "route" = RUN WITH ROUTE). Composed from that screen's own `internal` section
- * composables (SetupHeader, GpsAlertIfNeeded, CompactModeRow, TargetDistanceCard,
- * CompactTargetTimeSection, AiCoachToggleSection, GroupRunSection, PrimaryCtaButton /
+ * composables (SetupHeader, GpsAlertIfNeeded, SessionTypePickerRow, ConfigureSessionCard,
+ * TargetDistanceCard, AiCoachToggleSection, GroupRunSection, PrimaryCtaButton /
  * OutlinedCtaButton / PrepareRunOnWatchButton) laid out in the same order with the same
  * spacing and the same fixed bottom CTA bar — so it IS the real screen visually, minus the
  * ViewModel, GPS, friends fetch and persistence. Every control is live (distance slider,
@@ -841,65 +858,29 @@ private fun MockDashboardScreen(onRunWithoutRoute: () -> Unit) {
  * appears and the CTA enables; a short fake acquisition reproduces that beat.
  */
 /**
- * Walks the four things this screen can do — target time, in-run AI coaching, group runs,
- * live tracking — pulsing each control and scrolling it into view, with a line of copy
- * explaining it. Previously this rendered once with a banner reading "Everything here is
- * live — try it", which told a new user nothing about what was on the screen. The user can
- * still touch anything at any point; Next just moves the spotlight on. The final beat drops
- * the highlight and points at the CTA.
+ * Session types (2026-12-01, Daniel): the setup step now shows what's new on this screen since
+ * 19 Nov, the session-type picker and Configure session, in two beats instead of the old four
+ * (target time, AI coach, live tracking, group run). The guest-tour funnel lost most visitors on
+ * this step (23 of 121 left on it, 6 Oct – 1 Dec), so it got shorter, not longer. Group runs and
+ * live tracking moved to the closing page. Kept 1:1 with iOS.
  *
- * No "invite a friend" beat: the tour has no friends list (a brand-new user has none), so the
- * copy describes what the toggles do rather than asking the user to pick someone.
+ * Beat 1 pulses the real SessionTypePickerRow; tapping it opens the real sheet of every session
+ * type. Picking a reps type (or "Pick for me" → Intervals) shows the real ConfigureSessionCard,
+ * which beat 2 explains. The chosen session carries on to the run screen (rep strip) and the
+ * summary (session breakdown), so the tour tells one story.
  */
-private enum class SetupHighlight { TARGET_TIME, AI_COACH, GROUP_RUN, LIVE_TRACKING }
-
-/**
- * Beat copy + which control it points at, in the order the tour walks them.
- *
- * Order follows the screen top-to-bottom (target time → AI coach → GroupRunSection's Live
- * Tracking row then its Group Session row) so the spotlight only ever moves downward. iOS's
- * setup screen orders its sections differently and its beats follow ITS layout — the two
- * lists deliberately don't match, since no one sees both and a jumping spotlight is worse
- * than cross-platform beat parity nobody can observe.
- */
-private val setupBeats: List<Pair<SetupHighlight, String>> = listOf(
-    SetupHighlight.TARGET_TIME to
-        "Set a target time and your coach paces you to it — you'll hear how far ahead or behind you are as you run.",
-    SetupHighlight.AI_COACH to
-        "In-run AI coaching, on or off. Leave it on for live cues on pace, heart rate and form; switch it off for a quiet run.",
-    SetupHighlight.LIVE_TRACKING to
-        "Live Tracking shares your run as it happens. Invite friends by email and they can follow you on a map, no account needed.",
-    SetupHighlight.GROUP_RUN to
-        "Turn any run into a group session — everyone runs their own route, and you all see each other's progress in real time.",
-)
+private enum class SetupBeat { SESSION_TYPE, CONFIGURE, DONE }
 
 @Composable
-private fun MockRunSetupScreen(watchChoice: TourWatchChoice, onProceed: () -> Unit) {
+private fun MockRunSetupScreen(watchChoice: TourWatchChoice, onChosen: (TourChosen) -> Unit, onProceed: () -> Unit) {
     val hasWatch = watchChoice != TourWatchChoice.PHONE_ONLY
-    var beat by remember { mutableIntStateOf(0) }
-    val isLastBeat = beat >= setupBeats.size
-    val highlight = if (isLastBeat) null else setupBeats[beat].first
+    var beat by remember { mutableStateOf(SetupBeat.SESSION_TYPE) }
     val listState = rememberLazyListState()
-
-    // Scroll the control being called out into view. These indices are the LazyColumn item
-    // positions below — the four controls sit well below the fold on a phone, so a pulse the
-    // user can't see would be useless. Live Tracking and Group Run share one item (they're
-    // both rows of GroupRunSection's card), hence the same index for both.
-    LaunchedEffect(beat) {
-        val index = when (highlight) {
-            SetupHighlight.TARGET_TIME -> 7
-            SetupHighlight.AI_COACH -> 9
-            SetupHighlight.GROUP_RUN, SetupHighlight.LIVE_TRACKING -> 11
-            null -> return@LaunchedEffect
-        }
-        listState.animateScrollToItem(index)
-    }
-    var activityMode by remember { mutableStateOf(ActivityMode.RUN) }
+    var sessionOption by remember { mutableStateOf(SessionTypes.FREE_RUN) }
+    var structureDraft by remember { mutableStateOf(ManualStructureDraft()) }
+    var configureSession by remember { mutableStateOf(true) }
+    val isRepSession = sessionOption.kind == SessionKind.REPS
     var targetDistance by remember { mutableFloatStateOf(5f) }
-    var isTargetTimeEnabled by remember { mutableStateOf(false) }
-    var targetHours by remember { mutableStateOf("00") }
-    var targetMinutes by remember { mutableStateOf("30") }
-    var targetSeconds by remember { mutableStateOf("00") }
     var isAiCoachEnabled by remember { mutableStateOf(true) }
     var isLiveTrackingEnabled by remember { mutableStateOf(false) }
     var liveTrackingObservers by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -909,9 +890,34 @@ private fun MockRunSetupScreen(watchChoice: TourWatchChoice, onProceed: () -> Un
     var gpsLocked by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(1400); gpsLocked = true }
 
-    val activityTypeLabel = if (activityMode == ActivityMode.WALK) "WALK" else "RUN"
-    val title = "CONFIGURE YOUR $activityTypeLabel"
-    val subtitle = "Set your ${activityTypeLabel.lowercase()} details"
+    fun choose(option: SessionTypeOption) {
+        sessionOption = option
+        if (option.kind == SessionKind.REPS) {
+            structureDraft = ManualStructureDraft.defaultFor(option.key)
+            configureSession = true
+            beat = SetupBeat.CONFIGURE
+        } else {
+            beat = SetupBeat.DONE
+        }
+    }
+
+    // Scroll the control being called out into view (LazyColumn item positions below).
+    LaunchedEffect(beat) {
+        when (beat) {
+            SetupBeat.SESSION_TYPE -> listState.animateScrollToItem(3)
+            SetupBeat.CONFIGURE -> listState.animateScrollToItem(5)
+            SetupBeat.DONE -> Unit
+        }
+    }
+
+    val isWalk = sessionOption.activity == live.airuncoach.airuncoach.domain.model.PhysicalActivityType.WALK
+    val activityTypeLabel = if (isWalk) "WALK" else "RUN"
+    val structure = if (isRepSession && configureSession) structureDraft.toStructure() else null
+
+    fun proceed() {
+        onChosen(TourChosen(sessionOption, structure))
+        onProceed()
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(Colors.backgroundRoot)) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -921,36 +927,37 @@ private fun MockRunSetupScreen(watchChoice: TourWatchChoice, onProceed: () -> Un
                 // Same clearance the real screen reserves above its fixed CTA bar.
                 contentPadding = PaddingValues(bottom = if (hasWatch) 280.dp else 140.dp),
             ) {
-                item { SetupHeader(title = title, subtitle = subtitle, gpsLocked = gpsLocked, onClose = {}) }
+                item { SetupHeader(title = "CONFIGURE YOUR $activityTypeLabel", subtitle = "Set your ${activityTypeLabel.lowercase()} details", gpsLocked = gpsLocked, onClose = {}) }
                 item {
                     Spacer(modifier = Modifier.height(Spacing.sm))
                     GpsAlertIfNeeded(isGettingLocation = !gpsLocked, gpsError = null, hasPermission = true, onGrantPermission = {})
                 }
                 item { Spacer(modifier = Modifier.height(Spacing.lg)) }
-                item { CompactModeRow(mode = activityMode, onModeChanged = { activityMode = it }) }
-                item { Spacer(modifier = Modifier.height(Spacing.xl)) }
                 item {
-                    TargetDistanceCard(distance = targetDistance, onDistanceChanged = { targetDistance = it.roundToInt().toFloat() })
+                    TourHighlightIf(beat == SetupBeat.SESSION_TYPE) {
+                        SessionTypePickerRow(selected = sessionOption, onSelected = { choose(it) })
+                    }
                 }
-                item { Spacer(modifier = Modifier.height(Spacing.lg)) }
-                item {
-                    TourHighlightIf(highlight == SetupHighlight.TARGET_TIME) {
-                    CompactTargetTimeSection(
-                        isEnabled = isTargetTimeEnabled,
-                        onEnabledChange = { isTargetTimeEnabled = it },
-                        hours = targetHours, minutes = targetMinutes, seconds = targetSeconds,
-                        onHoursChange = { if (it.length <= 2) targetHours = it },
-                        onMinutesChange = { if (it.length <= 2) targetMinutes = it },
-                        onSecondsChange = { if (it.length <= 2) targetSeconds = it },
-                    )
+                item { Spacer(modifier = Modifier.height(Spacing.md)) }
+                if (isRepSession) {
+                    item {
+                        TourHighlightIf(beat == SetupBeat.CONFIGURE) {
+                            ConfigureSessionCard(
+                                typeLabel = sessionOption.label,
+                                enabled = configureSession,
+                                onEnabledChange = { configureSession = it },
+                                draft = structureDraft,
+                                onDraftChange = { structureDraft = it },
+                            )
+                        }
+                    }
+                } else {
+                    item {
+                        TargetDistanceCard(distance = targetDistance, onDistanceChanged = { targetDistance = it.roundToInt().toFloat() })
                     }
                 }
                 item { Spacer(modifier = Modifier.height(Spacing.lg)) }
-                item {
-                    TourHighlightIf(highlight == SetupHighlight.AI_COACH) {
-                        AiCoachToggleSection(enabled = isAiCoachEnabled, onToggle = { isAiCoachEnabled = it }, mode = "no_route")
-                    }
-                }
+                item { AiCoachToggleSection(enabled = isAiCoachEnabled, onToggle = { isAiCoachEnabled = it }, mode = "no_route") }
                 item { Spacer(modifier = Modifier.height(Spacing.lg)) }
                 item {
                     GroupRunSection(
@@ -966,12 +973,6 @@ private fun MockRunSetupScreen(watchChoice: TourWatchChoice, onProceed: () -> Un
                         onParticipantsChanged = { groupRunParticipants = it },
                         friends = emptyList(),
                         isLoadingFriends = false,
-                        // The two rows live inside GroupRunSection's shared card, so they take
-                        // the pulse as a Modifier rather than being wrapped from out here.
-                        liveTrackingRowModifier = if (highlight == SetupHighlight.LIVE_TRACKING)
-                            Modifier.tourHighlight() else Modifier,
-                        groupRunRowModifier = if (highlight == SetupHighlight.GROUP_RUN)
-                            Modifier.tourHighlight() else Modifier,
                     )
                 }
             }
@@ -985,26 +986,29 @@ private fun MockRunSetupScreen(watchChoice: TourWatchChoice, onProceed: () -> Un
                     .padding(Spacing.lg),
             ) {
                 Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    val verb = if (activityMode == ActivityMode.WALK) "Walk" else "Run"
+                    val verb = if (isWalk) "Walk" else "Run"
+                    val ready = beat == SetupBeat.DONE
                     when {
                         hasWatch -> Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                             Box(modifier = Modifier.fillMaxWidth()) {
-                                TourHighlight(highlightColor = Colors.buttonText) {
+                                val button: @Composable () -> Unit = {
                                     PrepareRunOnWatchButton(
                                         companionInstalled = true,
                                         sendState = WatchSendState.IDLE,
                                         isPrimary = true,
                                         isSamsungWatch = watchChoice == TourWatchChoice.SAMSUNG_WATCH,
-                                        onPrepare = onProceed,
+                                        onPrepare = ::proceed,
+                                        requireLocation = false,
                                     )
                                 }
+                                if (ready) TourHighlight(highlightColor = Colors.buttonText) { button() } else button()
                             }
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 OutlinedCtaButton(
                                     text = if (gpsLocked) "Prepare $verb on Phone" else "WAITING FOR GPS SIGNAL",
                                     leadingIconRes = if (gpsLocked) R.drawable.icon_navigation_vector else null,
                                     enabled = gpsLocked,
-                                    onClick = onProceed,
+                                    onClick = ::proceed,
                                 )
                             }
                         }
@@ -1014,14 +1018,14 @@ private fun MockRunSetupScreen(watchChoice: TourWatchChoice, onProceed: () -> Un
                                     text = if (gpsLocked) "PREPARE ${verb.uppercase()}" else "ACQUIRING GPS…",
                                     leadingIconRes = if (gpsLocked) R.drawable.icon_navigation_vector else null,
                                     enabled = gpsLocked,
-                                    onClick = onProceed,
+                                    onClick = ::proceed,
                                 )
                             }
-                            if (gpsLocked) TourHighlight(highlightColor = Colors.buttonText) { cta() } else cta()
+                            if (gpsLocked && ready) TourHighlight(highlightColor = Colors.buttonText) { cta() } else cta()
                         }
                     }
                     Text(
-                        text = "Target: ${targetDistance.roundToInt()} km",
+                        text = structure?.summary() ?: if (isRepSession) sessionOption.label else "Target: ${targetDistance.roundToInt()} km",
                         style = AppTextStyles.caption, color = Colors.textMuted,
                         modifier = Modifier.fillMaxWidth().padding(top = Spacing.xs),
                         textAlign = TextAlign.Center,
@@ -1029,19 +1033,23 @@ private fun MockRunSetupScreen(watchChoice: TourWatchChoice, onProceed: () -> Un
                 }
             }
         }
-        if (isLastBeat) {
-            TourPromptBanner(
+        when (beat) {
+            SetupBeat.SESSION_TYPE -> TourPromptBannerWithNext(
+                text = "Choose today's session: a free run, a tempo or long run, intervals, hills, fartlek, even race day. Tap Session Type and pick Intervals.",
+                nextLabel = "Pick for me",
+                onNext = { choose(SessionTypes.byKey("intervals") ?: SessionTypes.FREE_RUN) },
+            )
+            SetupBeat.CONFIGURE -> TourPromptBannerWithNext(
+                text = "Set your reps and your coach calls every one: the warm-up, each rep and recovery, and the cool-down.",
+                nextLabel = "Got it",
+                onNext = { beat = SetupBeat.DONE },
+            )
+            SetupBeat.DONE -> TourPromptBanner(
                 when {
                     !gpsLocked -> "Locking on to GPS, just like the real thing…"
-                    hasWatch -> "Tap \"Send to ${if (watchChoice == TourWatchChoice.SAMSUNG_WATCH) "Samsung" else "Garmin"} Watch\" to open the run screen. For live coaching, take your phone with you — the watch on its own still records your run for AI analysis afterwards."
-                    else -> "That's the setup screen. Tap \"PREPARE RUN\" to open the run screen."
+                    hasWatch -> "Tap \"Send to ${if (watchChoice == TourWatchChoice.SAMSUNG_WATCH) "Samsung" else "Garmin"} Watch\" to open the run screen. Take your phone with you: it speaks your coaching while your watch tracks the run."
+                    else -> "That's the setup screen. Tap \"PREPARE ${if (isWalk) "WALK" else "RUN"}\" to open the run screen."
                 }
-            )
-        } else {
-            TourPromptBannerWithNext(
-                text = setupBeats[beat].second,
-                nextLabel = if (beat == setupBeats.size - 1) "Got it" else "Next",
-                onNext = { beat += 1 },
             )
         }
     }
@@ -1083,7 +1091,8 @@ private const val TOUR_RUN_FIRST_CUE =
  * a watch user to start or stop from the phone. Kept 1:1 with iOS.
  */
 @Composable
-private fun MockRunSessionScreen(watchChoice: TourWatchChoice, onFinished: () -> Unit) {
+private fun MockRunSessionScreen(watchChoice: TourWatchChoice, chosen: TourChosen, onFinished: () -> Unit) {
+    val reps = chosen.structure
     val isWatchRun = watchChoice != TourWatchChoice.PHONE_ONLY
     val isSamsungWatch = watchChoice == TourWatchChoice.SAMSUNG_WATCH
     val watchStartLabel = if (isSamsungWatch) "Tap Start Run" else "Press START"
@@ -1102,9 +1111,20 @@ private fun MockRunSessionScreen(watchChoice: TourWatchChoice, onFinished: () ->
     // coaching-plan brief (weather + distance + "tap Start"), personalised the same way.
     val briefText = remember {
         val greeting = if (firstName != null) "Right, $firstName —" else "Right —"
-        "$greeting 5 km easy run today. GPS is locked and I'm with you the whole way: I'll call your pace each kilometre, " +
-            "check in at halfway, and let you know if you're drifting off target. " +
-            if (isWatchRun) "Start on your watch when you're ready." else "Tap Start when you're ready."
+        val start = if (isWatchRun) "Start on your watch when you're ready." else "Tap Start when you're ready."
+        if (reps != null)
+            "$greeting ${chosen.type.label.lowercase()} today: ${reps.summary()}. I'll call every rep and recovery, " +
+                "tell you what's next, and keep an eye on your heart rate. $start"
+        else
+            "$greeting 5 km easy run today. GPS is locked and I'm with you the whole way: I'll call your pace each kilometre, " +
+                "check in at halfway, and let you know if you're drifting off target. $start"
+    }
+    val firstCue = remember {
+        when {
+            reps == null -> TOUR_RUN_FIRST_CUE
+            reps.warmupMinutes > 0 -> "Easy warm-up for ${reps.warmupMinutes} minutes, then we start the reps. Keep it conversational and loose."
+            else -> "Rep 1 of ${reps.reps}, go. Strong and controlled, not a sprint."
+        }
     }
 
     // 1. Preparing → briefed, mirroring the real screen's "Coach is preparing…" wait.
@@ -1122,7 +1142,7 @@ private fun MockRunSessionScreen(watchChoice: TourWatchChoice, onFinished: () ->
             elapsedSec += 1
             if (!cueFired && elapsedSec >= TOUR_RUN_FIRST_CUE_AT_SEC) {
                 cueFired = true
-                coachMessage = TOUR_RUN_FIRST_CUE
+                coachMessage = firstCue
             }
         }
     }
@@ -1139,14 +1159,16 @@ private fun MockRunSessionScreen(watchChoice: TourWatchChoice, onFinished: () ->
     val isPaused = phase == MockRunPhase.PAUSED
     val isSaving = phase == MockRunPhase.SAVING
     val timeStr = String.format(Locale.US, "%02d:%02d", elapsedSec / 60, elapsedSec % 60)
-    val distanceKm = elapsedSec.toDouble() / TOUR_RUN_PACE_SEC_PER_KM
+    // A reps session opens with its easy warm-up (6:00/km), matching the strip and the cue.
+    val runPaceSec = if (reps != null && reps.warmupMinutes > 0) 360 else TOUR_RUN_PACE_SEC_PER_KM
+    val distanceKm = elapsedSec.toDouble() / runPaceSec
     val distanceStr = String.format(Locale.US, "%.2f", distanceKm)
     val hasMoved = elapsedSec > 0
-    val paceStr = if (hasMoved) "5:30" else "0:00"
+    val paceStr = if (hasMoved) String.format(Locale.US, "%d:%02d", runPaceSec / 60, runPaceSec % 60) else "0:00"
     // Small live wobble so the instant pace / cadence / HR read as live sensors, not labels.
     val wobble = if (hasMoved) ((elapsedSec * 7) % 5) - 2 else 0
     val currentPaceStr = if (hasMoved) {
-        val sec = TOUR_RUN_PACE_SEC_PER_KM + wobble * 2
+        val sec = runPaceSec + wobble * 2
         String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
     } else "0:00"
     val cadenceStr = if (hasMoved) "${170 + wobble}" else "0"
@@ -1199,7 +1221,8 @@ private fun MockRunSessionScreen(watchChoice: TourWatchChoice, onFinished: () ->
                             MockRunPhase.PREPARING -> "This is your run screen. When you prepare a session on your phone, your coach gets ready first…"
                             MockRunPhase.BRIEFED -> "Your coach briefs you before every run — this is what they'll say. Tap \"Start Run\" to begin."
                             MockRunPhase.RUNNING -> if (!cueFired)
-                                "That's a real timer. Time, distance, pace, cadence and heart rate all live here while you run."
+                                (if (reps != null) "That's a real timer. The strip shows where you are in the session: the warm-up, each rep and recovery, and what's next."
+                                 else "That's a real timer. Time, distance, pace, cadence and heart rate all live here while you run.")
                             else
                                 "Coaching cues land here mid-run, spoken in your ear. Tap Stop when you're ready to see your run summary."
                             MockRunPhase.PAUSED -> "Paused — tap Resume to keep going, or Stop to finish and see your summary."
@@ -1233,6 +1256,9 @@ private fun MockRunSessionScreen(watchChoice: TourWatchChoice, onFinished: () ->
                             modifier = Modifier.padding(horizontal = Spacing.md).padding(top = Spacing.sm),
                         )
                     }
+                }
+                if (reps != null && phase != MockRunPhase.PREPARING) {
+                    item { PhaseStrip(tourPhaseStrip(reps, elapsedSec), Modifier.padding(horizontal = Spacing.md)) }
                 }
                 item {
                     AiCoachLivePanel(
@@ -1301,12 +1327,20 @@ private fun MockRunSessionScreen(watchChoice: TourWatchChoice, onFinished: () ->
  * (until 2026-10-05 it forced Data → "Download Run as .GPX" → "Upload to Strava" first).
  */
 @Composable
-private fun MockRunSummaryScreen(onFinished: () -> Unit) {
+private fun MockRunSummaryScreen(chosen: TourChosen, onFinished: () -> Unit) {
     val location = rememberTourLocation()
     // Genuine run from the backend (see loadTourDemoRun); null while loading, during which the
-    // real screen's own centred spinner is shown — exactly what a real open looks like.
+    // real screen's own centred spinner is shown — exactly what a real open looks like. A rep
+    // session set up on the tour shows that session instead (buildTourIntervalRun), so the
+    // summary has the session breakdown and rep cards for the reps the runner just set up.
     var demo by remember { mutableStateOf<TourDemoRun?>(null) }
-    LaunchedEffect(Unit) { demo = loadTourDemoRun(fallbackCenter = location) }
+    LaunchedEffect(Unit) {
+        val reps = chosen.structure
+        demo = if (reps != null) {
+            val (run, debrief) = buildTourIntervalRun(location.first, location.second, chosen.type, reps)
+            TourDemoRun(run, AiAnalysisState.Freeform(markdown = debrief, title = "Coach's Debrief"))
+        } else loadTourDemoRun(fallbackCenter = location)
+    }
     val loaded = demo
     if (loaded == null) {
         Box(modifier = Modifier.fillMaxSize().background(Colors.backgroundRoot), contentAlignment = Alignment.Center) {
@@ -1568,6 +1602,212 @@ private fun buildTourRun(centerLat: Double, centerLng: Double): RunSession {
             AiCoachingNote(time = 29L * 60_000 + 20_000, message = "Final kilometre. You've got plenty left — pick it up gently to the finish."),
         ),
     )
+}
+
+// ── Reps session for the tour (rep strip + summary) ─────────────────────────────────────────
+
+private fun repMeasureText(s: ManualSessionStructure): String = when {
+    s.workUntilHr != null -> "to ${s.workUntilHr} bpm"
+    s.workMeters != null -> "${s.workMeters} m"
+    s.workSeconds != null -> if (s.workSeconds < 120) "${s.workSeconds} s" else "${s.workSeconds / 60} min"
+    else -> ""
+}
+
+/** The run screen's strip for the tour's session at [elapsedSec]: the warm-up counting down, else rep 1. */
+private fun tourPhaseStrip(s: ManualSessionStructure, elapsedSec: Int): live.airuncoach.airuncoach.service.RunTrackingService.Companion.PhaseStripState {
+    // Warm-up + reps + recoveries (none after the last rep when a cool-down follows) + cool-down.
+    val hasCool = s.cooldownMinutes > 0
+    val steps = (if (s.warmupMinutes > 0) 1 else 0) + s.reps + (if (hasCool) s.reps - 1 else s.reps) + (if (hasCool) 1 else 0)
+    val pace = TOUR_REP_PACE_TEXT
+    return if (s.warmupMinutes > 0) {
+        val total = s.warmupMinutes * 60
+        val left = (total - elapsedSec).coerceAtLeast(0)
+        live.airuncoach.airuncoach.service.RunTrackingService.Companion.PhaseStripState(
+            label = "WARM-UP", isWork = false,
+            remaining = String.format(Locale.US, "%d:%02d left", left / 60, left % 60),
+            progress = (elapsedSec.toFloat() / total).coerceIn(0f, 1f),
+            next = "Rep 1 · ${repMeasureText(s)}", targetPace = null,
+            step = 1, stepCount = steps, finished = false,
+        )
+    } else {
+        val leftM = ((s.workMeters ?: 400) - elapsedSec * 1000.0 / 270).coerceAtLeast(0.0)
+        live.airuncoach.airuncoach.service.RunTrackingService.Companion.PhaseStripState(
+            label = "REP 1 OF ${s.reps}", isWork = true,
+            remaining = "${(Math.round(leftM / 10.0) * 10).toInt()} m left",
+            progress = (1 - leftM / (s.workMeters ?: 400)).toFloat().coerceIn(0f, 1f),
+            next = "Recovery 1", targetPace = pace,
+            step = 1, stepCount = steps, finished = false,
+        )
+    }
+}
+
+private const val TOUR_REP_PACE_TEXT = "4:25–4:35/km"
+
+/**
+ * A realistic run of the reps the runner set up on the tour: warm-up 6:00/km, reps ~4:30/km
+ * (one drifting a little slower, as real reps do), jog recoveries 7:00/km, cool-down 6:15/km,
+ * GPS every 3 s on a loop near the runner, HR rising on reps and falling in recoveries. Its
+ * session_phases make the real Run Summary draw the session breakdown, rep lab and effort
+ * trace. Returns the run and a coach debrief written from its own numbers.
+ */
+private fun buildTourIntervalRun(centerLat: Double, centerLng: Double, type: SessionTypeOption, s: ManualSessionStructure): Pair<RunSession, String> {
+    data class Seg(val kind: String, val label: String, val rep: Int?, val sec: Int, val speed: Double, val hr: Int)
+    val segs = mutableListOf<Seg>()
+    val slowRep = if (s.reps >= 5) 5 else s.reps
+    if (s.warmupMinutes > 0) segs += Seg("warmup", "Warm-up", null, s.warmupMinutes * 60, 1000.0 / 360, 132)
+    for (r in 1..s.reps) {
+        val speed = 1000.0 / (if (r == slowRep) 279 else 268 + (r % 3) * 2)
+        val workSec = when {
+            s.workMeters != null -> (s.workMeters / speed).roundToInt()
+            s.workSeconds != null -> s.workSeconds
+            else -> 70 + (r % 3) * 10
+        }
+        segs += Seg("work", "Rep $r", r, workSec, speed, 166 + r)
+        if (r < s.reps || s.cooldownMinutes == 0) {
+            val recSpeed = 1000.0 / 420
+            val recSec = when {
+                s.restSeconds != null -> s.restSeconds
+                s.restMeters != null -> (s.restMeters / recSpeed).roundToInt()
+                else -> 85 + (r % 2) * 15
+            }
+            segs += Seg("recovery", "Recovery $r", r, recSec, recSpeed, 138)
+        }
+    }
+    if (s.cooldownMinutes > 0) segs += Seg("cooldown", "Cool-down", null, s.cooldownMinutes * 60, 1000.0 / 375, 130)
+
+    val totalSec = segs.sumOf { it.sec }
+    val totalM = segs.sumOf { it.sec * it.speed }
+    val start = System.currentTimeMillis() - 2L * 60 * 60 * 1000
+    // Each sample sits at its exact distance along the loop (interpolated by arc length), so the
+    // distance between samples, and the pace the summary derives from it, matches the session.
+    // Snapping to the nearest loop point made the effort trace's pace line jagged.
+    val loop = tourLoop(centerLat, centerLng, totalM / 1000.0, aspect = 1.6, lobes = 3, wobble = 0.10, rotation = 0.4, count = 600)
+    fun metres(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {
+        val r = 6_371_000.0
+        val dLat = Math.toRadians(b.first - a.first)
+        val dLng = Math.toRadians(b.second - a.second)
+        val h = sin(dLat / 2).let { it * it } +
+            cos(Math.toRadians(a.first)) * cos(Math.toRadians(b.first)) * sin(dLng / 2).let { it * it }
+        return 2 * r * kotlin.math.asin(sqrt(h))
+    }
+    val cum = DoubleArray(loop.size)
+    for (k in 1 until loop.size) cum[k] = cum[k - 1] + metres(loop[k - 1], loop[k])
+    fun positionAt(d: Double): Pair<Double, Double> {
+        val target = (d / totalM).coerceIn(0.0, 1.0) * cum.last()
+        var hi = cum.indexOfFirst { it >= target }.let { if (it <= 0) 1 else it }
+        if (hi >= loop.size) hi = loop.size - 1
+        val lo = hi - 1
+        val span = (cum[hi] - cum[lo]).takeIf { it > 0 } ?: 1.0
+        val f = ((target - cum[lo]) / span).coerceIn(0.0, 1.0)
+        return Pair(loop[lo].first + (loop[hi].first - loop[lo].first) * f, loop[lo].second + (loop[hi].second - loop[lo].second) * f)
+    }
+    val points = mutableListOf<LocationPoint>()
+    val phases = mutableListOf<SessionPhaseRecord>()
+    var t = 0
+    var dist = 0.0
+    var hr = 118.0
+    for (seg in segs) {
+        val segStartSec = t
+        val segStartM = dist
+        var inSeg = 0
+        while (inSeg < seg.sec) {
+            val step = minOf(3, seg.sec - inSeg)
+            inSeg += step; t += step; dist += seg.speed * step
+            hr += (seg.hr - hr) * 0.18
+            val (lat, lng) = positionAt(dist)
+            points += LocationPoint(
+                latitude = lat, longitude = lng,
+                timestamp = start + t * 1000L,
+                speed = seg.speed.toFloat(),
+                altitude = 36.0 + 6.0 * sin(2 * PI * dist / totalM * 3),
+                heartRate = hr.roundToInt(),
+                cadence = if (seg.kind == "work") 184 else 166,
+            )
+        }
+        phases += SessionPhaseRecord(
+            label = seg.label, kind = seg.kind, rep = seg.rep,
+            startSec = segStartSec, endSec = t, startM = segStartM.roundToInt(), endM = dist.roundToInt(),
+            targetPaceMinSec = if (seg.kind == "work") 265 else null,
+            targetPaceMaxSec = if (seg.kind == "work") 275 else null,
+        )
+    }
+    // Km splits from the track.
+    val splits = mutableListOf<KmSplit>()
+    var lastKmT = 0
+    var nextKm = 1
+    var cumM = 0.0
+    var prevT = 0
+    for (seg in segs) {
+        var inSeg = 0
+        while (inSeg < seg.sec) {
+            val step = minOf(3, seg.sec - inSeg)
+            inSeg += step; prevT += step; cumM += seg.speed * step
+            if (cumM >= nextKm * 1000.0) {
+                val sec = prevT - lastKmT
+                splits += KmSplit(km = nextKm, time = sec * 1000L, pace = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60))
+                lastKmT = prevT; nextKm++
+            }
+        }
+    }
+    val workSegs = segs.filter { it.kind == "work" }
+    fun paceStr(speed: Double): String { val p = (1000 / speed).roundToInt(); return String.format(Locale.US, "%d:%02d", p / 60, p % 60) }
+    val avgRepSpeed = workSegs.sumOf { it.speed * it.sec } / workSegs.sumOf { it.sec }
+    val fastest = workSegs.maxByOrNull { it.speed }!!
+    val slowest = workSegs.minByOrNull { it.speed }!!
+    val avgSpeed = totalM / totalSec
+    val avgPaceSec = (1000 / avgSpeed).roundToInt()
+    val run = RunSession(
+        id = "tour-demo-session",
+        startTime = start,
+        endTime = start + totalSec * 1000L,
+        duration = totalSec * 1000L,
+        distance = totalM,
+        averageSpeed = avgSpeed.toFloat(),
+        maxSpeed = fastest.speed.toFloat(),
+        averagePace = String.format(Locale.US, "%d:%02d", avgPaceSec / 60, avgPaceSec % 60),
+        calories = (totalM / 1000.0 * 64).roundToInt(),
+        cadence = 172,
+        heartRate = points.map { it.heartRate ?: 0 }.average().roundToInt(),
+        routePoints = points,
+        kmSplits = splits,
+        weatherAtStart = null,
+        weatherAtEnd = null,
+        totalElevationGain = 24.0,
+        totalElevationLoss = 23.0,
+        averageGradient = 0.4f,
+        maxGradient = 2.1f,
+        terrainType = TerrainType.FLAT,
+        routeHash = null,
+        routeName = null,
+        name = if (type.key == "intervals") "Interval Session" else "${type.label} Session",
+        difficulty = "hard",
+        maxCadence = 188,
+        minHeartRate = 118,
+        totalSteps = (totalSec * 172 / 60.0).roundToInt(),
+        aiCoachingNotes = listOf(
+            AiCoachingNote(time = 60_000L, message = "Easy warm-up — keep it conversational, the reps come later."),
+            AiCoachingNote(time = (phases.first { it.kind == "work" }.startSec) * 1000L, message = "Rep 1 of ${s.reps}, go. Strong and controlled."),
+            AiCoachingNote(time = (phases.first { it.kind == "recovery" }.startSec) * 1000L, message = "Good rep. Jog it out and let your heart rate settle."),
+            AiCoachingNote(time = (phases.last { it.kind == "work" }.startSec) * 1000L, message = "Last one. Same rhythm as rep 1 — finish it strong."),
+        ),
+        workoutType = type.key,
+        sessionPhases = phases,
+    )
+    val debrief = """
+**Strong ${if (type.key == "intervals") "interval" else type.label.lowercase()} session.** Your ${s.reps} reps averaged ${paceStr(avgRepSpeed)}/km against a 4:25–4:35 target, and your recoveries stayed a true easy jog, so every rep started fresh.
+
+**What went well**
+- Rep ${fastest.rep} was your quickest at ${paceStr(fastest.speed)}/km, and you never went off too fast early
+- Heart rate came back down in every recovery before the next rep
+- Cadence lifted to around 184 on the reps: quick, light steps
+
+**One thing to work on**
+Rep ${slowest.rep} drifted to ${paceStr(slowest.speed)}/km. Next time, focus on driving your arms in the second half of the later reps to hold the rhythm.
+
+**Next up**
+An easy run tomorrow, then we'll build on this with one more rep next week.
+""".trimIndent()
+    return run to debrief
 }
 
 private const val TOUR_RUN_DEBRIEF = """

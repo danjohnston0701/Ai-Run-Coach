@@ -52,7 +52,9 @@ fun PrepareRunOnWatchButton(
     onPrepare: () -> Unit,
     modifier: Modifier = Modifier,
     isPrimary: Boolean = false,
-    isSamsungWatch: Boolean = false
+    isSamsungWatch: Boolean = false,
+    /** False only in the onboarding tour, whose mock run sends nothing anywhere. */
+    requireLocation: Boolean = true,
 ) {
     val sendLabel = "Send to ${if (isSamsungWatch) "Samsung" else "Garmin"} Watch"
 
@@ -73,7 +75,7 @@ fun PrepareRunOnWatchButton(
         if (result[android.Manifest.permission.ACCESS_FINE_LOCATION] == true) onPrepare()
         else locationDialog = "settings"
     }
-    val gatedPrepare: () -> Unit = { if (hasPreciseLocation()) onPrepare() else locationDialog = "ask" }
+    val gatedPrepare: () -> Unit = { if (!requireLocation || hasPreciseLocation()) onPrepare() else locationDialog = "ask" }
 
     locationDialog?.let { kind ->
         androidx.compose.material3.AlertDialog(
