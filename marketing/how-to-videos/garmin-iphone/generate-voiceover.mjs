@@ -19,7 +19,7 @@ const LINES = {
     "Your Garmin tracks the run. Your iPhone coaches you through it. Here's how to get them working together — it takes about two minutes.",
     "First, add the free Ai Run Coach app to your watch. On your iPhone, open Profile, then Connected Devices, and tap Get Watch App to download it from the Connect IQ Store.",
     "Open the app on your watch and it'll show a six-digit code. Back on your phone, tap Pair Garmin Device, then Enter Code From Watch, and type it in. That's it — you only ever do this once.",
-    "Now set up your run on the phone as you normally would — a distance, a target time, or a session from your training plan. Then tap Prepare for Watch. Your coach gets the session ready and sends it to your wrist.",
+    "Now set up your run on the phone — a free run, a session like intervals or a tempo run, or one from your training plan. Then tap Send to Garmin Watch. The first time, allow location While Using the App, so your coach keeps talking with your phone locked. Your session goes straight to your wrist.",
     "Your phone now waits for the watch. Lock it and pop it in your pocket — your coach still talks to you through your headphones.",
     "On the watch, stand still outdoors until GPS locks, then press START. Your phone starts at exactly the same moment.",
     "Your watch shows pace, distance and heart rate on your wrist, and your coach uses that same data to guide you — when to ease off, when to push, how your splits are looking.",
@@ -30,7 +30,7 @@ const LINES = {
   short: [
     "Garmin on your wrist, a coach in your ear. Here's the setup.",
     "Get Ai Run Coach from the Connect IQ Store, then pair your watch with the six-digit code — once, and you're done.",
-    "Set up your run on your phone and tap Prepare for Watch.",
+    "Set up your run on your phone and tap Send to Garmin Watch.",
     "Pocket the phone. Press START on the watch — both start together.",
     "Your watch tracks every metre. Your coach talks you through it.",
     "Finish on the watch, and your full breakdown is waiting on your phone.",

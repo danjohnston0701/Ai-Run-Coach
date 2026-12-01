@@ -18,7 +18,7 @@ type Word = { t: number; w: string };
 const LINES = [
   "Garmin on your wrist, a coach in your ear. Here's the setup.",
   "Get Ai Run Coach from the Connect IQ Store, then pair your watch with the six-digit code — once, and you're done.",
-  "Set up your run on your phone and tap Prepare for Watch.",
+  "Set up your run on your phone and tap Send to Garmin Watch.",
   "Pocket the phone. Press START on the watch — both start together.",
   "Your watch tracks every metre. Your coach talks you through it.",
   "Finish on the watch, and your full breakdown is waiting on your phone.",
@@ -110,7 +110,7 @@ const SCENES: Scene[] = [
       <Push dur={4.9}>
         <Stack
           phone={<Enter delay={0.1}><Phone src={C.phoneMid} segs={[{ from: 76.3, to: 82.3 }]} height={SPH} /></Enter>}
-          watch={<Enter delay={0.3}><Watch src={C.watchRun1} segs={[{ from: 78.3, to: 84.3 }]} height={SWH} /></Enter>}
+          watch={<Enter delay={0.3}><Watch src={C.watchRun1} segs={[{ from: 82.3, to: 88.3 }]} height={SWH} /></Enter>}
         />
       </Push>
     ),
@@ -127,12 +127,12 @@ const SCENES: Scene[] = [
               src={C.phonePair}
               height={SPH}
               segs={[
-                { from: 48.6, to: 51.4, rate: 1.4 },
-                { from: 96.2, to: 114.8, rate: 3.5 },
+                { from: 44.0, to: 47.0, rate: 1.4 }, // Get Watch App / Pair (2026-12-01 re-film)
+                { from: 70.0, to: 90.0, rate: 3.5 }, // type code → Link (87) → linked
               ]}
             >
               <Tap {...T.getWatchApp} at={1.0} />
-              <Tap {...T.linkWatch} at={5.95} />
+              <Tap {...T.linkWatch} at={6.0} />
             </Phone>
           </Enter>
         }
@@ -147,12 +147,12 @@ const SCENES: Scene[] = [
     el: (
       <Stack
         phone={
-          <Phone src={C.phoneStart} height={SPH} segs={[{ from: 41.5, to: 44.2, rate: 1.5 }, { from: 44.2, to: 50.0, rate: 2.6 }]}>
-            <Tap {...T.runWithoutRoute} at={1.6} />
-            <Tap {...T.prepareForWatch} at={3.5} />
+          <Phone src={C.phoneStart} height={SPH} segs={[{ from: 32.6, to: 35.0, rate: 1.5 }, { from: 35.0, to: 41.0, rate: 2.6 }]}>
+            <Tap {...T.runWithoutRoute} at={1.4} />
+            <Tap {...T.prepareForWatch} at={3.1} />
           </Phone>
         }
-        watch={<Watch src={C.watchStart} segs={[{ from: 29.0, to: 33.5 }]} height={SWH} />}
+        watch={<Watch src={C.watchStart} segs={[{ from: 24.0, to: 28.5 }]} height={SWH} />}
       />
     ),
   },
@@ -164,7 +164,7 @@ const SCENES: Scene[] = [
       <Stack
         phone={<Phone src={C.phoneStart} height={SPH} segs={[{ from: C.phoneLive - 4.0, to: C.phoneLive + 3 }]} />}
         watch={
-          <Watch src={C.watchStart} segs={[{ from: 43.5, to: 50.2 }]} height={SWH}>
+          <Watch src={C.watchStart} segs={[{ from: 39.5, to: 46.2 }]} height={SWH}>
             <WatchPress at={3.9} height={SWH} />
           </Watch>
         }
@@ -179,7 +179,7 @@ const SCENES: Scene[] = [
       <Push dur={4.6} to={1.04}>
         <Stack
           phone={<Phone src={C.phoneMid} height={SPH} segs={[{ from: 101.0, to: 107 }]} />}
-          watch={<Watch src={C.watchRun1} segs={[{ from: 103.6, to: 109.6 }]} height={SWH} />}
+          watch={<Watch src={C.watchRun1} segs={[{ from: 107.0, to: 113.0 }]} height={SWH} />}
         />
       </Push>
     ),
@@ -194,7 +194,7 @@ const SCENES: Scene[] = [
           <Phone
             src={C.phoneSummary}
             height={SPH}
-            segs={[{ from: 53.2, to: 55.9, src: C.phoneEnd }, { from: 28.5, to: 29.6 }, { from: 0.6, to: 1.8, src: C.phoneSummaryAi }]}
+            segs={[{ from: 52.2, to: 54.9, src: C.phoneEnd }, { from: 17.5, to: 18.6 }, { from: 0.6, to: 1.8, src: C.phoneSummaryAi }]}
           />
         }
         watch={<Watch src={C.watchFinish} segs={[{ from: 55.5, to: 62.5 }]} height={SWH} />}
