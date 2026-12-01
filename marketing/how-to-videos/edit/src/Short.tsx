@@ -194,7 +194,7 @@ const SCENES: Scene[] = [
           <Phone
             src={C.phoneSummary}
             height={SPH}
-            segs={[{ from: 52.2, to: 54.9, src: C.phoneEnd }, { from: 17.5, to: 18.6 }, { from: 0.6, to: 1.8, src: C.phoneSummaryAi }]}
+            segs={[{ from: 52.2, to: 54.9, src: C.phoneEnd }, { from: 17.5, to: 18.6 }, { from: 17.0, to: 18.2, src: C.phoneSummaryAi }]}
           />
         }
         watch={<Watch src={C.watchFinish} segs={[{ from: 55.5, to: 62.5 }]} height={SWH} />}

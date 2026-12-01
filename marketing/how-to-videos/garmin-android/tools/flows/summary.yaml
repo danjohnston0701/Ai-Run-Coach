@@ -1,5 +1,5 @@
 # Scene 8 (phone): the saved run's Run Insights — Summary (map, splits), Graphs, then the coach's
-# AI review. Starts on the Run Insights screen the run lands on.
+# AI review, then scrolls on to the effort trace + pulse cards (2026-12-02). Starts on the Run Insights screen the run lands on.
 appId: live.airuncoach.airuncoach
 ---
 - tapOn:
@@ -36,5 +36,14 @@ appId: live.airuncoach.airuncoach
     timeout: 90000
     optional: true
 - runFlow: pause.yaml
+- runFlow: pause.yaml
+- runFlow: pause.yaml
+- scroll
+- runFlow: pause.yaml
+- runFlow: pause.yaml
+- scroll
+- runFlow: pause.yaml
+- runFlow: pause.yaml
+- scroll
 - runFlow: pause.yaml
 - runFlow: pause.yaml

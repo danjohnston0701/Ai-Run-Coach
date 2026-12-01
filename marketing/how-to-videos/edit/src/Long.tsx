@@ -231,7 +231,7 @@ const SCENES: Scene[] = [
                 { from: 0.4, to: 1.6 }, // Run Complete — 5.00 km · 26:40 · 5:19
                 { from: 11.6, to: 13.4 }, // Summary: route map + stats
                 { from: 17.5, to: 19.3 }, // km split bars
-                { from: 0.6, to: 2.6, src: C.phoneSummaryAi }, // AI review — score 82/100
+                { from: 16.8, to: 18.8, src: C.phoneSummaryAi }, // AI review — recovery, comparison, warm-up, next session (the top paragraph has the pre-f45795dc "full minute" error)
                 { from: 22.5, to: 24.0, src: C.phoneSummaryAi }, // effort trace
               ]}
             />
