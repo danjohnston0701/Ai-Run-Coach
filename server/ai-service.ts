@@ -54,6 +54,13 @@ export const toneDirective = (tone?: string): string => {
   }
 };
 
+/** "26:40" / "1:02:05" — exact clock time for prompts (h:mm:ss over an hour). */
+export function clockTime(totalSec: number): string {
+  const t = Math.max(0, Math.round(totalSec));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+}
+
 /**
  * Returns an LLM prompt directive for accent-aware phrasing.
  * Ensures the TEXT the LLM writes matches the accent the TTS will speak with.
@@ -5070,7 +5077,7 @@ Think of yourself analyzing a training session you coached in person - you'd und
 
 ## RUN DATA:
 - Distance: ${effectiveDistanceKm > 0 ? formatDistanceForCoaching(effectiveDistanceKm) : '?'}
-- Duration: ${effectiveDurationSec > 0 ? Math.floor(effectiveDurationSec / 60) : '?'} minutes
+- Duration: ${effectiveDurationSec > 0 ? clockTime(effectiveDurationSec) : '?'}
 - Average Pace: ${runData.avgPace || (garminActivity?.averagePace ? `${Math.floor(garminActivity.averagePace)}:${Math.floor((garminActivity.averagePace % 1) * 60).toString().padStart(2, '0')}` : 'N/A')}/km
 - Session Type: ${sessionType}
 - Device Activity Classification: ${runData.activityType || garminActivity?.activityType || 'Not provided'}
@@ -5105,9 +5112,12 @@ Think of yourself analyzing a training session you coached in person - you'd und
   }
 
   if (runData.targetTime || runData.targetDistance) {
-    const targetMinutes = runData.targetTime ? Math.round(runData.targetTime / 60000) : null;
+    // Exact times, never whole minutes: the target was rounded (26:40 → "27 minutes") while the
+    // duration was floored (26:40 → "26 minutes"), so a run exactly on a 26:40 target was praised
+    // for "a full minute to spare" (2026-12-01).
+    const targetSec = runData.targetTime ? Math.round(runData.targetTime / 1000) : null;
     prompt += `- Target Distance: ${runData.targetDistance ? `${runData.targetDistance}km` : 'N/A'}\n`;
-    prompt += `- Target Time: ${targetMinutes ? `${targetMinutes} minutes` : 'N/A'}\n`;
+    prompt += `- Target Time: ${targetSec ? clockTime(targetSec) : 'N/A'}\n`;
     if (typeof runData.wasTargetAchieved === "boolean") {
       prompt += `- Target Achieved: ${runData.wasTargetAchieved ? "Yes" : "No"}\n`;
     }
