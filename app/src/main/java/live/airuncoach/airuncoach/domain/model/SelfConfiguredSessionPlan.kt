@@ -20,6 +20,20 @@ import live.airuncoach.airuncoach.network.model.DynamicTargetMetrics
 object SelfConfiguredSessionPlan {
     const val SESSION_GOAL = "self_configured"
 
+    // Heart-rate reps (HR fartlek). Heart rate lags effort by 20–60 s and wrist sensors drop out,
+    // so every HR phase has a floor (a rep can't end on the last rep's still-high reading), a
+    // ceiling (no one is stuck in a rep waiting for a number), and a time fallback with no HR.
+    const val HR_WORK_MIN_SEC = 20
+    const val HR_WORK_MAX_SEC = 240
+    const val HR_WORK_FALLBACK_SEC = 90
+    const val HR_REST_MIN_SEC = 30
+    const val HR_REST_MAX_SEC = 300
+    const val HR_REST_FALLBACK_SEC = 120
+
+    /** Default targets: top of zone 4-ish to push to, top of zone 2 to recover to. */
+    fun defaultHrTargets(maxHr: Int?): Pair<Int, Int> =
+        if (maxHr != null && maxHr in 140..220) Pair(Math.round(maxHr * 0.85).toInt(), Math.round(maxHr * 0.70).toInt()) else Pair(160, 130)
+
     fun isSelfConfigured(plan: DynamicSessionCoachingPlan?): Boolean = plan?.sessionGoal == SESSION_GOAL
 
     fun build(type: SessionTypeOption, s: ManualSessionStructure, maxHr: Int?): DynamicSessionCoachingPlan {
@@ -39,11 +53,23 @@ object SelfConfiguredSessionPlan {
         val workPaceText = paceRange(workPaceMin, workPaceMax)
         val repText = s.workMeters?.let { "$it m" } ?: s.workSeconds?.let { minutesText(it / 60.0) } ?: ""
         val easyPaceText = paceRange(s.easyPaceMinSec, s.easyPaceMaxSec)
+        val byHr = s.isHeartRate
         if (s.warmupMinutes > 0) {
             phases += phase("warmup", order++, minutes = s.warmupMinutes.toDouble(), km = null, hrMax = z2Top, effort = "easy", focus = "relaxation",
                 instr = "Easy warm-up. Build gradually." + (easyPaceText?.let { " Around $it." } ?: ""),
                 paceMin = s.easyPaceMinSec, paceMax = s.easyPaceMaxSec)
         }
+        if (byHr) {
+            phases += phase(workName, order++, minutes = null, km = null, hrMax = null, effort = "hard", focus = "speed",
+                instr = "Push the pace until your heart rate reaches ${s.workUntilHr} bpm, then ease off. " +
+                    "Heart rate lags behind effort, so build steadily; the rep ends at ${s.workUntilHr} bpm.",
+                reps = s.reps,
+            ).copy(untilHrAtLeast = s.workUntilHr, minSeconds = HR_WORK_MIN_SEC, maxSeconds = HR_WORK_MAX_SEC, hrFallbackSeconds = HR_WORK_FALLBACK_SEC)
+            phases += phase(recoveryName, order++, minutes = null, km = null, hrMax = null, effort = "easy", focus = "relaxation",
+                instr = "Easy jog or walk until your heart rate drops to ${s.restUntilHr} bpm. The next rep starts when it gets there.",
+                reps = s.reps,
+            ).copy(untilHrAtMost = s.restUntilHr, minSeconds = HR_REST_MIN_SEC, maxSeconds = HR_REST_MAX_SEC, hrFallbackSeconds = HR_REST_FALLBACK_SEC)
+        } else {
         phases += phase(workName, order++,
             minutes = s.workSeconds?.let { it / 60.0 }, km = s.workMeters?.let { it / 1000.0 },
             hrMax = if (isWalkRun) z3Top else z5Top, effort = if (isWalkRun) "moderate" else "hard",
@@ -55,14 +81,18 @@ object SelfConfiguredSessionPlan {
             minutes = s.restSeconds?.let { it / 60.0 }, km = s.restMeters?.let { it / 1000.0 },
             hrMax = z2Top?.let { if (isWalkRun) it else z3Top }, effort = "easy", focus = "relaxation",
             instr = if (isWalkRun) "Walk and recover." else "Ease right off and recover.", reps = s.reps)
+        }
         if (s.cooldownMinutes > 0) {
             phases += phase("cooldown", order++, minutes = s.cooldownMinutes.toDouble(), km = null, hrMax = z2Top, effort = "easy", focus = "relaxation",
                 instr = "Easy cool-down." + (easyPaceText?.let { " Around $it or easier." } ?: ""),
                 paceMin = s.easyPaceMinSec, paceMax = s.easyPaceMaxSec)
         }
 
-        val allTimed = phases.all { (it.distanceKm ?: 0.0) <= 0.0 }
-        val allDistance = phases.all { (it.durationMinutes ?: 0.0) <= 0.0 }
+        // HR reps have no fixed length, so neither has the session: no totals and no
+        // session_complete trigger (it would fire after just the warm-up and cool-down minutes);
+        // the phase engine ends it when the last phase is done.
+        val allTimed = !byHr && phases.all { (it.distanceKm ?: 0.0) <= 0.0 }
+        val allDistance = !byHr && phases.all { (it.durationMinutes ?: 0.0) <= 0.0 }
         // A session mixing timed and distance phases (10 min warm-up + 4 × 400 m) has no fixed total
         // time or distance: leave both at 0 (the coach would otherwise be told "1.6 km total") and
         // let the phase engine end it when the last phase is done.
@@ -78,7 +108,8 @@ object SelfConfiguredSessionPlan {
             triggers += trigger("cooldown_start", "phase_start", "phase == cooldown",
                 "Reps done. Easy cool-down now for ${minutesText(s.cooldownMinutes.toDouble())}.", "once")
         }
-        if (maxHr != null) {
+        // Not for HR reps: there the recovery IS waiting for heart rate to come down.
+        if (maxHr != null && !byHr) {
             triggers += trigger("recovery_hr_high", "hr_zone_high", "hr > targetHRMax",
                 "Heart rate is still {hr}. Ease right off so you're ready for the next one.", "on_condition",
                 suppress = null)
@@ -107,14 +138,18 @@ object SelfConfiguredSessionPlan {
             sessionGoal = SESSION_GOAL,
             coachingTone = "motivational",
             cueingStrategy = "interval",
-            preRunBrief = "${type.label}: ${s.summary()}." + (workPaceText?.let { " Reps at $it." } ?: "") + " I'll call each rep and recovery.",
-            whyThisSession = "A ${type.label.lowercase()} session the runner set up themselves.",
+            preRunBrief = "${type.label}: ${s.summary()}." + (workPaceText?.let { " Reps at $it." } ?: "") +
+                (if (byHr) " Your heart rate decides each rep and recovery, so it needs your watch or strap." else "") +
+                " I'll call each rep and recovery.",
+            whyThisSession = if (byHr)
+                "A heart-rate fartlek the runner set up: reps end on heart rate, recoveries when it comes back down, which trains how fast the heart recovers."
+                else "A ${type.label.lowercase()} session the runner set up themselves.",
             phases = phases,
             triggers = triggers,
             targetMetrics = DynamicTargetMetrics(
                 totalDurationMinutes = totalMin.toInt(),
                 totalDistanceKm = totalKm,
-                primaryMetric = if (workPaceText != null) "pace" else if (maxHr != null) "heart_rate" else "effort",
+                primaryMetric = if (byHr) "heart_rate" else if (workPaceText != null) "pace" else if (maxHr != null) "heart_rate" else "effort",
                 secondaryMetric = "effort",
                 mainEffortPaceMin = workPaceMin, mainEffortPaceMax = workPaceMax,
                 mainEffortHRMin = null, mainEffortHRMax = z5Top,

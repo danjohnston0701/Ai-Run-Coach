@@ -46,6 +46,7 @@ import live.airuncoach.airuncoach.ui.components.ConfigureSessionCard
 import live.airuncoach.airuncoach.ui.components.ManualStructureDraft
 import live.airuncoach.airuncoach.ui.components.PlanSessionChoiceDialog
 import live.airuncoach.airuncoach.ui.components.SessionTypePickerRow
+import live.airuncoach.airuncoach.ui.components.rememberRunnerMaxHr
 import live.airuncoach.airuncoach.domain.model.RunSetupConfig
 import live.airuncoach.airuncoach.ui.dialogs.FriendPickerDialog
 import live.airuncoach.airuncoach.ui.components.OutlinedCtaButton
@@ -161,6 +162,7 @@ fun MapMyRunSetupScreen(
     // "Confirm session": a configured rep session is confirmed (paces) before it's prepared.
     var confirmPending by remember { mutableStateOf<((String?) -> Unit)?>(null) }
     var confirmedStructure by remember { mutableStateOf<ManualSessionStructure?>(null) }
+    val runnerMaxHr = rememberRunnerMaxHr()
     fun chosenSession(choice: String?): ChosenSession {
         val base = if (isRepSession && configureSession) structureDraft.toStructure() else null
         // The confirmed paces only apply while the reps are still the ones that were confirmed.
@@ -191,7 +193,8 @@ fun MapMyRunSetupScreen(
     }
     /** Confirm session first (configured reps), then the plan-session check, then [action]. */
     fun withPlanSessionCheck(action: (String?) -> Unit) {
-        if (isRepSession && configureSession && structureDraft.toStructure() != null) {
+        // Heart-rate reps have no paces to confirm.
+        if (isRepSession && configureSession && structureDraft.toStructure()?.isHeartRate == false) {
             confirmPending = action
             return
         }
@@ -381,6 +384,7 @@ fun MapMyRunSetupScreen(
                         onEnabledChange = { configureSession = it },
                         draft = structureDraft,
                         onDraftChange = { structureDraft = it },
+                        maxHr = runnerMaxHr,
                     )
                 }
             }

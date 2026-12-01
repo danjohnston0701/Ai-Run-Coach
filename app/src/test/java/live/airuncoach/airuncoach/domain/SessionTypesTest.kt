@@ -79,4 +79,42 @@ class SessionTypesTest {
         assertEquals(5f, tempo.targetDistance)
         assertTrue(tempo.hasTargetTime)
     }
+
+    // ── Heart-rate fartlek (2026-12-01) ─────────────────────────────────────
+
+    @Test
+    fun heartRateRepsNeedBothTargetsWithRecoveryBelowWork() {
+        assertTrue(ManualSessionStructure(reps = 8, workUntilHr = 160, restUntilHr = 130).isValid())
+        assertFalse(ManualSessionStructure(reps = 8, workUntilHr = 160).isValid())
+        assertFalse(ManualSessionStructure(reps = 8, workUntilHr = 130, restUntilHr = 160).isValid())
+        assertFalse(ManualSessionStructure(reps = 8, workUntilHr = 160, restUntilHr = 130, workSeconds = 60).isValid())
+        assertFalse(ManualSessionStructure(reps = 8, workSeconds = 60, restSeconds = 90, restUntilHr = 130).isValid())
+        assertEquals("10 min warm-up, 8 × push to 160 bpm, recover to 130 bpm, 5 min cool-down",
+            ManualSessionStructure(reps = 8, workUntilHr = 160, restUntilHr = 130, warmupMinutes = 10, cooldownMinutes = 5).summary())
+    }
+
+    @Test
+    fun heartRatePlanHasHrPhasesAndNoFixedLength() {
+        val s = ManualSessionStructure(reps = 8, workUntilHr = 160, restUntilHr = 130, warmupMinutes = 10, cooldownMinutes = 5)
+        val plan = SelfConfiguredSessionPlan.build(SessionTypes.byKey("fartlek")!!, s, maxHr = 180)
+        val work = plan.phases.first { it.name == "work" }
+        val rest = plan.phases.first { it.name == "recovery" }
+        assertEquals(160, work.untilHrAtLeast)
+        assertNull(work.durationMinutes); assertNull(work.distanceKm)
+        assertEquals(130, rest.untilHrAtMost)
+        assertEquals(SelfConfiguredSessionPlan.HR_WORK_MAX_SEC, work.maxSeconds)
+        assertEquals(SelfConfiguredSessionPlan.HR_REST_FALLBACK_SEC, rest.hrFallbackSeconds)
+        // Warm-up + cool-down minutes are not the session's length: no totals, no session_complete.
+        assertEquals(0, plan.targetMetrics.totalDurationMinutes)
+        assertFalse(plan.triggers.any { it.type == "session_complete" })
+        // Recovery is waiting for HR to fall, so no "heart rate still high" nag.
+        assertFalse(plan.triggers.any { it.id == "recovery_hr_high" })
+        assertEquals("heart_rate", plan.targetMetrics.primaryMetric)
+    }
+
+    @Test
+    fun heartRateDefaultsFromMaxHr() {
+        assertEquals(Pair(153, 126), SelfConfiguredSessionPlan.defaultHrTargets(180))
+        assertEquals(Pair(160, 130), SelfConfiguredSessionPlan.defaultHrTargets(null))
+    }
 }

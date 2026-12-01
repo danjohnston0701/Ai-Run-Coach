@@ -73,7 +73,10 @@ object SessionTypes {
  * Optional "Configure session" structure for a REPS type picked on the setup screen. When set,
  * the phone builds a small local coaching plan (SelfConfiguredSessionPlan) so the existing phase
  * engine calls each rep and recovery; when absent the runner manages the reps themselves.
- * Exactly one of workSeconds / workMeters, and of restSeconds / restMeters, is set.
+ * Exactly one of workSeconds / workMeters / workUntilHr, and of restSeconds / restMeters /
+ * restUntilHr, is set. Heart-rate reps (fartlek, 2026-12-01) set both HR fields: push until heart
+ * rate reaches workUntilHr, recover until it drops to restUntilHr (SelfConfiguredSessionPlan has
+ * the time limits and the no-HR fallback).
  */
 data class ManualSessionStructure(
     val reps: Int,
@@ -81,6 +84,8 @@ data class ManualSessionStructure(
     val workMeters: Int? = null,
     val restSeconds: Int? = null,
     val restMeters: Int? = null,
+    val workUntilHr: Int? = null,   // bpm: the rep ends when heart rate reaches this
+    val restUntilHr: Int? = null,   // bpm: the recovery ends when heart rate drops to this
     val warmupMinutes: Int = 0,
     val cooldownMinutes: Int = 0,
     // Target paces confirmed on the "Confirm session" screen, sec/km (min = faster end). Null =
@@ -92,20 +97,31 @@ data class ManualSessionStructure(
 ) {
     /** Key for remembering the runner's confirmed paces for this rep shape ("intervals_m400"). */
     fun paceMemoryKey(typeKey: String?): String =
-        "${typeKey ?: "reps"}_" + (workMeters?.let { "m$it" } ?: "s${workSeconds ?: 0}")
+        "${typeKey ?: "reps"}_" + (workMeters?.let { "m$it" } ?: workUntilHr?.let { "hr" } ?: "s${workSeconds ?: 0}")
 
-    fun isValid(): Boolean =
-        reps in 1..50 &&
+    /** Reps and recoveries end on heart rate, not time or distance. */
+    val isHeartRate: Boolean get() = workUntilHr != null
+
+    fun isValid(): Boolean {
+        if (reps !in 1..50 || warmupMinutes !in 0..60 || cooldownMinutes !in 0..60) return false
+        if (isHeartRate) {
+            val w = workUntilHr ?: return false
+            val r = restUntilHr ?: return false
+            return w in 100..220 && r in 80..200 && r < w &&
+                workSeconds == null && workMeters == null && restSeconds == null && restMeters == null
+        }
+        return restUntilHr == null &&
             ((workSeconds ?: 0) > 0) != ((workMeters ?: 0) > 0) &&
-            ((restSeconds ?: 0) > 0) != ((restMeters ?: 0) > 0) &&
-            warmupMinutes in 0..60 && cooldownMinutes in 0..60
+            ((restSeconds ?: 0) > 0) != ((restMeters ?: 0) > 0)
+    }
 
     /** "6 × 400 m, 90 s recovery" — shown on the setup screen and sent to the AI as the session description. */
     fun summary(): String {
-        val work = workMeters?.let { "$it m" } ?: workSeconds?.let { formatSecs(it) } ?: "?"
-        val rest = restSeconds?.let { "${formatSecs(it)} recovery" } ?: restMeters?.let { "$it m recovery" } ?: ""
         val wu = if (warmupMinutes > 0) "$warmupMinutes min warm-up, " else ""
         val cd = if (cooldownMinutes > 0) ", $cooldownMinutes min cool-down" else ""
+        if (isHeartRate) return "${wu}$reps × push to $workUntilHr bpm, recover to $restUntilHr bpm$cd"
+        val work = workMeters?.let { "$it m" } ?: workSeconds?.let { formatSecs(it) } ?: "?"
+        val rest = restSeconds?.let { "${formatSecs(it)} recovery" } ?: restMeters?.let { "$it m recovery" } ?: ""
         return "$wu$reps × $work, $rest$cd"
     }
 

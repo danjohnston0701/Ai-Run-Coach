@@ -147,9 +147,22 @@ data class ManualStructureDraft(
     val rest: String = "90",       // seconds, or metres when !restIsTime
     val warmup: String = "10",
     val cooldown: String = "5",
+    // Heart-rate reps (fartlek only): push to workHr, recover down to restHr.
+    val byHeartRate: Boolean = false,
+    val workHr: String = "160",
+    val restHr: String = "130",
 ) {
     fun toStructure(): ManualSessionStructure? {
         val r = reps.toIntOrNull() ?: return null
+        if (byHeartRate) {
+            return ManualSessionStructure(
+                reps = r,
+                workUntilHr = workHr.toIntOrNull() ?: return null,
+                restUntilHr = restHr.toIntOrNull() ?: return null,
+                warmupMinutes = warmup.toIntOrNull() ?: 0,
+                cooldownMinutes = cooldown.toIntOrNull() ?: 0,
+            ).takeIf { it.isValid() }
+        }
         val w = work.toIntOrNull() ?: return null
         val rs = rest.toIntOrNull() ?: return null
         val s = ManualSessionStructure(
@@ -187,8 +200,12 @@ fun ConfigureSessionCard(
     draft: ManualStructureDraft,
     onDraftChange: (ManualStructureDraft) -> Unit,
     modifier: Modifier = Modifier,
+    /** The runner's max HR (age-based), for the heart-rate defaults. */
+    maxHr: Int? = null,
 ) {
     val isWalkRun = typeLabel.equals("Walk-Run", ignoreCase = true)
+    // Heart-rate reps are offered for fartlek: run on feel and heart rate rather than the clock.
+    val canUseHeartRate = typeLabel.equals("Fartlek", ignoreCase = true)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -216,8 +233,40 @@ fun ConfigureSessionCard(
         }
         if (enabled) {
             Spacer(Modifier.height(Spacing.md))
+            if (canUseHeartRate) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Text("Reps by", style = AppTextStyles.caption, color = Colors.textSecondary)
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(BorderRadius.full))
+                            .background(Colors.backgroundRoot)
+                            .padding(3.dp),
+                    ) {
+                        UnitPill("Time / distance", !draft.byHeartRate) { onDraftChange(draft.copy(byHeartRate = false)) }
+                        UnitPill("Heart rate", draft.byHeartRate) {
+                            if (!draft.byHeartRate) {
+                                val (w, r) = live.airuncoach.airuncoach.domain.model.SelfConfiguredSessionPlan.defaultHrTargets(maxHr)
+                                onDraftChange(draft.copy(byHeartRate = true, workHr = w.toString(), restHr = r.toString()))
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(Spacing.sm))
+            }
             NumberField("Reps", draft.reps, "", Modifier.fillMaxWidth()) { onDraftChange(draft.copy(reps = it)) }
             Spacer(Modifier.height(Spacing.sm))
+            if (canUseHeartRate && draft.byHeartRate) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    NumberField("Push to", draft.workHr, "bpm", Modifier.weight(1f)) { onDraftChange(draft.copy(workHr = it)) }
+                    NumberField("Recover to", draft.restHr, "bpm", Modifier.weight(1f)) { onDraftChange(draft.copy(restHr = it)) }
+                }
+                Spacer(Modifier.height(Spacing.xs))
+                Text(
+                    "Each rep ends when your heart rate reaches the first number, each recovery when it drops to the second. " +
+                        "Needs a heart-rate watch or strap: without one, reps last 90 s and recoveries 2 min.",
+                    style = AppTextStyles.caption, color = Colors.textSecondary,
+                )
+            } else {
             UnitSwitchField(
                 label = if (isWalkRun) "Run" else "Work",
                 value = draft.work, isTime = draft.workIsTime,
@@ -231,6 +280,7 @@ fun ConfigureSessionCard(
                 onValue = { onDraftChange(draft.copy(rest = it)) },
                 onIsTime = { onDraftChange(draft.copy(restIsTime = it, rest = if (it) "90" else "200")) },
             )
+            }
             Spacer(Modifier.height(Spacing.sm))
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 NumberField("Warm-up", draft.warmup, "min", Modifier.weight(1f)) { onDraftChange(draft.copy(warmup = it)) }
@@ -239,7 +289,9 @@ fun ConfigureSessionCard(
             val structure = draft.toStructure()
             Spacer(Modifier.height(Spacing.sm))
             Text(
-                structure?.summary() ?: "Check the numbers: 1–50 reps, and a work and recovery length above 0.",
+                structure?.summary() ?: if (draft.byHeartRate && canUseHeartRate)
+                    "Check the numbers: 1–50 reps, and a recovery heart rate below the rep heart rate."
+                    else "Check the numbers: 1–50 reps, and a work and recovery length above 0.",
                 style = AppTextStyles.caption.copy(fontWeight = FontWeight.SemiBold),
                 color = if (structure != null) Colors.primary else Colors.error,
             )
@@ -295,4 +347,17 @@ private fun NumberField(label: String, value: String, suffix: String, modifier: 
         ),
         modifier = modifier,
     )
+}
+
+/** The runner's age-based max HR from the saved profile, or null without an age. */
+@Composable
+fun rememberRunnerMaxHr(): Int? {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember {
+        try {
+            val json = context.getSharedPreferences("user_prefs", android.content.Context.MODE_PRIVATE).getString("user", null)
+            val user = json?.let { com.google.gson.Gson().fromJson(it, live.airuncoach.airuncoach.domain.model.User::class.java) }
+            user?.age?.toInt()?.takeIf { it in 14..90 }?.let { live.airuncoach.airuncoach.domain.model.HeartRateZones.getMaxHeartRate(it) }
+        } catch (_: Exception) { null }
+    }
 }

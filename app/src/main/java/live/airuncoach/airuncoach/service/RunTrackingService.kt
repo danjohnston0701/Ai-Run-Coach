@@ -1564,6 +1564,8 @@ class RunTrackingService : Service(), SensorEventListener {
     private var dynamicTimelineIdx: Int = 0
     private var dynamicTimelineAnchorMin: Double = 0.0
     private var dynamicTimelineAnchorKm: Double = 0.0
+    /** Heart rate when the current timeline entry began: the HR-phase strip's progress starts here. */
+    private var hrAtTimelineEntryStart: Int? = null
 
     // Interval midpoint tracking — fires a live AI midpoint cue once per work rep
     private var lastRepMidpointFiredAtRep: Int = -1
@@ -1906,6 +1908,7 @@ class RunTrackingService : Service(), SensorEventListener {
                     dynamicTimelineIdx = 0
                     dynamicTimelineAnchorMin = 0.0
                     dynamicTimelineAnchorKm = 0.0
+                    hrAtTimelineEntryStart = null
                     dynamicCurrentPhase = null
                     _phaseStrip.value = null
                     recordedPhases.clear()
@@ -7794,7 +7797,9 @@ class RunTrackingService : Service(), SensorEventListener {
         // e.g. "warmup (5min easy) → tempo_block (20min threshold 4:50-5:05/km) → cooldown (5min easy)"
         val phasesSummary = plan.phases.joinToString(" → ") { ph ->
             val reps = if ((ph.repetitions ?: 1) > 1) "${ph.repetitions}×" else ""
-            val duration = ph.durationMinutes?.let { "${it.toInt()}min" }
+            val duration = ph.untilHrAtLeast?.let { "until HR ${it}bpm" }
+                ?: ph.untilHrAtMost?.let { "until HR down to ${it}bpm" }
+                ?: ph.durationMinutes?.let { "${it.toInt()}min" }
                 ?: ph.distanceKm?.let { "${it}km" }
                 ?: ""
             val effort = ph.effort.takeIf { it != "moderate" } ?: ""
@@ -8166,8 +8171,29 @@ class RunTrackingService : Service(), SensorEventListener {
     private fun timelineUsesTime(e: ExpandedPhase, isIntervalPlan: Boolean) =
         e.durationMin > 0 && (isIntervalPlan || e.distKm <= 0.0)
 
+    /** A heart-rate phase (HR fartlek): ends on live HR, not time or distance. */
+    private fun isHrPhase(e: ExpandedPhase) = e.phase.untilHrAtLeast != null || e.phase.untilHrAtMost != null
+
+    /**
+     * Live HR for HR phases, else null (the phase falls back to time). checkHeartRateStaleness
+     * zeroes currentHeartRate after HR_STALE_MS without a sample; iOS expires it the same way.
+     */
+    private fun liveHrForPhase(): Int? = currentHeartRate.takeIf { it > 0 }
+
+    private fun hrPhaseDone(e: ExpandedPhase, elapsedMinutes: Double): Boolean {
+        val p = e.phase
+        val inSec = (elapsedMinutes - dynamicTimelineAnchorMin) * 60.0
+        if (inSec >= (p.maxSeconds ?: 300)) return true
+        if (inSec < (p.minSeconds ?: 20)) return false
+        val hr = liveHrForPhase() ?: return inSec >= (p.hrFallbackSeconds ?: 90)
+        p.untilHrAtLeast?.let { return hr >= it }
+        p.untilHrAtMost?.let { return hr <= it }
+        return true
+    }
+
     private fun timelineEntryDone(e: ExpandedPhase, isIntervalPlan: Boolean, currentDistanceKm: Double, elapsedMinutes: Double): Boolean =
         when {
+            isHrPhase(e) -> hrPhaseDone(e, elapsedMinutes)
             timelineUsesTime(e, isIntervalPlan) -> elapsedMinutes >= dynamicTimelineAnchorMin + e.durationMin
             e.distKm > 0 -> currentDistanceKm >= dynamicTimelineAnchorKm + e.distKm
             else -> true  // zero-length entry — nothing to run
@@ -8199,7 +8225,12 @@ class RunTrackingService : Service(), SensorEventListener {
             } else if (done.distKm > 0) {
                 dynamicTimelineAnchorKm += done.distKm
                 dynamicTimelineAnchorMin = elapsedMinutes
+            } else if (isHrPhase(done)) {
+                // Ended now, on heart rate (or its time limit): the next entry starts here.
+                dynamicTimelineAnchorMin = elapsedMinutes
+                dynamicTimelineAnchorKm = currentDistanceKm
             }
+            hrAtTimelineEntryStart = liveHrForPhase()
             recordPhase(done, startMin, startKm, dynamicTimelineAnchorMin, dynamicTimelineAnchorKm)
             dynamicTimelineIdx++
         }
@@ -8293,6 +8324,8 @@ class RunTrackingService : Service(), SensorEventListener {
     }
 
     private fun stripMeasure(e: ExpandedPhase, isIntervalPlan: Boolean): String? = when {
+        e.phase.untilHrAtLeast != null -> "to ${e.phase.untilHrAtLeast} bpm"
+        e.phase.untilHrAtMost != null -> "down to ${e.phase.untilHrAtMost} bpm"
         timelineUsesTime(e, isIntervalPlan) -> {
             val secs = Math.round(e.durationMin * 60.0).toInt()
             if (secs < 120) "$secs s" else if (secs % 60 == 0) "${secs / 60} min" else "${secs / 60}:${String.format("%02d", secs % 60)}"
@@ -8323,6 +8356,16 @@ class RunTrackingService : Service(), SensorEventListener {
         var remSec: Int? = null
         var remM: Int? = null
         val (remaining, progress) = when {
+            isHrPhase(e) -> {
+                // "HR 152 → 165": live heart rate against the target, progress from where it started.
+                val target = e.phase.untilHrAtLeast ?: e.phase.untilHrAtMost ?: 0
+                val hr = liveHrForPhase()
+                if (hrAtTimelineEntryStart == null && hr != null) hrAtTimelineEntryStart = hr
+                val start = hrAtTimelineEntryStart
+                val frac = if (hr != null && start != null && target != start)
+                    ((hr - start).toDouble() / (target - start)).coerceIn(0.0, 1.0) else 0.0
+                (if (hr != null) "HR $hr → $target" else "No heart rate: ends on time") to frac.toFloat()
+            }
             timelineUsesTime(e, isIntervalPlan) -> {
                 val leftSec = ((e.durationMin - (elapsedMinutes - dynamicTimelineAnchorMin)) * 60.0).coerceAtLeast(0.0)
                 val s = Math.ceil(leftSec).toInt()
