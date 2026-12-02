@@ -30,7 +30,7 @@ object SelfConfiguredSessionPlan {
     const val HR_REST_MAX_SEC = 300
     const val HR_REST_FALLBACK_SEC = 120
 
-    /** Default targets: top of zone 4-ish to push to, top of zone 2 to recover to. */
+    /** Default targets for heart-rate fartlek: push to 85%, recover to 70% of max HR (Daniel, 2026-12-01). */
     fun defaultHrTargets(maxHr: Int?): Pair<Int, Int> =
         if (maxHr != null && maxHr in 140..220) Pair(Math.round(maxHr * 0.85).toInt(), Math.round(maxHr * 0.70).toInt()) else Pair(160, 130)
 
@@ -41,8 +41,8 @@ object SelfConfiguredSessionPlan {
         val workName = if (isWalkRun) "jog" else "work"
         val recoveryName = if (isWalkRun) "walk" else "recovery"
         // Zone tops from max HR (same % bands as the server's 5-zone model).
-        val z2Top = maxHr?.let { (it * 0.70).toInt() }
-        val z3Top = maxHr?.let { (it * 0.80).toInt() }
+        val z2Top = maxHr?.let { (it * HeartRateZones.ZONE_BOUNDS[2]).toInt() }
+        val z3Top = maxHr?.let { (it * HeartRateZones.ZONE_BOUNDS[3]).toInt() }
         val z5Top = maxHr
 
         val phases = mutableListOf<DynamicCoachingPhase>()

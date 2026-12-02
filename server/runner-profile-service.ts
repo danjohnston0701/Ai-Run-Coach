@@ -51,6 +51,7 @@
  *   Stored in user_stats.ai_runner_profile.  Injected verbatim into AI prompts.
  */
 
+import { ageFromDob } from "./heart-rate-zones";
 import { parseWeightKg } from "./utils/run-derivation";
 import { firstNameOf } from "./utils/first-name";
 import OpenAI, { APIError } from 'openai';
@@ -584,12 +585,7 @@ async function gatherRunnerContext(userId: string): Promise<RunnerContext | null
 
   // ── 6. Age ────────────────────────────────────────────────────────────────
   let age: number | null = null;
-  if (user.dob) {
-    const dob = new Date(user.dob);
-    if (!isNaN(dob.getTime())) {
-      age = Math.floor((Date.now() - dob.getTime()) / (365.25 * 24 * 3600 * 1000));
-    }
-  }
+  if (user.dob) age = ageFromDob(user.dob);
 
   // ── 6b. Physical build — BMI ──────────────────────────────────────────────
   const heightCm = user.height ? parseFloat(user.height) : null;

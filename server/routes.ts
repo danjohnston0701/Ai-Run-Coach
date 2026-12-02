@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from "express";
+import { ageFromDob } from "./heart-rate-zones";
 import { sendNewPlanReviewEmail } from "./plan-review-email";
 import { ensureRunWeather, weatherCodeToCondition, weatherFromClientFields } from "./run-weather";
 import { createServer, type Server } from "node:http";
@@ -4128,12 +4129,7 @@ function transformRunForAndroid(run: any) {
         accountCreatedAt: analysisUser?.createdAt ?? null,
         userProfile: user ? {
           fitnessLevel: user.fitnessLevel || undefined,
-          age: user.dob ? (() => { 
-            const dob = new Date(user.dob); 
-            const ageMs = Date.now() - dob.getTime(); 
-            const ageYears = Math.floor(ageMs / (365.25 * 24 * 60 * 60 * 1000)); 
-            return ageYears > 0 && ageYears < 150 ? ageYears : undefined; 
-          })() : undefined,
+          age: ageFromDob(user.dob) ?? undefined,
           weight: parseWeightKg(user.weight, user.height, user.weightUnitConfirmed) ?? undefined,
           injuries: aiService.activeInjuriesForPrompt(user.injuryHistory),
         } : undefined,
@@ -12338,14 +12334,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       if (needsHeight && Number(user.height) > 0) body.runnerHeight = Number(user.height);
       if (needsWeight) { const kg = parseWeightKg(user.weight, user.height, user.weightUnitConfirmed); if (kg) body.runnerWeight = kg; }
       if (needsAge && user.dob) {
-        const dob = new Date(user.dob);
-        if (!Number.isNaN(dob.getTime())) {
-          const now = new Date();
-          let age = now.getFullYear() - dob.getFullYear();
-          const m = now.getMonth() - dob.getMonth();
-          if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) age--;
-          if (age > 0 && age < 120) body.runnerAge = age;
-        }
+        const age = ageFromDob(user.dob);
+        if (age != null) body.runnerAge = age;
       }
       normaliseWeight();
     } catch { /* non-fatal — the model's defaults still apply */ }
@@ -16733,7 +16723,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           userProfile: (() => {
             const base = body.userProfile || (user ? {
               fitnessLevel: user.fitnessLevel || undefined,
-              age: user.dob ? Math.floor((Date.now() - new Date(user.dob).getTime()) / (365.25 * 24 * 60 * 60 * 1000)) : undefined,
+              age: ageFromDob(user.dob) ?? undefined,
               weight: user.weight ? parseFloat(user.weight as any) : undefined,
             } : undefined);
             // Injuries always come from the DB record, whatever the client sent.

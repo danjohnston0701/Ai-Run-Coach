@@ -198,7 +198,7 @@ export function classifySession(workoutType?: string | null, effortLabel?: strin
 
 const isQuality = (c: SessionCategory) => c === "tempo" || c === "interval";
 
-/** HR zone each category should carry. Tempo/threshold is Zone 4 (80–90% max HR) — the
+/** HR zone each category should carry. Tempo/threshold is Zone 4 (heart-rate-zones.ts ZONE_BOUNDS) — the
  *  generator used to label it z3, giving 122–140 bpm "threshold" targets. */
 export function normaliseIntensity(wo: any): void {
   const c = classifySession(wo.workoutType, wo.effortLabel);

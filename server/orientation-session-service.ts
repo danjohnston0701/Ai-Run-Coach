@@ -10,6 +10,7 @@
  * - Phase 3: Generates AI coaching prompts optimized for orientation sessions
  */
 
+import { HeartRateZones, tanakaMaxHR } from "./heart-rate-zones";
 import { db } from "./db";
 import { runs } from "@shared/schema";
 import { eq, and, desc, gte } from "drizzle-orm";
@@ -267,13 +268,10 @@ function calculateOrientationTargets(
   // Zone 2 (conversational) is TOO EASY - it won't reveal the runner's true fitness level
   // Tempo pace allows us to find their actual lactate threshold and current capacity
   const estimatedMaxHR = profile.maxHeartRate || estimateMaxHeartRate(profile.age);
-  const zone3Min = Math.round(estimatedMaxHR * 0.75); // 75-85% max HR (Tempo/Threshold zone)
-  const zone3Max = Math.round(estimatedMaxHR * 0.85);
-
+  // Plans make the orientation run an easy, conversational Zone 2 run; this must agree.
   targetHeartRateZone = {
-    min: zone3Min,
-    max: zone3Max,
-    label: "Tempo Effort / Threshold Pace (Zone 3-4)",
+    ...HeartRateZones.getZoneRange(2, estimatedMaxHR),
+    label: "Easy, conversational (Zone 2)",
   };
 
   return {
@@ -332,8 +330,7 @@ function estimatePaceFromDemographics(
  * Estimate max heart rate from age (Karvonen formula)
  */
 function estimateMaxHeartRate(age: number | undefined): number {
-  if (!age) return 180; // Safe default
-  return 220 - age;
+  return tanakaMaxHR(age) ?? 190; // same estimate as every other zone calculation
 }
 
 // ==================== PHASE 3: GENERATE ORIENTATION AI COACHING ====================
@@ -420,7 +417,7 @@ export function generateOrientationCoachingPrompt(
   const targetPaceDisplay = assessment.recommendedPace || "tempo effort";
   const targetDistance = assessment.recommendedDistance;
   const hrZoneInfo = assessment.targetHeartRateZone
-    ? `${assessment.targetHeartRateZone.min}-${assessment.targetHeartRateZone.max} bpm (Zone 3-4 Tempo)`
+    ? `${assessment.targetHeartRateZone.min}-${assessment.targetHeartRateZone.max} bpm (${assessment.targetHeartRateZone.label})`
     : "tempo/threshold pace";
 
   return `

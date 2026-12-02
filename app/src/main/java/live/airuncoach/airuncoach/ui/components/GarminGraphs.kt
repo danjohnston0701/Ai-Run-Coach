@@ -1,5 +1,6 @@
 package live.airuncoach.airuncoach.ui.components
 
+import live.airuncoach.airuncoach.domain.model.HeartRateZones
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,14 +55,13 @@ fun HeartRateZonePaceChart(
 
         // Use observed peak as a lower bound, clamped to at least 185 bpm so that
         // easy runs (where peak is e.g. 148 bpm) don't compress all zone thresholds
-        // to nonsensical values. Standard 5-zone model: Z1<60%, Z2 60-70%,
-        // Z3 70-80%, Z4 80-90%, Z5 ≥90% of max HR (matches RunningMetricsConfig).
+        // to nonsensical values. Zone bounds: HeartRateZones.ZONE_BOUNDS.
         val maxHr = (hrList.maxOrNull() ?: 185).coerceAtLeast(185)
         fun hrToZone(hr: Int): Int = when {
-            hr < maxHr * 0.60f -> 1
-            hr < maxHr * 0.70f -> 2
-            hr < maxHr * 0.80f -> 3
-            hr < maxHr * 0.90f -> 4
+            hr < maxHr * HeartRateZones.ZONE_BOUNDS[1].toFloat() -> 1
+            hr < maxHr * HeartRateZones.ZONE_BOUNDS[2].toFloat() -> 2
+            hr < maxHr * HeartRateZones.ZONE_BOUNDS[3].toFloat() -> 3
+            hr < maxHr * HeartRateZones.ZONE_BOUNDS[4].toFloat() -> 4
             else               -> 5
         }
 

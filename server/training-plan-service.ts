@@ -15,7 +15,7 @@ import { db } from "./db";
 import { trainingPlans, weeklyPlans, plannedWorkouts, users, runs, goals, connectedDevices, planAdaptations, sessionInstructions, coachingSessionEvents } from "@shared/schema";
 import { eq, and, desc, gte, isNotNull, sql } from "drizzle-orm";
 import { getCurrentFitness } from "./fitness-service";
-import { HeartRateZones } from "./heart-rate-zones"; // Assuming we create this utility
+import { HeartRateZones, ageFromDob, estimateMaxHR } from "./heart-rate-zones";
 import { generateSessionInstructions } from "./session-coaching-service";
 import { getRunnerProfile, runnerProfileBlock } from "./runner-profile-service";
 import { generateOrientationCoachingPrompt } from "./orientation-session-service";
@@ -833,13 +833,8 @@ export async function generateTrainingPlan(
     // Math.floor(NaN) = NaN which propagates into maxHR → hrZoneMinBpm/hrZoneMaxBpm → Postgres
     // throws "invalid input syntax for type integer: NaN".
     const userAge = (() => {
-      if (user[0]?.dob) {
-        const ms = new Date(user[0].dob).getTime();
-        if (!isNaN(ms)) {
-          const calculated = Math.floor((Date.now() - ms) / 31557600000);
-          if (calculated > 0 && calculated < 120) return calculated;
-        }
-      }
+      const fromDob = ageFromDob(user[0]?.dob);
+      if (fromDob != null) return fromDob;
       // Fall back to client-sent age, then safe default
       const fallback = overrideAge && !isNaN(overrideAge) && overrideAge > 0 ? overrideAge : 30;
       return fallback;
@@ -849,14 +844,8 @@ export async function generateTrainingPlan(
     // orientation session. (A separate deterministic orientation insert used to live here —
     // it omitted the NOT NULL trainingPlanId, so it always failed after creating an empty
     // duplicate "Week 1" row, and it prescribed a Zone 3-4 tempo effort for brand-new runners.)
-    // ── Max HR: use history-derived estimate when enough data exists, else Tanaka formula ──
-    // Collect peak HR from recent runs (stored as heartRate field which represents avg HR;
-    // we use the top-end values as a peak-HR proxy until dedicated maxHR fields are added)
-    const peakHRsFromHistory = recentRuns
-      .map(r => r.avgHeartRate ?? 0)
-      .filter(hr => hr > 0);
-    const maxHR = HeartRateZones.estimateMaxHRFromHistory(peakHRsFromHistory, userAge);
-    const maxHRSource = peakHRsFromHistory.length >= 3 ? 'run-history' : 'tanaka-formula';
+    // ── Max HR: the same estimator as enrichment and session coaching (heart-rate-zones.ts) ──
+    const { maxHR, source: maxHRSource } = estimateMaxHR(recentRuns as any[], userAge);
     console.log(`[Training Plan] maxHR=${maxHR} (source: ${maxHRSource}, age=${userAge})`);
 
     // ── LTHR estimation for enhanced zone targeting ──
@@ -989,7 +978,7 @@ Runner Profile (Personal Details):
 - Training days per week: ${daysPerWeek}
 - Current fitness (CTL): ${fitness?.ctl || 'N/A'}
 - Training status: ${fitness?.status || 'N/A'}
-- Estimated max HR: ${maxHR} bpm (${maxHRSource === 'run-history' ? 'derived from run history — use this for zone calculations' : 'Tanaka formula estimate — use run history data when available'})
+- Estimated max HR: ${maxHR} bpm (${maxHRSource === 'run history' ? 'derived from run history — use this for zone calculations' : 'Tanaka formula estimate — use run history data when available'})
 ${estimatedLTHR ? `- Estimated lactate threshold HR: ~${estimatedLTHR} bpm (derived from run history — use as anchor for Zone 3/4 boundary)` : ''}
 
 ${hasRunHistory ? `Recent Running History Summary:
@@ -2149,7 +2138,7 @@ async function generateNextBlockInner(planId: string, userId: string): Promise<v
     ? await db.select().from(goals).where(eq(goals.linkedTrainingPlanId, planId)).limit(1)
     : [];
   const wellbeingContext = wellbeingPlan ? (() => {
-    const age = blockUser?.dob ? Math.floor((Date.now() - new Date(blockUser.dob).getTime()) / 31557600000) : 30;
+    const age = ageFromDob(blockUser?.dob) ?? 30;
     const heightCm = Number(blockUser?.height) || 170;
     const weightKg = Number(blockUser?.weight) || 70;
     return buildWellbeingGoalContext({
@@ -3136,7 +3125,7 @@ TRAINING PLAN DETAILS:
 - Target Date: ${plan.targetDate || 'Flexible'}
 
 RUNNER PROFILE:
-- Age: ${userProfile?.dob ? Math.floor((Date.now() - new Date(userProfile.dob).getTime()) / (365.25 * 24 * 60 * 60 * 1000)) : 'Unknown'}
+- Age: ${ageFromDob(userProfile?.dob) ?? 'Unknown'}
 - Fitness Level: ${userProfile?.fitnessLevel || 'Not specified'}
 - Current CTL (Fitness): ${fitness?.ctl || 'N/A'}
 - Training Status: ${fitness?.status || 'N/A'}

@@ -77,11 +77,13 @@ data class RunScreenState(
             val max = maxHr ?: return null
             if (heartRate <= 0) return null
             val pct = heartRate * 100.0 / max
+            // Zone floors 68/79/87/93 % of max HR: the one zone model (server/heart-rate-zones.ts
+            // ZONE_BOUNDS, phone HeartRateZones, iOS HeartRateZoneModel, Garmin RunView._hrZone).
             return when {
-                pct < 60 -> 1
-                pct < 70 -> 2
-                pct < 80 -> 3
-                pct < 90 -> 4
+                pct < 68 -> 1
+                pct < 79 -> 2
+                pct < 87 -> 3
+                pct < 93 -> 4
                 else -> 5
             }
         }

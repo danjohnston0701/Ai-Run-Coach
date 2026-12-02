@@ -157,11 +157,11 @@ data class RunSession(
 
     // ── Heart Rate Zone breakdown (pre-computed by server, more accurate than derived) ──
     val avgHeartRateZone: Int? = null,       // 1-5 average HR zone for the run
-    val timeInZone1: Int? = null,            // seconds in Zone 1 (< 60% maxHR)
-    val timeInZone2: Int? = null,            // seconds in Zone 2 (60-70% maxHR)
-    val timeInZone3: Int? = null,            // seconds in Zone 3 (70-80% maxHR)
-    val timeInZone4: Int? = null,            // seconds in Zone 4 (80-90% maxHR)
-    val timeInZone5: Int? = null,            // seconds in Zone 5 (≥ 90% maxHR)
+    val timeInZone1: Int? = null,            // seconds in Zone 1
+    val timeInZone2: Int? = null,            // seconds in Zone 2
+    val timeInZone3: Int? = null,            // seconds in Zone 3
+    val timeInZone4: Int? = null,            // seconds in Zone 4
+    val timeInZone5: Int? = null,            // seconds in Zone 5
 
     // Run achievements and milestones
     // Nullable to allow Gson to handle older JSON without this field

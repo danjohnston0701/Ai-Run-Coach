@@ -1,5 +1,6 @@
 package live.airuncoach.airuncoach.config
 
+import live.airuncoach.airuncoach.domain.model.HeartRateZones
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
@@ -111,11 +112,11 @@ class RunningMetricsConfig(context: Context) {
      * Uses historical data (from tests or estimated from runs).
      *
      * Standard 5-zone model (aligns with Garmin, Polar, and most coaching platforms):
-     *   Zone 1: < 60%   — Recovery / easy aerobic
-     *   Zone 2: 60-70%  — Base aerobic / fat-burning
-     *   Zone 3: 70-80%  — Aerobic / tempo
-     *   Zone 4: 80-90%  — Threshold / hard
-     *   Zone 5: 90-100% — VO2 Max / maximum effort
+     *   Zone 1: recovery
+     *   Zone 2: easy aerobic
+     *   Zone 3: steady
+     *   Zone 4: threshold (bounds: HeartRateZones.ZONE_BOUNDS)
+     *   Zone 5: VO2 max
      *
      * For a 35-year-old (Tanaka HRmax ≈ 184):
      *   Zone 1 < 110, Zone 2 < 129, Zone 3 < 147, Zone 4 < 166, Zone 5 ≥ 166
@@ -134,11 +135,11 @@ class RunningMetricsConfig(context: Context) {
 
         return HeartRateZoneThresholds(
             maxHr = maxHr,
-            zone1Upper = (maxHr * 0.60).toInt(),   // Zone 1: < 60% (recovery)
-            zone2Upper = (maxHr * 0.70).toInt(),   // Zone 2: 60-70% (base aerobic)
-            zone3Upper = (maxHr * 0.80).toInt(),   // Zone 3: 70-80% (aerobic/tempo)
-            zone4Upper = (maxHr * 0.90).toInt(),   // Zone 4: 80-90% (threshold)
-            zone5Upper = maxHr                      // Zone 5: 90-100% (VO2 max)
+            zone1Upper = (maxHr * HeartRateZones.ZONE_BOUNDS[1]).toInt(),
+            zone2Upper = (maxHr * HeartRateZones.ZONE_BOUNDS[2]).toInt(),
+            zone3Upper = (maxHr * HeartRateZones.ZONE_BOUNDS[3]).toInt(),
+            zone4Upper = (maxHr * HeartRateZones.ZONE_BOUNDS[4]).toInt(),
+            zone5Upper = maxHr
         )
     }
 

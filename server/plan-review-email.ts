@@ -5,6 +5,7 @@
  * Fired in the background after POST /api/training-plans/generate responds; never blocks or fails
  * plan creation. Goes to PLAN_REVIEW_EMAIL if set, else SUPPORT_NOTIFICATION_EMAIL / support@.
  */
+import { ageFromDob } from "./heart-rate-zones";
 import { and, asc, desc, eq, gte } from "drizzle-orm";
 import { db } from "./db";
 import { goals, plannedWorkouts, runs, trainingPlans, users, weeklyPlans } from "@shared/schema";
@@ -37,13 +38,6 @@ function sessionShape(w: any): string {
   return parts.join(" / ") || "—";
 }
 
-function ageFromDob(dob: string | null | undefined): number | null {
-  if (!dob) return null;
-  const t = new Date(dob).getTime();
-  if (Number.isNaN(t)) return null;
-  const a = Math.floor((Date.now() - t) / 31557600000);
-  return a > 0 && a < 120 ? a : null;
-}
 
 export async function sendNewPlanReviewEmail(planId: string): Promise<void> {
   const email = await buildPlanReviewEmail(planId);

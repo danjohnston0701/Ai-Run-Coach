@@ -1,5 +1,6 @@
 package live.airuncoach.airuncoach.service
 
+import live.airuncoach.airuncoach.domain.model.HeartRateZones
 import live.airuncoach.airuncoach.util.AppAnalytics
 import android.Manifest
 import android.app.Notification
@@ -8903,16 +8904,16 @@ class RunTrackingService : Service(), SensorEventListener {
         // This is more accurate than the generic 220-age formula and the previous hardcoded
         // absolute thresholds (which were calibrated to a ~35 year old and wrong for everyone else).
         // Zone boundaries as % of age-adjusted max HR:
-        //   Zone 1: <60%   Zone 2: 60–70%   Zone 3: 70–80%   Zone 4: 80–90%   Zone 5: ≥90%
+        //   Zone bounds: HeartRateZones.ZONE_BOUNDS (the one zone model)
         val userMaxHR = currentUser?.age
             ?.let { age -> (208 - 0.7 * age).toInt().coerceIn(150, 220) }
             ?: 190  // Fallback for unknown age (equivalent to ~25-year-old estimate)
         val hrZone = when {
             currentHeartRate <= 0                          -> "unknown"
-            currentHeartRate < (userMaxHR * 0.60).toInt() -> "1"
-            currentHeartRate < (userMaxHR * 0.70).toInt() -> "2"
-            currentHeartRate < (userMaxHR * 0.80).toInt() -> "3"
-            currentHeartRate < (userMaxHR * 0.90).toInt() -> "4"
+            currentHeartRate < (userMaxHR * HeartRateZones.ZONE_BOUNDS[1]).toInt() -> "1"
+            currentHeartRate < (userMaxHR * HeartRateZones.ZONE_BOUNDS[2]).toInt() -> "2"
+            currentHeartRate < (userMaxHR * HeartRateZones.ZONE_BOUNDS[3]).toInt() -> "3"
+            currentHeartRate < (userMaxHR * HeartRateZones.ZONE_BOUNDS[4]).toInt() -> "4"
             else                                           -> "5"
         }
         val elapsedMin  = (getActiveRunDuration() / 60_000L).toInt()

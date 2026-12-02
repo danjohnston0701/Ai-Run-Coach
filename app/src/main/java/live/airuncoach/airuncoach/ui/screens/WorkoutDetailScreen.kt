@@ -1335,14 +1335,7 @@ fun resolveZoneNumber(workout: WorkoutDetails, userMaxHR: Int = 190): Int {
         // Interval workouts: derive PEAK zone from work-interval HR if available
         workout.intervalHeartRateMax?.let { intervalHrMax ->
             if (intervalHrMax in 50..230) {
-                val hrPercent = intervalHrMax.toDouble() / userMaxHR * 100
-                return when {
-                    hrPercent >= 90 -> 5
-                    hrPercent >= 80 -> 4
-                    hrPercent >= 70 -> 3
-                    hrPercent >= 60 -> 2
-                    else            -> 1
-                }
+                return HeartRateZones.zoneFor(intervalHrMax, userMaxHR)
             }
         }
         // No interval HR data — fall through to type defaults below

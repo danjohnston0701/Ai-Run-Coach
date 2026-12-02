@@ -2,6 +2,7 @@
 
 package live.airuncoach.airuncoach.ui.extensions
 
+import live.airuncoach.airuncoach.domain.model.HeartRateZones
 import live.airuncoach.airuncoach.domain.model.RunSession
 import kotlin.math.pow
 
@@ -70,11 +71,11 @@ fun RunSession.getHeartRateZoneDistribution(): Map<String, Float> {
     val maxHr = (heartRateData.maxOrNull() ?: 185).coerceAtLeast(185)
 
     // Standard 5-zone model (matches Garmin / Polar / RunningMetricsConfig):
-    // Z1 < 60%,  Z2 60-70%,  Z3 70-80%,  Z4 80-90%,  Z5 >= 90%
-    val z1Max = maxHr * 0.60f
-    val z2Max = maxHr * 0.70f
-    val z3Max = maxHr * 0.80f
-    val z4Max = maxHr * 0.90f
+    // Zone bounds: HeartRateZones.ZONE_BOUNDS (the one zone model)
+    val z1Max = maxHr * HeartRateZones.ZONE_BOUNDS[1].toFloat()
+    val z2Max = maxHr * HeartRateZones.ZONE_BOUNDS[2].toFloat()
+    val z3Max = maxHr * HeartRateZones.ZONE_BOUNDS[3].toFloat()
+    val z4Max = maxHr * HeartRateZones.ZONE_BOUNDS[4].toFloat()
     
     val zoneCounts = mutableMapOf(
         "Z1" to 0, "Z2" to 0, "Z3" to 0, "Z4" to 0, "Z5" to 0

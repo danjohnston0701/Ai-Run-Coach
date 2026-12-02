@@ -158,13 +158,19 @@ private fun formatTime(millis: Long): String {
 /**
  * Calculate heart rate zones based on max heart rate
  */
+/**
+ * Lower bound of zones 1–5 and the top of zone 5, as fractions of max HR. Mirrors
+ * server/heart-rate-zones.ts ZONE_BOUNDS and Android HeartRateZones.ZONE_BOUNDS: change together.
+ */
+val HR_ZONE_BOUNDS = doubleArrayOf(0.55, 0.68, 0.79, 0.87, 0.93, 1.0)
+
 fun calculateHeartRateZones(maxHR: Int): List<HeartRateZone> {
     return listOf(
-        HeartRateZone("Zone 1 - Recovery", maxHR * 0.5, maxHR * 0.6, "Very easy, conversational"),
-        HeartRateZone("Zone 2 - Aerobic", maxHR * 0.6, maxHR * 0.7, "Easy, can maintain conversation"),
-        HeartRateZone("Zone 3 - Tempo", maxHR * 0.7, maxHR * 0.8, "Moderate, breathing heavy"),
-        HeartRateZone("Zone 4 - Threshold", maxHR * 0.8, maxHR * 0.9, "Hard, can only speak in short phrases"),
-        HeartRateZone("Zone 5 - VO2 Max", maxHR * 0.9, maxHR * 1.0, "Maximum effort, cannot speak")
+        HeartRateZone("Zone 1 - Recovery", maxHR * HR_ZONE_BOUNDS[0], maxHR * HR_ZONE_BOUNDS[1], "Very easy, conversational"),
+        HeartRateZone("Zone 2 - Aerobic", maxHR * HR_ZONE_BOUNDS[1], maxHR * HR_ZONE_BOUNDS[2], "Easy, can maintain conversation"),
+        HeartRateZone("Zone 3 - Steady", maxHR * HR_ZONE_BOUNDS[2], maxHR * HR_ZONE_BOUNDS[3], "Moderate, breathing heavier"),
+        HeartRateZone("Zone 4 - Threshold", maxHR * HR_ZONE_BOUNDS[3], maxHR * HR_ZONE_BOUNDS[4], "Comfortably hard, short phrases only"),
+        HeartRateZone("Zone 5 - VO2 Max", maxHR * HR_ZONE_BOUNDS[4], maxHR * HR_ZONE_BOUNDS[5], "Maximum effort, cannot speak")
     )
 }
 
@@ -191,11 +197,11 @@ fun calculateMaxHR(age: Int): Int {
  */
 fun getTargetHeartRate(zone: Int, maxHR: Int): Pair<Int, Int> {
     return when (zone) {
-        1 -> (maxHR * 0.5).toInt() to (maxHR * 0.6).toInt()
-        2 -> (maxHR * 0.6).toInt() to (maxHR * 0.7).toInt()
-        3 -> (maxHR * 0.7).toInt() to (maxHR * 0.8).toInt()
-        4 -> (maxHR * 0.8).toInt() to (maxHR * 0.9).toInt()
-        5 -> (maxHR * 0.9).toInt() to maxHR
+        1 -> (maxHR * HR_ZONE_BOUNDS[0]).toInt() to (maxHR * HR_ZONE_BOUNDS[1]).toInt()
+        2 -> (maxHR * HR_ZONE_BOUNDS[1]).toInt() to (maxHR * HR_ZONE_BOUNDS[2]).toInt()
+        3 -> (maxHR * HR_ZONE_BOUNDS[2]).toInt() to (maxHR * HR_ZONE_BOUNDS[3]).toInt()
+        4 -> (maxHR * HR_ZONE_BOUNDS[3]).toInt() to (maxHR * HR_ZONE_BOUNDS[4]).toInt()
+        5 -> (maxHR * HR_ZONE_BOUNDS[4]).toInt() to maxHR
         else -> 0 to 0
     }
 }

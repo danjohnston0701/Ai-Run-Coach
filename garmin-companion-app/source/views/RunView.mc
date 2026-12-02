@@ -2778,11 +2778,13 @@ class RunView extends Ui.View {
     //   Zone 1 <60%, Zone 2 60-70%, Zone 3 70-80%, Zone 4 80-90%, Zone 5 >=90%
     private function _hrZone(hr) {
         if (_maxHr <= 0 || hr <= 0) { return 1; }
+        // Zone floors 68/79/87/93 % of max HR: the one zone model (server/heart-rate-zones.ts
+        // ZONE_BOUNDS, Android HeartRateZones, iOS HeartRateZoneModel, Wear RunScreenState).
         var pct = (hr.toFloat() / _maxHr.toFloat()) * 100.0;
-        if (pct < 60) { return 1; }
-        if (pct < 70) { return 2; }
-        if (pct < 80) { return 3; }
-        if (pct < 90) { return 4; }
+        if (pct < 68) { return 1; }
+        if (pct < 79) { return 2; }
+        if (pct < 87) { return 3; }
+        if (pct < 93) { return 4; }
         return 5;
     }
 

@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { tanakaMaxHR, zoneForHR, ZONE_BOUNDS } from "./heart-rate-zones";
 import { COACHING_PHASE_PROMPT, determinePhase, type CoachingPhase } from "../shared/coaching-statements";
 import { runnerProfileBlock, profileIndicatesRaceDay, accountDataWindowNote } from "./runner-profile-service";
 import { resolveActivityType, activityVocab } from "./coaching-activity";
@@ -2146,22 +2147,13 @@ STOP nagging about the target. Switch to: acknowledge the effort they ARE puttin
 
 // Helper: calculate age-adjusted max heart rate (Tanaka formula is more accurate than 220-age)
 function calcMaxHR(age?: number): number {
-  if (age && age > 10 && age < 100) {
-    return Math.round(208 - 0.7 * age); // Tanaka formula — more accurate than 220-age
-  }
-  return 190; // Fallback for unknown age
+  return tanakaMaxHR(age) ?? 190; // Tanaka; fallback for unknown age
 }
 
 // Helper function to determine heart rate zone
 function getHeartRateZone(hr: number, age?: number): string {
-  const maxHR = calcMaxHR(age);
-  const percentage = (hr / maxHR) * 100;
-
-  if (percentage < 60) return 'Zone 1 (Recovery)';
-  if (percentage < 70) return 'Zone 2 (Aerobic)';
-  if (percentage < 80) return 'Zone 3 (Tempo)';
-  if (percentage < 90) return 'Zone 4 (Threshold)';
-  return 'Zone 5 (Maximum)';
+  const zone = zoneForHR(hr, calcMaxHR(age));
+  return ['', 'Zone 1 (Recovery)', 'Zone 2 (Easy aerobic)', 'Zone 3 (Steady)', 'Zone 4 (Threshold)', 'Zone 5 (VO2 max)'][zone];
 }
 
 /**
@@ -4212,9 +4204,9 @@ function buildEnhancedCoachingSystemPrompt(context: EnhancedCoachingContext): st
     switch (context.targetHeartRateZone) {
       case 1: prompt += 'Recovery zone - keep it very easy.'; break;
       case 2: prompt += 'Aerobic zone - conversational pace.'; break;
-      case 3: prompt += 'Tempo zone - comfortably hard.'; break;
-      case 4: prompt += 'Threshold zone - hard but sustainable.'; break;
-      case 5: prompt += 'Maximum zone - very hard, short intervals.'; break;
+      case 3: prompt += 'Steady zone - purposeful but controlled.'; break;
+      case 4: prompt += 'Threshold zone - comfortably hard, short phrases only.'; break;
+      case 5: prompt += 'VO2 max zone - very hard, short intervals.'; break;
     }
     
     if (context.heartRate) {
@@ -4233,12 +4225,7 @@ function buildEnhancedCoachingSystemPrompt(context: EnhancedCoachingContext): st
 }
 
 function getHeartRateZoneNumber(hr: number, maxHr: number): number {
-  const percent = (hr / maxHr) * 100;
-  if (percent < 60) return 1;
-  if (percent < 70) return 2;
-  if (percent < 80) return 3;
-  if (percent < 90) return 4;
-  return 5;
+  return zoneForHR(hr, maxHr);
 }
 
 /**
@@ -4310,7 +4297,7 @@ export async function generateHeartRateCoaching(params: {
   const percentMax = Math.round((currentHR / effectiveMaxHR) * 100);
   const runnerFirstName = firstNameOf(runnerName) ?? null;
   
-  const zoneNames = ['', 'Recovery', 'Aerobic', 'Tempo', 'Threshold', 'Maximum'];
+  const zoneNames = ['', 'Recovery', 'Easy aerobic', 'Steady', 'Threshold', 'VO2 max'];
   
   let wellnessContext = '';
   if (wellness) {
@@ -6990,8 +6977,9 @@ function softenFinishCuesForGentleSessions(
 // walk-run (Z2 112–131, jogs at 134–152 on hills at 9–10 min/km) got 13 "slow down" cues he
 // could not act on. So for these sessions:
 //   • hr-high alerts fire only above a safety ceiling — the top of Zone 3, derived from the
-//     Zone 2 ceiling with the same %-of-max model (Z2 = 60–70%, Z3 = 70–80% of max HR);
+//     Zone 2 ceiling with the same %-of-max model (ZONE_BOUNDS in heart-rate-zones.ts);
 //   • hr-low alerts are dropped — never push effort up in a walk-run.
+const Z3_TOP_OVER_Z2_TOP = ZONE_BOUNDS[3] / ZONE_BOUNDS[2];
 const EFFORT_LED_SESSION_TYPES = new Set(["walk_run"]);
 const EFFORT_LED_SESSION_GOALS = new Set(["reintroduce_running"]);
 
@@ -7006,7 +6994,7 @@ function relaxHrAlertsForEffortLedSessions(
   }
   const isHigh = (t: SessionCoachingTrigger) => /hr_zone_high|hr_high|heart_rate_high/.test(t.type);
   const isLow = (t: SessionCoachingTrigger) => /hr_zone_low|hr_low|heart_rate_low/.test(t.type);
-  const ceiling = zone2MaxHR && zone2MaxHR > 0 ? Math.round(zone2MaxHR * 0.8 / 0.7) : null;
+  const ceiling = zone2MaxHR && zone2MaxHR > 0 ? Math.round(zone2MaxHR * Z3_TOP_OVER_Z2_TOP) : null;
   return triggers
     .filter(t => !isLow(t))
     .map(t => {
@@ -7076,7 +7064,7 @@ export function finalizeTimedAndEffortLedPlan(
 
     // 2. Effort-led: no pace targets, and an HR band that is a safety ceiling, not a zone the
     //    runner is told to stay inside (a beginner's slowest jog often sits above Zone 2).
-    const ceiling = ctx.zone2MaxHR && ctx.zone2MaxHR > 0 ? Math.round(ctx.zone2MaxHR * 0.8 / 0.7) : undefined;
+    const ceiling = ctx.zone2MaxHR && ctx.zone2MaxHR > 0 ? Math.round(ctx.zone2MaxHR * Z3_TOP_OVER_Z2_TOP) : undefined;
     phases = phases.map(p => {
       const isRecovery = /^(recovery|walk|rest|float)/i.test(p.name) || /warm|cool/i.test(p.name);
       return { ...p, targetPaceMin: undefined, targetPaceMax: undefined, targetHRMin: undefined,
@@ -7167,7 +7155,7 @@ export function finalizeTimedAndEffortLedPlan(
   if (effortLed && repeating.length > 0) {
     // The apps fall back to these when a phase has no HR target — a walk break must not inherit
     // a jog's 110–130 band, and nothing should read a pace target.
-    const ceiling = ctx.zone2MaxHR && ctx.zone2MaxHR > 0 ? Math.round(ctx.zone2MaxHR * 0.8 / 0.7) : undefined;
+    const ceiling = ctx.zone2MaxHR && ctx.zone2MaxHR > 0 ? Math.round(ctx.zone2MaxHR * Z3_TOP_OVER_Z2_TOP) : undefined;
     targetMetrics = { ...targetMetrics, mainEffortPaceMin: undefined, mainEffortPaceMax: undefined,
       mainEffortHRMin: undefined, mainEffortHRMax: ceiling };
   }
