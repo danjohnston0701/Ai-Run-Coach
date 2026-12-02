@@ -55,7 +55,7 @@ const VIDEOS: HowToVideo[] = [
     phone: "ios",
     title: "Apple Watch + iPhone",
     subtitle: "Set up, prepare, and run with your coach",
-    durationSec: 96,
+    durationSec: 103,
     youtubeUrl: "https://youtu.be/lHXjss9nnx4",
     published: true,
   },
