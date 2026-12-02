@@ -12591,6 +12591,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         elapsedTime: 'elapsed_time',
         activityType: 'activity_type',
         runnerName: 'runner_name',
+        workoutType: 'workout_type',
       };
       for (const [camel, snake] of Object.entries(targetReachedAliases)) {
         if (req.body[camel] === undefined && req.body[snake] !== undefined) {
@@ -12908,6 +12909,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         // splits list and the settled-target-pace rule.
         kmSplits: 'km_splits',
         elevationRangeM: 'elevation_range_m',
+        workoutType: 'workout_type',
       };
       for (const [camel, snake] of Object.entries(eliteSnakeCaseAliases)) {
         if (req.body[camel] === undefined && req.body[snake] !== undefined) {

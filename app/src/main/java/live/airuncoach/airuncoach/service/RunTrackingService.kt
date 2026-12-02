@@ -4585,7 +4585,8 @@ class RunTrackingService : Service(), SensorEventListener {
                     coachAccent = currentUser?.coachAccent,
                     runnerName = currentUser?.name,
                     activityType = currentActivityType,
-                    userId = currentUser?.id
+                    userId = currentUser?.id,
+                    workoutType = coachingWorkoutType
                 )
                 val response = apiService.getTargetReachedCoaching(request)
                 coachingHistory.add(AiCoachingNote(

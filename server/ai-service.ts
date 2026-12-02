@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { tanakaMaxHR, zoneForHR, ZONE_BOUNDS } from "./heart-rate-zones";
+import { classifySession } from "./plan-quality";
 import { COACHING_PHASE_PROMPT, determinePhase, type CoachingPhase } from "../shared/coaching-statements";
 import { runnerProfileBlock, profileIndicatesRaceDay, accountDataWindowNote } from "./runner-profile-service";
 import { resolveActivityType, activityVocab } from "./coaching-activity";
@@ -1444,8 +1445,12 @@ export async function generateCompletionSummary(params: {
   coachAccent?: string;
   runnerName?: string;
   activityType?: string;
+  workoutType?: string | null;
 }): Promise<string> {
-  const { distance, targetDistance, elapsedTime, targetTime, currentPace, coachName, coachTone, coachAccent, runnerName, activityType } = params;
+  const { distance, targetDistance, elapsedTime, targetTime, currentPace, coachName, coachTone, coachAccent, runnerName, activityType, workoutType } = params;
+  // An easy session's finish celebrates the controlled effort, never speed ("rocket strapped
+  // to your sneakers" after Wayne's easy 2 km, 2026-12-03).
+  const easySession = isEasyEffortSession(workoutType);
   
   // Format the final stats
   const totalTimeStr = formatDurationSpoken(elapsedTime, true);
@@ -1466,7 +1471,8 @@ Give ONE SENTENCE of brief, celebratory congratulations.
 - NO coaching advice or tips — this is the finish line moment.
 - Short and punchy — maximum 2 sentences.
 - ${toneDirective(coachTone)}
-- This moment repeats every run — invent fresh wording each time rather than a stock celebratory phrase.`;
+- This moment repeats every run — invent fresh wording each time rather than a stock celebratory phrase.${easySession ? `
+- This was an EASY ${String(workoutType).replace(/_/g, ' ')} session: praise the relaxed, controlled effort and the consistency. Do NOT praise speed or call it fast, swift or speedy.` : ''}`;
 
   try {
     const completion = await openai.chat.completions.create({
@@ -6064,18 +6070,15 @@ export async function generateEliteCoaching(params: EliteCoachingParams): Promis
   const completedSplits = kmSplits?.length ?? Math.floor(distance);
   const hasFastestSplit = !!(fastestSplitKm && fastestSplitPace && completedSplits >= 2);
 
-  // For Zone 1-2 aerobic/recovery runs, skip speed-focused coaching (final pushes, sprint finishes)
-  // FINAL KM is different — if they're in Zone 4-5, that's appropriate for a finishing push
-  // Only constrain HR if they're in a recovery/easy zone (Z1-Z2) during the final stage
-  // For interval/threshold work in the final km, pushing into Z4-5 is EXPECTED and GOOD
-  if ((coachingType === 'final_500m' || coachingType === 'final_100m') && targetHeartRateZone && targetHeartRateZone <= 2) {
-    // Only suppress sprint coaching if this is a RECOVERY session (Z1-Z2 target)
-    return `Great work maintaining Zone ${targetHeartRateZone}! Keep the effort steady to the finish. Focus on your breathing and heart rate, not the pace.`;
-  }
+  const isFinishCue = coachingType === 'final_500m' || coachingType === 'final_250m' || coachingType === 'final_100m';
+  // Easy-effort sessions finish relaxed: never "push / dig deep / sprint". This used to apply
+  // only to plan sessions or a Z1–2 target zone, so an Easy run picked on the setup screen got
+  // the race finish (Wayne, 2026-12-03: "unleash every ounce… GO, GO, GO!" on an easy 3 km).
+  const easyFinish = isFinishCue && isEasyEffortSession(workoutType, targetHeartRateZone);
 
-  // For training plan sessions, disable "push hard" final sprint coaching
+  // For training plan sessions (quality ones too), disable "push hard" final sprint coaching
   // Training sessions are about executing the plan, not racing — "finish strong" is not relevant
-  if ((coachingType === 'final_500m' || coachingType === 'final_100m') && trainingPlanId && workoutType) {
+  if (isFinishCue && !easyFinish && trainingPlanId && workoutType) {
     // Instead of sprint motivation, focus on steady effort and plan completion
     return `Excellent effort on this ${workoutType.replace(/_/g, ' ')} session! Keep your current effort steady for the final stretch. You're right on track with your training plan.`;
   }
@@ -6577,6 +6580,7 @@ ${PACE_FORMAT_RULE}`;
         targetContext = `Strong effort — ${etaOverTargetPercent?.toFixed(1)}% over target, but they've given it their all.`;
       }
 
+      if (easyFinish) { typePrompt = easyFinishPrompt('Final 500 meters', status, noTerrainRule, remainingMeters || 500, isWalkSession, workoutType); systemExtra = EASY_FINISH_SYSTEM; break; }
       typePrompt = `COACHING TYPE: Final 500 meters
 
 ${status}
@@ -6603,6 +6607,7 @@ The ${isWalkSession ? 'walker' : 'runner'} has ${remainingMeters || 500} meters 
         targetContext = `Strong effort — ${etaOverTargetPercent?.toFixed(1)}% over target, but they've given it their all.`;
       }
 
+      if (easyFinish) { typePrompt = easyFinishPrompt('Final 250 meters', status, noTerrainRule, remainingMeters || 250, isWalkSession, workoutType); systemExtra = EASY_FINISH_SYSTEM; break; }
       typePrompt = `COACHING TYPE: Final 250 meters
 
 ${status}
@@ -6624,6 +6629,7 @@ The ${isWalkSession ? 'walker' : 'runner'} has ${remainingMeters || 250} meters 
         targetContext100 = "Regardless of the final time, this has been a strong effort — that matters more right now.";
       }
 
+      if (easyFinish) { typePrompt = easyFinishPrompt('Final 100 meters', '', '', remainingMeters || 100, isWalkSession, workoutType); systemExtra = EASY_FINISH_SYSTEM; break; }
       typePrompt = isWalkSession
         ? `COACHING TYPE: Final 100 meters
 
@@ -6979,6 +6985,33 @@ function softenFinishCuesForGentleSessions(
 //   • hr-high alerts fire only above a safety ceiling — the top of Zone 3, derived from the
 //     Zone 2 ceiling with the same %-of-max model (ZONE_BOUNDS in heart-rate-zones.ts);
 //   • hr-low alerts are dropped — never push effort up in a walk-run.
+/**
+ * Easy-effort session: the finish stays relaxed (no push, no sprint). Steady types from the
+ * plans or the setup screen (easy, recovery, long run, walk-run, orientation), or any session
+ * whose target heart-rate zone is 1–2.
+ */
+export function isEasyEffortSession(workoutType?: string | null, targetHeartRateZone?: number | null): boolean {
+  if (targetHeartRateZone && targetHeartRateZone <= 2) return true;
+  if (!workoutType) return false;
+  return ['easy', 'recovery', 'long', 'walk_run', 'orientation'].includes(classifySession(workoutType));
+}
+
+const EASY_FINISH_SYSTEM = 'This is an EASY session nearly done. The win today is finishing relaxed at the same comfortable effort. Never tell them to push, speed up, sprint, dig deep, raise cadence, empty the tank or give it everything.';
+
+function easyFinishPrompt(label: string, status: string, noTerrainRule: string, remaining: number, isWalk: boolean, workoutType?: string | null): string {
+  const who = isWalk ? 'walker' : 'runner';
+  const kind = workoutType ? workoutType.replace(/_/g, ' ') : 'easy';
+  return `COACHING TYPE: ${label} of an EASY session (${kind})
+
+${status}
+${noTerrainRule}
+
+The ${who} has about ${remaining} meters left of an easy ${isWalk ? 'walk' : 'run'}. Give 1-2 warm, calm sentences, in your own fresh words (don't echo the wording below or your earlier cues):
+- The point: keep the same easy effort to the end; there's nothing to chase today.
+- Optionally one thing to notice (breathing, relaxed shoulders, how comfortable it feels) or why easy running pays off.
+- NEVER say push, speed up, faster, sprint, dig deep, kick, finish strong, strong finish, unleash, crank it up, lift the knees, raise the cadence, empty the tank, give it everything or "GO".`;
+}
+
 const Z3_TOP_OVER_Z2_TOP = ZONE_BOUNDS[3] / ZONE_BOUNDS[2];
 const EFFORT_LED_SESSION_TYPES = new Set(["walk_run"]);
 const EFFORT_LED_SESSION_GOALS = new Set(["reintroduce_running"]);
