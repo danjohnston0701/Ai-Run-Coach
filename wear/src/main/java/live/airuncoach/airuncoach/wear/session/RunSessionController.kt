@@ -490,7 +490,8 @@ class RunSessionController(
         val s = _state.value
         if (!s.isRunning || s.isPaused) return
         clock.pause(System.currentTimeMillis())
-        _state.update { it.copy(isPaused = true, elapsedMs = clock.elapsedMs(System.currentTimeMillis())) }
+        // Video mode shows its scripted time (which can be fast-forwarded), not the real clock.
+        _state.update { it.copy(isPaused = true, elapsedMs = if (videoDemo) it.elapsedMs else clock.elapsedMs(System.currentTimeMillis())) }
         resumeRetry.cancel() // only one of pause/resume should ever be retrying at once
         pauseRetry.start()
         if (!videoDemo) {
@@ -517,7 +518,7 @@ class RunSessionController(
     fun finishRun() {
         isFinishing = true
         val now = System.currentTimeMillis()
-        if (!phoneControlled && clock.isStarted) {
+        if (!phoneControlled && clock.isStarted && !videoDemo) {
             _state.update { it.copy(elapsedMs = clock.elapsedMs(now)) }
         }
         val s = _state.value

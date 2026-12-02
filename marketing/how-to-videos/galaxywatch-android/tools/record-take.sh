@@ -62,7 +62,9 @@ launch_phone() {
     adb -s $PHONE shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
     sleep 20
     $MAESTRO --device $PHONE test "$FLOWS/dismiss-anr.yaml" >/dev/null 2>&1
-    demo ENABLE "--es watch samsung"
+    # No fake linked watch for the devices take: linked, the Galaxy Watch screen shows
+    # "Installed on your Galaxy Watch" instead of the install steps and button.
+    [ "${1:-}" = "nodemo" ] || demo ENABLE "--es watch samsung"
     sleep 3
 }
 
@@ -84,7 +86,7 @@ caffeinate -dimsu -w $$ &
 
 case "$1" in
 devices)
-    launch_phone
+    launch_phone nodemo
     rec_start $PHONE phone-devices
     flow devices.yaml
     sleep 1; rec_stop $PHONE

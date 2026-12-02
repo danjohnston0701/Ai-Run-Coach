@@ -25,3 +25,19 @@ VP9 webm → CFR 30 fps mp4 in `edit/public/clips/galaxywatch-android/`):
 - `solo` — watch only, phone "not connected" → Continue without coaching → GPS → START.
 
 The main take saves a demo run to the signed-in account (2026-10-03, ~08:58 NZDT) — delete it.
+
+**2026-12-02 re-film (v2, Android 2.0.96 + Wear 1.0.14):** "Send to Samsung Watch", the location
+line, the reworded Samsung card ("Included with Ai Run Coach") and the new Run Summary. Clips in
+`takes/cfr/dec/`, linked into the edit as `*-v2`; in-points are in `edit/src/GalaxyWatchAndroid.tsx`.
+- After the Mac restart the phone emulator came back from an older saved state (Android 2.0.91, no
+  26:40 target): install the current debug APK with `adb install -r` (keeps the sign-in) and write the
+  target keys into `user_prefs.xml` again. Grant the watch app its location/sensor permissions with
+  `pm grant` or the first launch shows the location prompt.
+- The devices take runs *without* the fake linked watch (`launch_phone nodemo`): linked, the Galaxy
+  Watch screen says "Installed on your Galaxy Watch" instead of showing the install steps.
+- The finish take fast-forwards (`skip 1585`); Wear 1.0.14's paused and finished screens read the real
+  clock and showed 0:14 — video mode now keeps its scripted time there (`RunSessionController`).
+- The phone's Waiting screen shows a Garmin-worded "…If you missed the prompt or it showed IQ!…" note
+  from 44.0 s (the watch stays quiet in video mode until START); scene 6 cuts around it.
+
+Demo run from this re-film (delete after sign-off): `8fa18aa1…` (2026-12-02 15:41 NZDT).

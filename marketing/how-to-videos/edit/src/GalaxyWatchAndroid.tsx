@@ -1,6 +1,10 @@
 // Galaxy Watch + Android how-to (16:9). Script: ../../galaxywatch-android/SCRIPT.md. Phone = Android
 // emulator, watch = Wear OS emulator running the Wear app's video mode (WearVideoDemoMode.kt). Both
 // play the same deterministic run, so the numbers match at the same elapsed second.
+// 2026-12-02 re-film (v2): Android 2.0.96 + Wear 1.0.14 — "Send to Samsung Watch", the location line,
+// the new Connected Devices card and Run Summary. The phone's Waiting screen shows a Garmin-worded
+// "Haven't heard from your watch yet … IQ!" note from 44.0 to 45.9 (video mode keeps the watch quiet
+// until START), so scene 6 cuts around it.
 import React from "react";
 import { AbsoluteFill } from "remotion";
 import { AndroidPhone, Caption, Enter, GalaxyBackPress, GalaxyWatch, Seg, Tap, androidWidthFor, galaxyWatchBox } from "./components";
@@ -9,25 +13,25 @@ import { CoachCue, Duo, EndCard, FPS, Pocket, Push, Scene, SceneTrack, Solo, sce
 
 const C = "clips/galaxywatch-android/";
 const A = {
-  devices: C + "phone-devices.mp4", // dashboard → Profile 19.1 → Connected Devices 27.5 → Get Watch App 39.9 → prompt
-  start: C + "phone-start.mp4", // Run Without Route 17.4 → Prepare for Watch 23.3 → Waiting 24.8 → live at 52.1
-  mid: C + "phone-mid.mp4", // elapsed ≈ t + 201; 1 km coach message from 129.7
-  end: C + "phone-end.mp4", // elapsed ≈ t + 1560; 5.00 km at ~41, Run Saving ~46, Run Insights ~49
-  summary: C + "phone-summary.mp4", // Run Insights; Summary tab with km splits from ~28
+  devices: C + "phone-devices-v2.mp4", // dashboard → Profile 10.8 → Connected Devices 17.8 → Samsung card 28 → Get Watch App 36.8 → install screen
+  start: C + "phone-start-v2.mp4", // Run Without Route 11.1 → Send to Samsung Watch 18.9 → (Start Run flash 19.75–20.6) → Waiting 20.75 → (IQ! note 44.0–45.9) → live 46.1
+  mid: C + "phone-mid-v2.mp4", // elapsed ≈ t + 201; 1 km coach message from 128.0
+  end: C + "phone-end-v2.mp4", // elapsed ≈ t + 1560; 26:39 at ~39.5, stops at 41.8, (overlay glitch 42–48), Run Insights 49
+  summary: C + "phone-summary-v2.mp4", // Run Insights; Summary tab map 24–31, km split bars 32–36
 };
 const W = {
-  main: C + "watch-main.mp4", // pairing 0 → linked 4.1 → prepared 49.8 → GPS → ready → START 64.0
-  mid: C + "watch-mid.mp4", // same window as phone-mid
-  finish: C + "watch-finish.mp4", // 26:27 run → bottom button 12.2 (26:39, 5.00 km) → Finish Run 15.6 → Yes 18.0 → FINISHED
-  solo: C + "watch-solo.mp4", // no phone → Continue without coaching 4.2 → GPS → ready → START 16.3
+  main: C + "watch-main-v2.mp4", // pairing 0 → linked 4 → prepared 44.0 → GPS → ready 49 → START 58.3
+  mid: C + "watch-mid-v2.mp4", // same window as phone-mid
+  finish: C + "watch-finish-v2.mp4", // 26:27 run → bottom button 12.2 (26:39, 5.00 km) → Finish Run 15.3 → Yes 17.4 → FINISHED
+  solo: C + "watch-solo-v2.mp4", // no phone → Continue without coaching 4.3 → GPS → ready → START 16.3
 };
 /** Phone-screen tap positions (px in the 1080×2400 recording). */
 const T = {
   profileTab: { x: 980, y: 2160 },
-  connectedDevices: { x: 360, y: 1504 },
-  getWatchApp: { x: 540, y: 1164 },
+  connectedDevices: { x: 360, y: 1600 },
+  getWatchApp: { x: 540, y: 1408 },
   runWithoutRoute: { x: 540, y: 1828 },
-  prepareForWatch: { x: 540, y: 1504 },
+  prepareForWatch: { x: 540, y: 1800 }, // "Send to Samsung Watch"
 };
 /** Watch-screen tap positions (px in the 454×454 recording). */
 const WT = {
@@ -37,7 +41,7 @@ const WT = {
   yes: { x: 227, y: 215 },
 };
 const CUE =
-  "Grand job on completing the first kilometre, Daniel! You're nailing that split pace of 5 minutes and 20 seconds per kilometer, which is right on target. Keep that focus, and let's see where this takes you!";
+  "Great job on completing kilometer 1, Daniel! You hit a split pace of 5 minutes and 21 seconds per kilometer, which is just one second off your target pace of 5 minutes and 20 seconds per kilometer — you're right on track!";
 
 const PH = 930;
 const PW = androidWidthFor(PH);
@@ -100,9 +104,9 @@ const PlayBadge: React.FC = () => (
 // Scene 8's phone: the last seconds live (26:35 → 5.00 km as the watch finishes), Run Insights,
 // then the km splits.
 const FINISH_SEGS: Seg[] = [
-  { from: 37.5, to: 43.5 },
-  { from: 50.0, to: 53.0 },
-  { from: 28.0, to: 30.6, src: A.summary },
+  { from: 37.3, to: 41.6 },
+  { from: 49.5, to: 53.6 },
+  { from: 32.0, to: 35.2, src: A.summary },
 ];
 
 const SCENES: Scene[] = [
@@ -113,7 +117,7 @@ const SCENES: Scene[] = [
       <Push dur={8.0} from={1.0} to={1.07}>
         <Duo
           {...duo}
-          watch={<Enter delay={0.1}><Watch src={W.main} segs={[{ from: 72.0, to: 80.0 }]} d={WD} /></Enter>}
+          watch={<Enter delay={0.1}><Watch src={W.main} segs={[{ from: 72.2, to: 80.2 }]} d={WD} /></Enter>}
           phone={<Enter delay={0.3}><AndroidPhone src={A.start} segs={[{ from: 60.0, to: 68.0 }]} height={PH} /></Enter>}
         />
       </Push>
@@ -132,15 +136,15 @@ const SCENES: Scene[] = [
               src={A.devices}
               height={960}
               segs={[
-                { from: 17.5, to: 19.6 }, // dashboard → Profile
-                { from: 26.5, to: 28.6 }, // → Connected Devices
-                { from: 28.6, to: 37.6, rate: 3.0 }, // scroll to the Samsung card
-                { from: 38.8, to: 46.0, rate: 1.4 }, // Get Watch App → install screen
+                { from: 8.9, to: 11.0 }, // dashboard → Profile (10.8)
+                { from: 16.8, to: 18.9 }, // → Connected Devices (17.8)
+                { from: 18.9, to: 31.5, rate: 3.0 }, // scroll to the Samsung card
+                { from: 35.6, to: 42.8, rate: 1.4 }, // Get Watch App (36.8) → install screen
               ]}
             >
-              <Tap {...T.profileTab} at={1.6} />
+              <Tap {...T.profileTab} at={1.9} />
               <Tap {...T.connectedDevices} at={3.1} />
-              <Tap {...T.getWatchApp} at={8.0} />
+              <Tap {...T.getWatchApp} at={9.1} />
             </AndroidPhone>
           </Enter>
         }
@@ -157,25 +161,25 @@ const SCENES: Scene[] = [
     ),
   },
   {
-    dur: 13.2,
+    dur: 19.3,
     vo: "vo/galaxywatch-android/scene-04.mp3",
     el: (
       <Duo
         {...duo}
-        caption={<Caption step="Every run" title="Set up your run, then Prepare for Watch" sub="Distance, target time, or a plan session" size={48} />}
-        watch={<Enter><Watch src={W.main} segs={[{ from: 41.0, to: 54.2 }]} d={WD} /></Enter>}
+        caption={<Caption step="Every run" title="Set up your run, then Send to Samsung Watch" sub="First time: allow precise location while using the app" size={48} />}
+        watch={<Enter><Watch src={W.main} segs={[{ from: 33.3, to: 52.6 }]} d={WD} /></Enter>}
         phone={
           <Enter delay={0.2}>
             <AndroidPhone
               src={A.start}
               height={PH}
               segs={[
-                { from: 15.5, to: 25.5 }, // 5 km · 26:40 → Run Without Route → Prepare for Watch
-                { from: 25.5, to: 28.7 }, // Waiting for Watch
+                { from: 9.2, to: 19.6 }, // 5 km · 26:40 → Run Without Route (11.1) → Send to Samsung Watch (18.9)
+                { from: 20.8, to: 29.7 }, // Waiting for Watch (skips the Start Run flash)
               ]}
             >
               <Tap {...T.runWithoutRoute} at={1.9} />
-              <Tap {...T.prepareForWatch} at={7.8} />
+              <Tap {...T.prepareForWatch} at={9.55} />
             </AndroidPhone>
           </Enter>
         }
@@ -189,7 +193,7 @@ const SCENES: Scene[] = [
       <Solo
         deviceH={960}
         caption={<Caption step="Then" title="Keep your phone with you" sub="Your coach talks to you through your headphones" />}
-        device={<Pocket>{(dim) => <AndroidPhone src={A.start} height={960} segs={[{ from: 26.0, to: 33.2 }]} dim={dim} />}</Pocket>}
+        device={<Pocket>{(dim) => <AndroidPhone src={A.start} height={960} segs={[{ from: 22.0, to: 29.2 }]} dim={dim} />}</Pocket>}
       />
     ),
   },
@@ -202,12 +206,12 @@ const SCENES: Scene[] = [
         caption={<Caption step="Start" title="Tap Start Run on the watch" sub="Your phone starts at the same moment" size={48} />}
         watch={
           <Enter>
-            <Watch src={W.main} segs={[{ from: 58.0, to: 66.0 }]} d={WD}>
+            <Watch src={W.main} segs={[{ from: 52.3, to: 60.3 }]} d={WD}>
               <WatchTap {...WT.start} at={6.0} />
             </Watch>
           </Enter>
         }
-        phone={<Enter delay={0.2}><AndroidPhone src={A.start} height={PH} segs={[{ from: 46.0, to: 54.0 }]} /></Enter>}
+        phone={<Enter delay={0.2}><AndroidPhone src={A.start} height={PH} segs={[{ from: 34.0, to: 39.9 }, { from: 46.0, to: 48.1 }]} /></Enter>}
       />
     ),
   },
@@ -235,8 +239,8 @@ const SCENES: Scene[] = [
         watch={
           <Enter>
             <Watch src={W.finish} segs={[{ from: 10.5, to: 22.1 }]} d={WD} back={1.7}>
-              <WatchTap {...WT.finishRun} at={5.1} />
-              <WatchTap {...WT.yes} at={7.5} />
+              <WatchTap {...WT.finishRun} at={4.6} />
+              <WatchTap {...WT.yes} at={6.7} />
             </Watch>
           </Enter>
         }

@@ -65,7 +65,7 @@ const VIDEOS: HowToVideo[] = [
     phone: "android",
     title: "Galaxy Watch + Android",
     subtitle: "Install, prepare, and run with your coach",
-    durationSec: 98,
+    durationSec: 104,
     youtubeUrl: "https://youtu.be/uV9o1PWObww",
     published: true,
   },
