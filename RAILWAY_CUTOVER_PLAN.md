@@ -51,6 +51,10 @@ supports the bare-domain CNAME that Railway needs).
       2026-12-02: 1.1.1.1 and 8.8.8.8 both answer with Cloudflare's nameservers; site 200, `/health/ready` ok;
       mail to `support@` and `daniel.johnston@` arrives (Zoho); a password reset email from the app arrives (Resend). Done.
 - [ ] **0.5** Transfer the registration to Cloudflare Registrar (about 5–7 days; the site keeps working throughout).
+      Started 2026-12-02 ~02:00 UTC (Cloudflare zone Active the same day): unlocked at name.com, auth code entered,
+      US$30.20 paid (renews at $30.20/yr vs $54.99 at name.com). Registry shows `pending transfer`. Approving the
+      name.com transfer email finishes it early; otherwise it auto-completes in up to 7 days. name.com auto-renew stays on
+      as a safety net until it lands (expiry 2026-12-30). Tick this once Cloudflare → Registrations lists the domain.
 
 **Records to carry over (as of 2026-11-15)**, skipping long key values:
 
