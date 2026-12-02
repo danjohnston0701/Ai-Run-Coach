@@ -47,7 +47,9 @@ supports the bare-domain CNAME that Railway needs).
       > (replacing the current name.com ones),
       > and (2) unlock the domain and send me the transfer authorisation (EPP) code so I can transfer the registration afterwards?
       > My deployment should keep running unchanged; I've already copied every DNS record to Cloudflare. Thanks!
-- [ ] **0.4** Once the nameservers are on Cloudflare (24–48 h to settle), check that the site, app, `support@` email and app emails all work.
+- [x] **0.4** Once the nameservers are on Cloudflare (24–48 h to settle), check that the site, app, `support@` email and app emails all work.
+      2026-12-02: 1.1.1.1 and 8.8.8.8 both answer with Cloudflare's nameservers; site 200, `/health/ready` ok;
+      mail to `support@` and `daniel.johnston@` arrives (Zoho); a password reset email from the app arrives (Resend). Done.
 - [ ] **0.5** Transfer the registration to Cloudflare Registrar (about 5–7 days; the site keeps working throughout).
 
 **Records to carry over (as of 2026-11-15)**, skipping long key values:
