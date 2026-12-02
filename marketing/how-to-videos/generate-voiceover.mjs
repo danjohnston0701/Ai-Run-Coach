@@ -45,7 +45,7 @@ const LINES = {
     "Your Galaxy Watch tracks the run. Your Android phone coaches you through it. Here's how to get them working together.",
     "First, add the free Ai Run Coach app to your watch. In the app, open Profile, then Connected Devices, and tap Get Watch App to install it from Google Play.",
     "Open Ai Run Coach on the watch while the app is open on your phone, and they link automatically — there's no code to type. The watch then asks you to prepare on your phone. That's what switches on live coaching.",
-    "Now set up your run on the phone as you normally would — a distance, a target time, or a session from your training plan. Then tap Prepare for Watch. Your coach gets the session ready and sends it to your wrist.",
+    "Now set up your run on the phone — a free run, a session like intervals or a tempo run, or one from your training plan. Then tap Send to Samsung Watch. The first time, allow precise location while using the app, so your coach keeps talking with your phone locked. Your session goes straight to your wrist.",
     "Your phone now waits for the watch. Keep it with you — your coach talks to you through your headphones.",
     "Once GPS locks, tap Start Run on the watch. Your phone starts at exactly the same moment.",
     "Your watch shows pace, distance and heart rate, and your coach uses that same data to guide you — when to hold steady, when to push, how your splits are looking.",

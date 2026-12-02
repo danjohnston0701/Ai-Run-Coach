@@ -29,7 +29,7 @@ near-identical blacks (`VideoDemoKeepAlivePixel`). Always convert takes to const
 sequential decoding before picking in-points — seeking the raw files is unreliable.
 
 **Takes:** `tools/record-take.sh devices | main | summary` (main ≈ 30 min, aborts before START
-if Prepare for Watch didn't reach "Waiting for Watch"; it now waits ~45 s after reinstalling the
+if Prepare for Watch didn't reach "Waiting for Watch"; it now waits ~105 s after reinstalling the
 watch app, since a phone launched too soon only offers "PREPARE RUN"). The current edit pairs the
 2026-10-03 10:06 watch take (red heart rate, zone as a number only — `takes/cfr/watch-full-red.mp4`)
 with the 2026-10-01 19:23 phone take — the same run, aligned by elapsed time (notes in
