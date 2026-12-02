@@ -2427,7 +2427,10 @@ fun WatchStandbyBanner(
                 )
                 if (watchNotAnswering) {
                     Text(
-                        text = "Haven't heard from your watch yet. If you missed the prompt or it showed IQ!, open Ai Run Coach on your watch. Your session will be waiting.",
+                        text = if (isSamsungWatch)
+                            "Haven't heard from your watch yet. Open Ai Run Coach on your watch. Your session will be waiting."
+                        else
+                            "Haven't heard from your watch yet. If you missed the prompt or it showed IQ!, open Ai Run Coach on your watch. Your session will be waiting.",
                         style = AppTextStyles.small.copy(color = Colors.warning, fontWeight = FontWeight.SemiBold),
                         textAlign = TextAlign.Center
                     )
