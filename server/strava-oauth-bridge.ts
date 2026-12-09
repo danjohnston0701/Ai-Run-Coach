@@ -22,7 +22,7 @@ import {
   retrieveTemporaryToken,
   refreshStravaToken,
 } from './strava-oauth-service';
-import { claimStravaSlot, markStravaSlotFilled, deauthorizeStravaAthlete } from './strava-slot-swap';
+import { claimStravaSlot, markStravaSlotFilled, revokeStravaForUser } from './strava-slot-swap';
 
 const router = express.Router();
 
@@ -108,9 +108,11 @@ router.post('/api/strava/auth/authorize', authMiddleware, async (req: Authentica
       const [existing] = await db
         .select({ id: connectedDevices.id })
         .from(connectedDevices)
-        .where(and(eq(connectedDevices.userId, userId), eq(connectedDevices.deviceType, 'strava')));
-      // A runner with no connection gets one by swapping out an inactive athlete, so the app
-      // stays at its full 10 while the capacity increase is reviewed (strava-slot-swap.ts).
+        .where(and(eq(connectedDevices.userId, userId), eq(connectedDevices.deviceType, 'strava'),
+                   eq(connectedDevices.isActive, true)));
+      // A runner with no live connection takes a slot freed by a disconnect, or else one
+      // freed by swapping out an inactive athlete (strava-slot-swap.ts). A disconnected row
+      // doesn't count: its authorisation was revoked, so reconnecting needs a slot.
       if (!existing && !(await claimStravaSlot(userId))) {
         return res.status(503).json({
           success: false,
@@ -286,35 +288,13 @@ router.post('/api/strava/disconnect', authMiddleware, async (req: AuthenticatedR
       return res.status(404).json({ error: 'Strava not connected' });
     }
 
-    // Deauthorize with Strava (non-fatal). This used to send the stored access token, usually
-    // expired after 6 h, to /api/v3/athlete/deauthorize, which doesn't exist, so no disconnect
-    // ever freed the athlete's slot on Strava. Now: refresh, then POST /oauth/deauthorize.
-    // While new connections are closed (capacity increase under review, 2026-12-01) the
-    // authorisation is kept, so a disconnect can't drop the app below its 10-athlete cap: the
-    // row goes inactive and nothing is imported, and the runner can still revoke on Strava.
-    if (process.env.STRAVA_NEW_CONNECTIONS_ENABLED !== 'true') {
-      console.log('[Strava Disconnect] Connections closed: Strava authorisation kept to hold the athlete count');
-    } else try {
-      const result = await deauthorizeStravaAthlete(device.refreshToken ?? null, device.accessToken ?? null);
-      console.log(`[Strava Disconnect] Deauthorized with Strava (${result})`);
-    } catch (error: any) {
-      console.warn('[Strava Disconnect] Deauthorization failed (non-fatal):', error?.response?.data ?? error?.message);
-    }
+    // Revoke on Strava, wipe our tokens, mark every Strava row inactive and free the slot.
+    // Until 2026-12-10 the authorisation was kept here (wrong endpoint, then on purpose while
+    // the capacity increase was reviewed), so a disconnected runner still counted against the
+    // 10 and we still held their credentials.
+    await revokeStravaForUser(userId);
 
-    // Mark ALL strava device rows for this user inactive, not just the first one.
-    // Duplicate rows can accumulate if the user connected multiple times; deactivating
-    // only the first row left the others active and caused "still connected" after restart.
-    await db
-      .update(connectedDevices)
-      .set({ isActive: false, updatedAt: new Date() })
-      .where(
-        and(
-          eq(connectedDevices.userId, userId),
-          eq(connectedDevices.deviceType, 'strava')
-        )
-      );
-
-    console.log(`[Strava Disconnect] Deactivated all Strava device rows for user ${userId}`);
+    console.log(`[Strava Disconnect] Disconnected Strava for user ${userId}`);
 
     res.json({ success: true, message: 'Strava disconnected' });
   } catch (error: any) {
@@ -542,15 +522,12 @@ async function processStravaWebhookEvent(event: any): Promise<void> {
   if (object_type === 'athlete' && updates?.authorized === 'false') {
     console.log(`[Strava Webhook] Athlete ${owner_id} deauthorized — disconnecting`);
     try {
-      await db
-        .update(connectedDevices)
-        .set({ isActive: false, updatedAt: new Date() })
-        .where(
-          and(
-            eq(connectedDevices.deviceType, 'strava'),
-            eq(connectedDevices.deviceId, `strava-${owner_id}`)
-          )
-        );
+      const rows = await db
+        .select({ userId: connectedDevices.userId })
+        .from(connectedDevices)
+        .where(and(eq(connectedDevices.deviceType, 'strava'), eq(connectedDevices.deviceId, `strava-${owner_id}`)));
+      // Already revoked on Strava's side: just wipe tokens and free the slot.
+      for (const userId of new Set(rows.map((r) => r.userId))) await revokeStravaForUser(userId, true);
       console.log(`[Strava Webhook] ✅ Disconnected Strava for athlete ${owner_id}`);
     } catch (err: any) {
       console.error('[Strava Webhook] Error disconnecting athlete:', err.message);

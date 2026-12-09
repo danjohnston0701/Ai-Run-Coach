@@ -17,6 +17,16 @@
 import crypto from "crypto";
 import { pool } from "./db";
 
+/**
+ * Coaches see only runs recorded with Ai Run Coach (phone, or our Garmin / Galaxy Watch /
+ * Apple Watch apps), never imports (Strava, Garmin Connect, anything added later): Daniel,
+ * 2026-12-10, and Strava's API Policy §2.3 lets a runner's Strava data be shown only to them.
+ * An allow-list, so a new import source stays hidden by default. Mirrored in run-access.ts.
+ */
+export const COACH_VISIBLE_SOURCES = ["garmin_companion", "wearos_companion"];
+export const coachVisibleRun = (alias: string) =>
+  `(${alias}.external_source IS NULL OR ${alias}.external_source IN ('garmin_companion','wearos_companion'))`;
+
 export const TEAM_SPONSOR_ENTITLEMENT = "team_sponsor";
 
 /** Shown on the join page and stored by version with each consent. Change = bump the version. */
@@ -280,9 +290,9 @@ export async function getSquad(team: TeamRow) {
        COALESCE(SUM(r.duration) FILTER (WHERE r.completed_at > NOW() - INTERVAL '28 days'), 0)::int AS seconds_28d,
        COUNT(r.id) FILTER (WHERE r.completed_at > NOW() - INTERVAL '28 days')::int AS runs_28d,
        ROUND(AVG(r.avg_heart_rate) FILTER (WHERE r.completed_at > NOW() - INTERVAL '28 days' AND r.avg_heart_rate > 0))::int AS avg_hr_28d,
-       (SELECT ${ISO("MAX(r2.completed_at)")} FROM runs r2 WHERE r2.user_id = p.user_id) AS last_run_at
+       (SELECT ${ISO("MAX(r2.completed_at)")} FROM runs r2 WHERE r2.user_id = p.user_id AND ${coachVisibleRun("r2")}) AS last_run_at
      FROM p CROSS JOIN wk
-     LEFT JOIN runs r ON r.user_id = p.user_id AND r.completed_at > NOW() - INTERVAL '35 days'
+     LEFT JOIN runs r ON r.user_id = p.user_id AND r.completed_at > NOW() - INTERVAL '35 days' AND ${coachVisibleRun("r")}
      GROUP BY p.user_id, p.group_name, p.joined_at, p.name, p.email, p.profile_pic,
               p.subscription_tier, p.entitlement_type, p.entitlement_expires_at, wk.start
      ORDER BY lower(p.name)`,
@@ -314,13 +324,13 @@ export async function getPlayer(team: TeamRow, userId: string) {
      SELECT to_char(w.start, 'YYYY-MM-DD') AS week_start, COALESCE(SUM(${KM}), 0)::float AS km, COALESCE(SUM(r.duration), 0)::int AS seconds,
             COUNT(r.id)::int AS runs,
             ROUND(AVG(r.avg_heart_rate) FILTER (WHERE r.avg_heart_rate > 0))::int AS avg_hr
-       FROM w LEFT JOIN runs r ON r.user_id = $1 AND ${AT(tz)} >= w.start AND ${AT(tz)} < w.start + INTERVAL '1 week'
+       FROM w LEFT JOIN runs r ON r.user_id = $1 AND ${coachVisibleRun("r")} AND ${AT(tz)} >= w.start AND ${AT(tz)} < w.start + INTERVAL '1 week'
       GROUP BY w.start ORDER BY w.start`,
     [userId, tz])).rows;
   const runs = (await pool.query(
     `SELECT r.id, r.name, ${KM}::float AS km, r.duration, r.avg_pace, r.avg_heart_rate, r.max_heart_rate,
             r.cadence, r.elevation_gain, ${ISO("r.completed_at")} AS completed_at, r.workout_type, r.recording_source, r.activity_type
-       FROM runs r WHERE r.user_id = $1 ORDER BY r.completed_at DESC LIMIT 60`, [userId])).rows;
+       FROM runs r WHERE r.user_id = $1 AND ${coachVisibleRun("r")} ORDER BY r.completed_at DESC LIMIT 60`, [userId])).rows;
   return {
     userId: u.id, name: u.name, email: u.email, profilePic: u.profile_pic, group: u.group_name, joinedAt: u.joined_at,
     weeks: weeks.map((w: any) => ({

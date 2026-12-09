@@ -1,13 +1,12 @@
-// Strava's API app is capped at 10 connected athletes, and every slot is taken. A capacity
-// increase is under review, and Strava refuses one for an app that isn't at its limit
-// (Daniel, 2026-12-01), so slots are never freed in advance. Instead, when a new runner taps
-// Connect, one athlete from SWAP_POOL (trial ended, not using the app; only syncing old
-// Strava runs) is deauthorised at that moment, and the runner takes their place. The count
-// stays at 10, apart from the minutes between the tap and the runner finishing Strava's
-// consent screen.
+// Strava's API app is capped at 10 connected athletes. Strava refused a capacity increase
+// (2026-12-10). When a new runner taps Connect they take a slot freed by a disconnect (every
+// disconnect now revokes on Strava and is recorded here), or else one athlete from SWAP_POOL
+// (trial ended, not using the app; only syncing old Strava runs) is deauthorised at that
+// moment and the runner takes their place.
 //
 // Table strava_slot_swaps (auto-migrated): one row per pool athlete removed.
-//   status 'freed'  → deauthorised; the slot is held for reserved_for_user_id until
+//   status 'freed'  → deauthorised (a pool athlete, or a runner who disconnected: deauth_result
+//                     'disconnect:…'); the slot is held for reserved_for_user_id until
 //                     filled_at, or handed to the next runner once the hold goes stale.
 //   status 'failed' → Strava didn't confirm the deauthorisation; never counted as a slot.
 // A runner who abandons Strava's consent screen leaves the slot free (9 of 10) until the
@@ -135,6 +134,85 @@ export async function claimStravaSlot(userId: string): Promise<boolean> {
   }
   console.log(`[StravaSlot] No slot for ${userId}: swap pool used up`);
   return false;
+}
+
+/**
+ * A runner disconnected Strava (in the app, or by revoking on Strava): revoke our authorisation
+ * for real, wipe the stored tokens, and record the slot as free so the next runner to tap
+ * Connect takes it instead of removing a pool athlete. Strava refused the capacity increase
+ * (2026-12-10), so slots are no longer held back, and the API Policy (§7.4) requires the
+ * authorisation to end when the runner asks. Never throws.
+ */
+export async function revokeStravaForUser(userId: string, alreadyRevokedOnStrava = false): Promise<void> {
+  const { rows } = await pool.query(
+    `SELECT id, access_token, refresh_token FROM connected_devices
+     WHERE user_id = $1 AND device_type = 'strava' AND (access_token IS NOT NULL OR refresh_token IS NOT NULL)`,
+    [userId],
+  );
+  let result = alreadyRevokedOnStrava ? "revoked" : "no-token";
+  if (!alreadyRevokedOnStrava) {
+    for (const device of rows) {
+      try {
+        result = await deauthorizeStravaAthlete(device.refresh_token, device.access_token);
+      } catch (err: any) {
+        // Keep the tokens so the startup sweep can retry; the row still goes inactive.
+        console.warn(`[StravaSlot] Deauthorise failed for ${userId}:`, err?.response?.data ?? err?.message);
+        await pool.query(
+          `UPDATE connected_devices SET is_active = false, updated_at = NOW() WHERE user_id = $1 AND device_type = 'strava'`,
+          [userId],
+        );
+        return;
+      }
+    }
+  }
+  await pool.query(
+    `UPDATE connected_devices SET is_active = false, access_token = NULL, refresh_token = NULL,
+       token_expires_at = NULL, updated_at = NOW()
+     WHERE user_id = $1 AND device_type = 'strava'`,
+    [userId],
+  );
+  if (rows.length) {
+    await pool.query(
+      `INSERT INTO strava_slot_swaps (evicted_user_id, status, deauth_result, evicted_at)
+       VALUES ($1, 'freed', $2, NOW())
+       ON CONFLICT (evicted_user_id) DO UPDATE SET status = 'freed', deauth_result = $2, evicted_at = NOW(),
+         reserved_for_user_id = NULL, reserved_at = NULL, filled_by_user_id = NULL, filled_at = NULL`,
+      [userId, `disconnect:${result}`],
+    );
+  }
+  console.log(`[StravaSlot] Strava revoked for ${userId} (${result}), tokens wiped`);
+  // Policy §7.4: their Strava runs go too (strava-data-deletion.ts).
+  try {
+    const { deleteStravaRunsForUser } = await import("./strava-data-deletion");
+    await deleteStravaRunsForUser(userId);
+  } catch (err: any) {
+    console.error(`[StravaSlot] Deleting Strava runs for ${userId} failed (startup sweep retries):`, err?.message);
+  }
+}
+
+/**
+ * Startup sweep: Strava rows that were disconnected but still hold tokens, then the Strava runs
+ * of every runner without an active authorisation (Policy §7.4). Before 2026-12-10 a
+ * disconnect never revoked on Strava (wrong endpoint, then deliberately kept during the
+ * capacity review), so those runners still count against the 10 and we still hold credentials
+ * they asked us to drop.
+ */
+export async function revokeDisconnectedStravaAuthorisations(): Promise<void> {
+  try {
+    const { rows } = await pool.query(
+      `SELECT DISTINCT user_id FROM connected_devices d
+       WHERE device_type = 'strava' AND (access_token IS NOT NULL OR refresh_token IS NOT NULL)
+         AND NOT EXISTS (SELECT 1 FROM connected_devices a
+                         WHERE a.user_id = d.user_id AND a.device_type = 'strava' AND a.is_active = true)`,
+    );
+    for (const r of rows) await revokeStravaForUser(r.user_id);
+    if (rows.length) console.log(`[StravaSlot] Startup sweep revoked ${rows.length} disconnected athlete(s)`);
+    const { deleteStravaRunsWithoutAuthorisation } = await import("./strava-data-deletion");
+    const deleted = await deleteStravaRunsWithoutAuthorisation();
+    if (deleted.runs) console.log(`[StravaSlot] Startup sweep deleted ${deleted.runs} Strava run(s) of ${deleted.users} runner(s) without authorisation`);
+  } catch (err: any) {
+    console.error("[StravaSlot] Startup sweep failed:", err?.message);
+  }
 }
 
 /** The runner finished connecting: the slot held for them is filled. */

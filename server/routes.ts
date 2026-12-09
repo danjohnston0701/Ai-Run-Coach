@@ -81,6 +81,7 @@ import {
 } from "./achievements-service";
 import garminOAuthRouter from "./garmin-oauth-bridge";
 import stravaOAuthRouter, { ensureStravaWebhookSubscription } from "./strava-oauth-bridge";
+import { revokeDisconnectedStravaAuthorisations } from "./strava-slot-swap";
 import {
   extractHeartRateData,
   extractPaceData as extractPaceDataDetailed,
@@ -179,6 +180,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   ensureStravaWebhookSubscription().catch(err =>
     console.error('[Strava Webhook] Startup auto-register failed:', err.message)
   );
+  // Revoke Strava for runners who disconnected before revoking worked (strava-slot-swap.ts).
+  // Not on local test servers: a Neon branch holds production tokens.
+  if (process.env.DISABLE_SCHEDULER !== "1") {
+    setTimeout(() => { void revokeDisconnectedStravaAuthorisations(); }, 30_000);
+  }
   
   app.use("/api", adaptationRouter);
   app.use("/api/my-data", myDataRouter);
