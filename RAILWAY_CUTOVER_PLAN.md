@@ -16,7 +16,7 @@ Nothing is deleted until Railway has run cleanly for 7 days.
 | Railway service (US East, `ai-run-coach-production.up.railway.app`) | ✅ deploys from `main` (auto-deploy on push), on a **test copy** of the database, jobs off |
 | All 47 secrets on Railway, checked against the code | ✅ |
 | Every page and API response matches live Replit | ✅ login ~25% faster server-side |
-| Domain DNS can point at Railway | ✅ nameservers on Cloudflare (2026-12-01); domain in Daniel's name.com account, auto-renew on; transfer to Cloudflare Registrar next (0.5) |
+| Domain DNS can point at Railway | ✅ DNS on Cloudflare (2026-12-01); registration transferred to Cloudflare Registrar (2026-12-07) |
 | Live production | Still 100% on Replit |
 
 ## Phase 0: Move the domain's DNS off Replit (start now, takes days)
@@ -50,7 +50,8 @@ supports the bare-domain CNAME that Railway needs).
 - [x] **0.4** Once the nameservers are on Cloudflare (24–48 h to settle), check that the site, app, `support@` email and app emails all work.
       2026-12-02: 1.1.1.1 and 8.8.8.8 both answer with Cloudflare's nameservers; site 200, `/health/ready` ok;
       mail to `support@` and `daniel.johnston@` arrives (Zoho); a password reset email from the app arrives (Resend). Done.
-- [ ] **0.5** Transfer the registration to Cloudflare Registrar (about 5–7 days; the site keeps working throughout).
+- [x] **0.5** Transfer the registration to Cloudflare Registrar (about 5–7 days; the site keeps working throughout).
+      **Done 2026-12-07** (registrar Cloudflare, expiry now 2027-12-30, auto-renew on).
       Started 2026-12-02 ~02:00 UTC (Cloudflare zone Active the same day): unlocked at name.com, auth code entered,
       US$30.20 paid (renews at $30.20/yr vs $54.99 at name.com). Registry shows `pending transfer`. Approving the
       name.com transfer email finishes it early; otherwise it auto-completes in up to 7 days. name.com auto-renew stays on

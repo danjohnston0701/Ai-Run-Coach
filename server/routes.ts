@@ -184,8 +184,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     console.error('[Strava Webhook] Startup auto-register failed:', err.message)
   );
   // Revoke Strava for runners who disconnected before revoking worked (strava-slot-swap.ts).
-  // Not on local test servers: a Neon branch holds production tokens.
-  if (process.env.DISABLE_SCHEDULER !== "1") {
+  // Not on local test servers: a Neon branch holds production tokens. Not on a host with
+  // CRON_ENABLED=false either: like every other sweep, it runs on one host only while two serve.
+  if (process.env.DISABLE_SCHEDULER !== "1" && process.env.CRON_ENABLED !== "false") {
     setTimeout(() => { void revokeDisconnectedStravaAuthorisations(); }, 30_000);
   }
   
