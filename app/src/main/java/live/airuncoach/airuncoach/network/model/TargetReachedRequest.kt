@@ -17,5 +17,7 @@ data class TargetReachedRequest(
     @SerializedName("coachAccent") val coachAccent: String?,
     @SerializedName("runnerName") val runnerName: String?,
     @SerializedName("activityType") val activityType: String,
-    @SerializedName("userId") val userId: String? = null
+    @SerializedName("userId") val userId: String? = null,
+    // Plan or setup-screen session type: an easy session's finish praises control, not speed.
+    @SerializedName("workoutType") val workoutType: String? = null
 )

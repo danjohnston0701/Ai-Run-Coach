@@ -22,6 +22,9 @@
 //      a new disclosure.
 //   3. The onboarding tour's designated demo run, which every signed-in user may read by
 //      design (see GET /api/onboarding-tour/demo-run in routes.ts).
+//   4. Team coaches (added 2026-11-29): a coach may read the runs of players on their team who
+//      consented and haven't left (coachCanSeePlayer in server/teams.ts), and only runs
+//      recorded with Ai Run Coach, never Strava/Garmin Connect imports (2026-12-10).
 //
 // Writes are deliberately stricter than reads: owner only, no exceptions.
 //
@@ -39,6 +42,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "./db";
 import { liveRunSessions, groupRunParticipants } from "@shared/schema";
 import { storage } from "./storage";
+import { coachCanSeePlayer, COACH_VISIBLE_SOURCES } from "./teams";
 
 /**
  * The one run any signed-in user may read regardless of ownership. Shared with the
@@ -49,7 +53,7 @@ import { storage } from "./storage";
 export const ONBOARDING_TOUR_DEMO_RUN_ID = "09b2fa5f-1b16-4de3-a89a-85129644a9c8";
 
 /** Why a reader was allowed through — logged on access, useful when auditing a report. */
-export type RunAccessReason = "owner" | "observer" | "group-participant" | "tour-demo";
+export type RunAccessReason = "owner" | "observer" | "group-participant" | "tour-demo" | "team-coach";
 
 /**
  * Resolve a run for a reader. Returns null when the run does not exist OR the caller may not
@@ -91,6 +95,12 @@ export async function getRunForReader(
       );
     if (participant) return { run, reason: "group-participant" };
   }
+
+  // Coach of a team the runner joined as a player and agreed to share with (server/teams.ts).
+  // Only runs recorded with Ai Run Coach, never imports (COACH_VISIBLE_SOURCES in teams.ts).
+  const ext = (run as any).externalSource ?? null;
+  if ((ext === null || COACH_VISIBLE_SOURCES.includes(ext)) &&
+      await coachCanSeePlayer(userId, (run as any).userId)) return { run, reason: "team-coach" };
 
   console.warn(`[run-access] Denied read of run ${runId} to user ${userId} (owner ${(run as any).userId})`);
   return null;

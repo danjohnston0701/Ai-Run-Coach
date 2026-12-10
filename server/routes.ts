@@ -1,6 +1,8 @@
+import { normalizeEmail } from "./utils/normalize-email";
 import type { Express, Request, Response } from "express";
+import { ageFromDob } from "./heart-rate-zones";
 import { sendNewPlanReviewEmail } from "./plan-review-email";
-import { ensureRunWeather, weatherCodeToCondition } from "./run-weather";
+import { ensureRunWeather, weatherCodeToCondition, weatherFromClientFields } from "./run-weather";
 import { createServer, type Server } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -64,12 +66,13 @@ import {
   reassessTrainingPlansWithRunData,
   generateNextBlock,
   checkAndGeneratePendingBlocks,
+  isNextBlockGenerating,
 } from "./training-plan-service";
 import {
   sendActivityNotification,
   getUnreadNotificationCount
 } from "./notification-service";
-import { getUsageWithLimits, checkAndEnforceLimit, recordUsage, FEATURE_LABELS, featureNotIncludedResponse, effectiveTier as resolveEffectiveTier } from "./usage-service";
+import { getUsageWithLimits, checkAndEnforceLimit, recordUsage, FEATURE_LABELS, featureNotIncludedResponse, effectiveTier as resolveEffectiveTier, WHOLE_TRIAL_FEATURES } from "./usage-service";
 import { FREE_TRIAL_DAYS } from "./tier-limits";
 import { checkCooldown, recordFired, buildSkipResponse } from "./coaching-cooldown";
 import {
@@ -79,6 +82,7 @@ import {
 } from "./achievements-service";
 import garminOAuthRouter from "./garmin-oauth-bridge";
 import stravaOAuthRouter, { ensureStravaWebhookSubscription } from "./strava-oauth-bridge";
+import { revokeDisconnectedStravaAuthorisations } from "./strava-slot-swap";
 import {
   extractHeartRateData,
   extractPaceData as extractPaceDataDetailed,
@@ -98,23 +102,34 @@ import { refreshStravaToken } from "./strava-oauth-service";
 import adaptationRouter from "./routes-adaptation";
 import myDataRouter from "./routes-my-data";
 import achievementsRouter from "./routes-achievements";
+import healthImportRouter from "./routes-health-import";
 import googlePlayRouter from "./routes-google-play";
 import guestTourRouter, { markGuestTourConverted } from "./routes-guest-tour";
 import { runDistanceKm } from "./utils/run-units";
 import { rankGroupResults } from "./group-run-results";
 import realtimeCoachingRouter from "./real-time-coaching-integration";
 import { registerSessionCoachingRoutes } from "./routes-session-coaching";
+import { registerSingleSessionRoutes } from "./routes-single-sessions";
+import { registerDevUpdatesRoutes } from "./routes-dev-updates";
+import { registerAdminPushRoutes } from "./routes-admin-push";
+import { registerTeamRoutes } from "./routes-teams";
 import { registerRunEndTrimRoutes } from "./routes-run-end-trim";
 import { registerLifecycleEmailRoutes } from "./routes-lifecycle-emails";
 import { registerHowToVideoRoutes } from "./routes-how-to-videos";
 import { registerUserActivityRoutes, logUserActivity, clientPlatform } from "./user-activity";
-import { autoCompleteLinkedWorkout, enrichWeeksAfterOrientation } from "./plan-run-sync";
+import { autoCompleteLinkedWorkout, enrichWeeksAfterOrientation, normalizePlanSessionChoice } from "./plan-run-sync";
 import { createPlanJob, finishPlanJob, failPlanJob, getPlanJob, getGeneratingPlanJob } from "./plan-jobs";
 import { whileRunnerWaits } from "./plan-ai";
 import { recognizeRoute, updateKnownRoutes, dropMismatchedRouteContext } from "./route-recognition-service";
 import { resolveGarminUser, resolveGarminUserByActivity } from "./garmin-user-resolver";
-import { normalizeSeriesFields, RECORDING_SOURCES, NON_PLAN_WORKOUT_TYPES, parseWeightKg, localDateTime, defaultRunName } from "./utils/run-derivation";
+import { normalizeSeriesFields, RECORDING_SOURCES, NON_PLAN_WORKOUT_TYPES, parseWeightKg, localDateTime, defaultRunName, upgradedSessionName } from "./utils/run-derivation";
 import { firstNameOf } from "./utils/first-name";
+import { parseGoalDate } from "./utils/parse-goal-date";
+import { findGoalForPlan, MAX_RACE_PLAN_WEEKS, weeksToRace } from "./plan-goal-match";
+import { isWellbeingPlanType, standardDistanceKm, planTypeForHealthTarget, wellbeingGoalTitle } from "./plan-wellbeing";
+import { recordHeartRateDeviceReported } from "./hr-source";
+import { saneWatchElevation } from "./utils/watch-elevation";
+import { capForNewPlan, isWorkoutLocked, lockedWorkoutIdsForPlan, activePlanCap, PLAN_SESSION_LOCKED, TRIAL_PLAN_SESSION_CAP } from "./plan-trial-cap";
 import {
   snapTrackToOSMSegments,
   recordSegmentUsage,
@@ -162,11 +177,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
   
   // ==================== STRAVA OAUTH BRIDGE ====================
   app.use(stravaOAuthRouter);
+  app.use(healthImportRouter); // POST /api/runs/import-health (replaces the Strava import)
 
   // Ensure Strava webhook subscription is active (runs asynchronously, won't block startup)
   ensureStravaWebhookSubscription().catch(err =>
     console.error('[Strava Webhook] Startup auto-register failed:', err.message)
   );
+  // Revoke Strava for runners who disconnected before revoking worked (strava-slot-swap.ts).
+  // Not on local test servers: a Neon branch holds production tokens. Not on a host with
+  // CRON_ENABLED=false either: like every other sweep, it runs on one host only while two serve.
+  if (process.env.DISABLE_SCHEDULER !== "1" && process.env.CRON_ENABLED !== "false") {
+    setTimeout(() => { void revokeDisconnectedStravaAuthorisations(); }, 30_000);
+  }
   
   app.use("/api", adaptationRouter);
   app.use("/api/my-data", myDataRouter);
@@ -175,6 +197,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use("/api", googlePlayRouter); // Google Play RTDN (Pub/Sub push) — see routes-google-play.ts
   app.use("/api", guestTourRouter); // pre-login "Take a Tour" tracking — see routes-guest-tour.ts
   registerSessionCoachingRoutes(app);
+  registerSingleSessionRoutes(app); // one-off AI-designed sessions — see routes-single-sessions.ts
+  registerAdminPushRoutes(app); // Admin "Send push" to one runner (/admin/push) — see routes-admin-push.ts
+  registerDevUpdatesRoutes(app); // Development updates & asks (/admin/dev-updates) — see routes-dev-updates.ts
+  registerTeamRoutes(app); // teams + coach console (/join/:code, /coach) — see teams.ts
   registerRunEndTrimRoutes(app, transformRunForAndroid); // "forgot to stop" Run Summary trim
   registerLifecycleEmailRoutes(app); // welcome / trial reminder emails: unsubscribe + admin preview
   registerHowToVideoRoutes(app); // Connected Devices "watch the demo" videos
@@ -392,7 +418,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/auth/register", async (req: Request, res: Response) => {
     try {
       const { password, name, timezone, country, platform } = req.body;
-      const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : req.body.email;
+      const email = typeof req.body.email === "string" ? normalizeEmail(req.body.email) : req.body.email;
       // Which app the account was created from — "ios" | "android". Anything else
       // (missing, web, typo) is left null rather than stored as garbage.
       const normalizedPlatform: "ios" | "android" | undefined =
@@ -1273,6 +1299,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       const updateData = { ...req.body };
+      // Height is centimetres. Anything outside 100–250 is a unit slip (Karen, 2026-11-23, typed
+      // 5'5" as "55"), which skews calories, cadence and BMI — keep the stored value instead.
+      if (updateData.height !== undefined && updateData.height !== null) {
+        const h = Number(updateData.height);
+        if (!(h >= 100 && h <= 250)) {
+          console.warn(`[PUT /api/users/:id] Ignoring implausible height ${JSON.stringify(updateData.height)} cm`);
+          delete updateData.height;
+        }
+      }
       // Weight from the lb/kg toggle (new apps send weightUnitConfirmed: true) is definitely kg;
       // weight from an older app came from the kg-only field — unit unknown again.
       if (updateData.weight !== undefined) updateData.weightUnitConfirmed = updateData.weightUnitConfirmed === true;
@@ -2195,6 +2230,8 @@ function transformRunForAndroid(run: any) {
       workoutType: run.workoutType || null,
       workoutIntensity: run.workoutIntensity || null,
       workoutDescription: run.workoutDescription || null,
+      // Phased sessions' timeline as run (null for other runs): the summary's session chart.
+      sessionPhases: Array.isArray(run.sessionPhases) ? run.sessionPhases : null,
 
       // ── Extended scalars (always included — these are tiny) ──────────────────
       avgSpeed:        run.avgSpeed        ?? null,
@@ -2653,6 +2690,13 @@ function transformRunForAndroid(run: any) {
       // iOS sends every time series as a JSON string; the array-only extractions below dropped
       // them (heart_rate_data, cadence_data, altitude_data … NULL on every iOS run).
       normalizeSeriesFields(runData);
+      weatherFromClientFields(runData); // iOS: the weather the runner saw, not a later model reading
+      // Phased sessions' timeline; iOS sends JSON blobs as strings.
+      if (typeof runData.sessionPhases === "string") {
+        try { runData.sessionPhases = JSON.parse(runData.sessionPhases); } catch { runData.sessionPhases = null; }
+      }
+      if (runData.sessionPhases == null && runData.session_phases != null) runData.sessionPhases = runData.session_phases;
+      if (runData.sessionPhases != null && !Array.isArray(runData.sessionPhases)) runData.sessionPhases = null;
       // Garmin/Wear companion session ID, when this run was started via "Prepare for
       // Watch" — lets Case 2 below (and the later /session/end handler) deterministically
       // link the phone's upload to the watch's companion session instead of guessing from
@@ -2665,6 +2709,9 @@ function transformRunForAndroid(run: any) {
       const sessionType = String(runData.sessionType ?? runData.activityType ?? "")
         .trim()
         .toLowerCase() === "walk" ? "walk" : "run";
+      // "count" / "leave_open": the runner's answer to "you have a plan session today" (see
+      // plan-run-sync.ts). Merged into a watch/duplicate row too, so the matcher always sees it.
+      const planSessionChoice = normalizePlanSessionChoice(runData.planSessionChoice ?? runData.plan_session_choice);
       
       // Validate required fields before processing
       // Support both iOS (distance_meters) and Android (distance in km) formats
@@ -3033,6 +3080,7 @@ function transformRunForAndroid(run: any) {
         // Transfer all plan context so the run is properly linked and the workout
         // can be marked complete (both server-side and in RunSummaryViewModel).
         if (runData.linkedWorkoutId   && !(garminDup as any).linkedWorkoutId)   c2Merge.linkedWorkoutId   = runData.linkedWorkoutId;
+        if (planSessionChoice && !(garminDup as any).planSessionChoice)        c2Merge.planSessionChoice = planSessionChoice;
         if (runData.linkedPlanId      && !(garminDup as any).linkedPlanId)      c2Merge.linkedPlanId      = runData.linkedPlanId;
         if (runData.workoutType       && !(garminDup as any).workoutType)       c2Merge.workoutType       = runData.workoutType;
         if (runData.workoutIntensity  && !(garminDup as any).workoutIntensity)  c2Merge.workoutIntensity  = runData.workoutIntensity;
@@ -3051,7 +3099,9 @@ function transformRunForAndroid(run: any) {
           steepestDecline,
         }, c2Merge);
 
+        if (Array.isArray(runData.sessionPhases) && !(garminDup as any).sessionPhases) c2Merge.sessionPhases = runData.sessionPhases;
         if (Object.keys(c2Merge).length > 0) {
+          { const nm = upgradedSessionName((garminDup as any).name, (garminDup as any).sessionType, c2Merge.workoutType ?? (garminDup as any).workoutType); if (nm && nm !== (garminDup as any).name) c2Merge.name = nm; }
           await db.update(runs).set(c2Merge).where(eq(runs.id, garminDup.id));
           console.log(`[POST /api/runs] Case 2 merge applied to run ${garminDup.id}:`, Object.keys(c2Merge).join(', '));
         }
@@ -3252,6 +3302,9 @@ function transformRunForAndroid(run: any) {
             if (runData.linkedPlanId && !(existingByExternalId as any).linkedPlanId) {
               mergeFields.linkedPlanId = runData.linkedPlanId;
             }
+            if (planSessionChoice && !(existingByExternalId as any).planSessionChoice) {
+              mergeFields.planSessionChoice = planSessionChoice;
+            }
             // Group run link — always merge if incoming has it and existing doesn't.
             // Critical: without this, a watch-run duplicate merge would lose the group run association.
             if (groupRunId && !(existingByExternalId as any).groupRunId) {
@@ -3267,6 +3320,8 @@ function transformRunForAndroid(run: any) {
 
             if (groupRunId) await linkRunToGroupRun(groupRunId, userId, existingByExternalId.id);
 
+            if (Array.isArray(runData.sessionPhases) && !(existingByExternalId as any).sessionPhases) mergeFields.sessionPhases = runData.sessionPhases;
+            { const nm = upgradedSessionName((existingByExternalId as any).name, (existingByExternalId as any).sessionType, mergeFields.workoutType ?? (existingByExternalId as any).workoutType); if (nm && nm !== (existingByExternalId as any).name) mergeFields.name = nm; }
             if (Object.keys(mergeFields).length > 0) {
               console.log(`[POST /api/runs] Merging ${Object.keys(mergeFields).join(', ')} into run ${existingByExternalId.id}`);
               const [merged] = await db.update(runs)
@@ -3336,6 +3391,9 @@ function transformRunForAndroid(run: any) {
           if (runData.linkedPlanId && !(rapidDup as any).linkedPlanId) {
             c1Merge.linkedPlanId = runData.linkedPlanId;
           }
+          if (planSessionChoice && !(rapidDup as any).planSessionChoice) {
+            c1Merge.planSessionChoice = planSessionChoice;
+          }
           if (runData.workoutType && !(rapidDup as any).workoutType)             c1Merge.workoutType = runData.workoutType;
           if (runData.workoutIntensity && !(rapidDup as any).workoutIntensity)   c1Merge.workoutIntensity = runData.workoutIntensity;
           if (runData.workoutDescription && !(rapidDup as any).workoutDescription) c1Merge.workoutDescription = runData.workoutDescription;
@@ -3360,7 +3418,9 @@ function transformRunForAndroid(run: any) {
           }
           if (groupRunId) await linkRunToGroupRun(groupRunId, userId, rapidDup.id);
 
+          if (Array.isArray(runData.sessionPhases) && !(rapidDup as any).sessionPhases) c1Merge.sessionPhases = runData.sessionPhases;
           if (Object.keys(c1Merge).length > 0) {
+          { const nm = upgradedSessionName((rapidDup as any).name, (rapidDup as any).sessionType, c1Merge.workoutType ?? (rapidDup as any).workoutType); if (nm && nm !== (rapidDup as any).name) c1Merge.name = nm; }
             await db.update(runs).set(c1Merge).where(eq(runs.id, rapidDup.id));
             console.log(`[POST /api/runs] Case 1 merge applied to run ${rapidDup.id}:`, Object.keys(c1Merge).join(', '));
             const [updated1] = await db.select().from(runs).where(eq(runs.id, rapidDup.id)).limit(1);
@@ -3518,6 +3578,7 @@ function transformRunForAndroid(run: any) {
         powerSaverModeDetected: typeof runData.powerSaverModeDetected === 'boolean' ? runData.powerSaverModeDetected : false,
         // Group run link — must be explicit to survive the Drizzle type boundary
         groupRunId,
+        planSessionChoice,
         // Time-series arrays (graphs)
         heartRateData:            heartRateDataArr,
         cadenceData:              cadenceDataArr,
@@ -4078,12 +4139,7 @@ function transformRunForAndroid(run: any) {
         accountCreatedAt: analysisUser?.createdAt ?? null,
         userProfile: user ? {
           fitnessLevel: user.fitnessLevel || undefined,
-          age: user.dob ? (() => { 
-            const dob = new Date(user.dob); 
-            const ageMs = Date.now() - dob.getTime(); 
-            const ageYears = Math.floor(ageMs / (365.25 * 24 * 60 * 60 * 1000)); 
-            return ageYears > 0 && ageYears < 150 ? ageYears : undefined; 
-          })() : undefined,
+          age: ageFromDob(user.dob) ?? undefined,
           weight: parseWeightKg(user.weight, user.height, user.weightUnitConfirmed) ?? undefined,
           injuries: aiService.activeInjuriesForPrompt(user.injuryHistory),
         } : undefined,
@@ -4713,7 +4769,9 @@ function transformRunForAndroid(run: any) {
         title: req.body.title,
         description: req.body.description || null,
         notes: req.body.notes || null,
-        targetDate: req.body.targetDate ? new Date(req.body.targetDate) : null,
+        // Month names in the phone's language (see parse-goal-date.ts); an unreadable date is
+        // dropped rather than failing the whole goal.
+        targetDate: parseGoalDate(req.body.targetDate) ?? null,
         eventName: req.body.eventName || null,
         eventLocation: req.body.eventLocation || null,
         distanceTarget: req.body.distanceTarget || null,
@@ -4732,6 +4790,9 @@ function transformRunForAndroid(run: any) {
         progressPercent: 0,
       };
       
+      if (req.body.targetDate && goalData.targetDate === null) {
+        console.warn(`[POST /api/goals] Unreadable targetDate ${JSON.stringify(req.body.targetDate)}, saving the goal without it`);
+      }
       const rawGoal = await storage.createGoal(goalData);
       
       // Transform response to match Android app's expected format
@@ -4789,7 +4850,7 @@ function transformRunForAndroid(run: any) {
         title: req.body.title,
         description: req.body.description || null,
         notes: req.body.notes || null,
-        targetDate: req.body.targetDate ? new Date(req.body.targetDate) : null,
+        targetDate: parseGoalDate(req.body.targetDate),
         eventName: req.body.eventName || null,
         eventLocation: req.body.eventLocation || null,
         distanceTarget: req.body.distanceTarget || null,
@@ -4805,6 +4866,12 @@ function transformRunForAndroid(run: any) {
         injuryNotes: req.body.injuryNotes || null,
         injurySide: req.body.injurySide || null,
       };
+
+      // An unreadable date keeps the one already saved instead of wiping it or failing the update.
+      if (updateData.targetDate === undefined) {
+        if (req.body.targetDate) console.warn(`[PUT /api/goals/:id] Unreadable targetDate ${JSON.stringify(req.body.targetDate)}, keeping the saved one`);
+        delete updateData.targetDate;
+      }
 
       // Handle completion / status fields sent by the app
       if (req.body.isCompleted === true) {
@@ -5932,9 +5999,9 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
 
   app.post("/api/ai/tts", requireEntitledUser, requireCoachingQuota, async (req: Request, res: Response) => {
     try {
-      const { text, voice, coachAccent, coachGender } = req.body;
+      const { text, voice, coachAccent, coachGender, coachTone } = req.body;
       const aiService = await import("./ai-service");
-      const audioBuffer = await aiService.generateTTS(text, voice || "alloy", undefined, coachAccent, coachGender);
+      const audioBuffer = await aiService.generateTTS(text, voice || "alloy", undefined, coachAccent, coachGender, coachTone);
       res.set("Content-Type", "audio/mpeg");
       res.send(audioBuffer);
     } catch (error: any) {
@@ -6469,7 +6536,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const user = await storage.getUser(userId);
       
       // Validate feature name
-      const validFeatures = ["trainingPlansGenerated", "routesGenerated", "postRunAnalyses", "aiCoachingKm"];
+      const validFeatures = ["trainingPlansGenerated", "singleSessionsGenerated", "routesGenerated", "postRunAnalyses", "aiCoachingKm"];
       if (!validFeatures.includes(featureName)) {
         return res.status(400).json({ 
           error: "Invalid feature name",
@@ -6515,17 +6582,22 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const notIncluded = !isUnlimited && limit === 0;
       let notIncludedInfo: { reason: string; message: string } | null = null;
       if (notIncluded) {
-        const aiPlansExcluded = gated === "trainingPlansGenerated" && user?.aiPlansEnabled === false;
+        const aiPlansExcluded = (gated === "trainingPlansGenerated" || gated === "singleSessionsGenerated") && user?.aiPlansEnabled === false;
         const resolvedTier = resolveEffectiveTier(user?.subscriptionTier, user?.trialExpiresAt ?? null, user?.createdAt ?? null);
         const body = featureNotIncludedResponse(gated, resolvedTier);
         notIncludedInfo = {
           reason: aiPlansExcluded ? "ai_plans_excluded" : body.reason,
-          message: aiPlansExcluded
+          message: aiPlansExcluded && gated === "trainingPlansGenerated"
             ? "AI Training Plans aren't included in your current plan. Switch to a Lite or Standard plan with AI Plans to generate one."
             : body.message,
         };
       }
       
+      // On the trial, plans / routes / one-off sessions are one allowance for the whole
+      // trial (WHOLE_TRIAL_FEATURES), so don't call it monthly.
+      const wholeTrial = usageData.tier === "free" && (WHOLE_TRIAL_FEATURES as readonly string[]).includes(featureName);
+      const periodText = wholeTrial ? "during your free trial" : "this month";
+
       // Get renewal date (start of next month)
       const [year, month] = usageData.yearMonth.split("-");
       const nextMonth = parseInt(month) === 12 ? 1 : parseInt(month) + 1;
@@ -6540,14 +6612,15 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         renewalDate,
         isUnlimited,
         notIncluded,
+        period: wholeTrial ? "trial" : "month",
         reason: notIncludedInfo?.reason ?? null,
         message: isUnlimited 
           ? `You have unlimited ${label}`
           : notIncludedInfo
           ? notIncludedInfo.message
           : isAvailable
-          ? `You have ${remaining} of ${limit}${gated === "aiCoachingKm" ? " km of" : ""} ${label} remaining this month`
-          : `You've reached your limit of ${limit}${gated === "aiCoachingKm" ? " km of" : ""} ${label} this month`
+          ? `You have ${remaining} of ${limit}${gated === "aiCoachingKm" ? " km of" : ""} ${label} remaining ${periodText}`
+          : `You've reached your limit of ${limit}${gated === "aiCoachingKm" ? " km of" : ""} ${label} ${periodText}`
       });
     } catch (error: any) {
       console.error("[Features] GET /api/features/:featureName/available error:", error);
@@ -11611,7 +11684,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // IMPORTANT: Free runs should NOT mention terrain/elevation
       const aiService = await import("./ai-service");
       const briefing = await aiService.generateWellnessAwarePreRunBriefing({
-        distance: distance || 5,
+        // No distance = a session without one (intervals, fartlek…): never invent 5 km.
+        distance: Number(distance) > 0 ? Number(distance) : null,
         elevationGain: elevationGain || 0,
         elevationLoss: elevationLoss || 0,
         maxGradientDegrees: maxGradientDegrees || 0,
@@ -11679,7 +11753,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       
       const aiService = await import("./ai-service");
       const talkTTSInstructions = await getCoachTTSInstructions(user?.coachAccent, coachTone, user?.coachGender, user?.coachName);
-      const audioBuffer = await aiService.generateTTS(text, userVoice, talkTTSInstructions, user?.coachAccent, user?.coachGender);
+      const audioBuffer = await aiService.generateTTS(text, userVoice, talkTTSInstructions, user?.coachAccent, user?.coachGender, user?.coachTone ?? undefined);
       
       // Return as base64 for mobile playback
       const base64Audio = audioBuffer.toString('base64');
@@ -11722,7 +11796,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         "default",  // voice (not used for Polly, but kept for API compatibility)
         ttsInstructions,
         coachAccent,
-        coachGender
+        coachGender,
+        coachTone
       );
 
       // Return as base64 for mobile playback
@@ -11767,7 +11842,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         "default",  // voice (not used for Polly, but kept for API compatibility)
         ttsInstructions,
         coachAccent,
-        coachGender
+        coachGender,
+        coachTone
       );
 
       // Return as base64 for mobile playback
@@ -11796,7 +11872,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
   // Response:     { audios: Array<{ text, audio: string (base64 mp3) | null, format }> }
   app.post("/api/coaching/batch-tts", authMiddleware, requireCoachingQuota, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { texts, accent: clientAccent, gender: clientGender } = req.body;
+      const { texts, accent: clientAccent, gender: clientGender, tone: clientTone } = req.body;
 
       if (!Array.isArray(texts) || texts.length === 0) {
         return res.status(400).json({ error: "texts must be a non-empty array" });
@@ -11818,7 +11894,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const settled = await Promise.allSettled(
         texts.map(async (text: string) => {
           if (!text || text.trim().length === 0) return { text, audio: null, format: "mp3" };
-          const buffer = await synthesizeSpeech(text.trim(), accent, gender);
+          const buffer = await synthesizeSpeech(text.trim(), accent, gender, undefined, clientTone || user?.coachTone || undefined);
           return { text: text.trim(), audio: buffer.toString("base64"), format: "mp3" };
         })
       );
@@ -11930,7 +12006,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       
       // Use the AI-powered briefing function for intelligent, personalized content
       const aiBriefing = await aiService.generateWellnessAwarePreRunBriefing({
-        distance: distance || 5,
+        // No distance = a session without one (intervals, fartlek…): never invent 5 km.
+        distance: Number(distance) > 0 ? Number(distance) : null,
         elevationGain: elevationGain || 0,
         elevationLoss: elevationLoss || 0,
         maxGradientDegrees: maxGradientDegrees || 0,
@@ -11976,7 +12053,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // Generate TTS audio from AI-generated text (Polly Neural or OpenAI fallback)
       let base64Audio: string | null = null;
       try {
-        const audioBuffer = await aiService.generateTTS(speechText, voice, audioBriefingTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(speechText, voice, audioBriefingTTSInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Pre-run briefing TTS failed, returning text only:", ttsError);
@@ -12093,7 +12170,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // Use the AI-powered briefing function for intelligent, personalized content
       // Force activityType to 'walk' for walk-specific briefing
       const aiBriefing = await aiService.generateWellnessAwarePreRunBriefing({
-        distance: distance || 5,
+        // No distance = a session without one (intervals, fartlek…): never invent 5 km.
+        distance: Number(distance) > 0 ? Number(distance) : null,
         elevationGain: elevationGain || 0,
         elevationLoss: elevationLoss || 0,
         maxGradientDegrees: maxGradientDegrees || 0,
@@ -12139,7 +12217,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // Generate TTS audio from AI-generated text (Polly Neural or OpenAI fallback)
       let base64Audio: string | null = null;
       try {
-        const audioBuffer = await aiService.generateTTS(speechText, voice, audioBriefingTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(speechText, voice, audioBriefingTTSInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Pre-walk briefing TTS failed, returning text only:", ttsError);
@@ -12266,14 +12344,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       if (needsHeight && Number(user.height) > 0) body.runnerHeight = Number(user.height);
       if (needsWeight) { const kg = parseWeightKg(user.weight, user.height, user.weightUnitConfirmed); if (kg) body.runnerWeight = kg; }
       if (needsAge && user.dob) {
-        const dob = new Date(user.dob);
-        if (!Number.isNaN(dob.getTime())) {
-          const now = new Date();
-          let age = now.getFullYear() - dob.getFullYear();
-          const m = now.getMonth() - dob.getMonth();
-          if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) age--;
-          if (age > 0 && age < 120) body.runnerAge = age;
-        }
+        const age = ageFromDob(user.dob);
+        if (age != null) body.runnerAge = age;
       }
       normaliseWeight();
     } catch { /* non-fatal — the model's defaults still apply */ }
@@ -12482,7 +12554,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Pace update TTS failed, returning text only:", ttsError);
@@ -12529,6 +12601,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         elapsedTime: 'elapsed_time',
         activityType: 'activity_type',
         runnerName: 'runner_name',
+        workoutType: 'workout_type',
       };
       for (const [camel, snake] of Object.entries(targetReachedAliases)) {
         if (req.body[camel] === undefined && req.body[snake] !== undefined) {
@@ -12543,7 +12616,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, coachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, coachTone, coachGender, coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Target-reached TTS failed, returning text only:", ttsError);
@@ -12596,7 +12669,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, dbCoachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, dbCoachTone, coachGender, dbCoachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, dbCoachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Session trigger TTS failed, returning text only:", ttsError);
@@ -12682,7 +12755,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Struggle coaching TTS failed, returning text only:", ttsError);
@@ -12734,7 +12807,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const { coachTone } = req.body;
         const voice = mapCoachVoice(coachGender, coachAccent, coachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, coachTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Cadence coaching TTS failed, returning text only:", ttsError);
@@ -12783,7 +12856,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const { coachTone } = req.body;
         const voice = mapCoachVoice(coachGender, coachAccent, coachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, coachTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Elevation coaching TTS failed, returning text only:", ttsError);
@@ -12846,6 +12919,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         // splits list and the settled-target-pace rule.
         kmSplits: 'km_splits',
         elevationRangeM: 'elevation_range_m',
+        workoutType: 'workout_type',
       };
       for (const [camel, snake] of Object.entries(eliteSnakeCaseAliases)) {
         if (req.body[camel] === undefined && req.body[snake] !== undefined) {
@@ -12874,7 +12948,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const { coachTone } = req.body;
         const voice = mapCoachVoice(coachGender, coachAccent, coachTone);
         const ttsInstructions = await getCoachTTSInstructions(coachAccent, coachTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, ttsInstructions, coachAccent, coachGender, coachTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Elite coaching TTS failed, returning text only:", ttsError);
@@ -12972,7 +13046,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const phaseTTSInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, phaseTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, phaseTTSInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Phase coaching TTS failed, returning text only:", ttsError);
@@ -13024,7 +13098,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       try {
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const intervalTTSInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, req.body.coachName);
-        const audioBuffer = await aiService.generateTTS(message, voice, intervalTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(message, voice, intervalTTSInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Interval coaching TTS failed, returning text only:", ttsError);
@@ -13122,7 +13196,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const coachAccent = user?.coachAccent || 'british';
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const eliteTTSInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, user?.coachName);
-        const audioBuffer = await aiService.generateTTS(response, voice, eliteTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(response, voice, eliteTTSInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("Talk to coach TTS failed, returning text only:", ttsError);
@@ -13255,7 +13329,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const coachAccent = user?.coachAccent || 'british';
         const voice = mapCoachVoice(coachGender, coachAccent, baseTone);
         const eliteTTSInstructions = await getCoachTTSInstructions(coachAccent, baseTone, coachGender, user?.coachName);
-        const audioBuffer = await aiService.generateTTS(response, voice, eliteTTSInstructions, coachAccent, coachGender);
+        const audioBuffer = await aiService.generateTTS(response, voice, eliteTTSInstructions, coachAccent, coachGender, baseTone);
         base64Audio = audioBuffer.toString('base64');
       } catch (ttsError) {
         console.warn("HR coaching TTS failed, returning text only:", ttsError);
@@ -14153,7 +14227,26 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           };
         }
       }
-      
+
+      // Reject an impossible watch ascent/descent (a fēnix 7X Pro reported 32,947 m for a
+      // flat 3.4 km run) and recount it from the streamed altitude series instead.
+      if (stats.totalAscent != null || stats.totalDescent != null) {
+        const altRows = await db.select({ altitude: garminRealtimeData.altitude })
+          .from(garminRealtimeData)
+          .where(eq(garminRealtimeData.sessionId, sessionId))
+          .orderBy(garminRealtimeData.timestamp);
+        const sane = saneWatchElevation({
+          ascent: stats.totalAscent,
+          descent: stats.totalDescent,
+          distanceM: stats.totalDistance,
+          altitudes: altRows.length > 1 ? altRows.map(r => r.altitude) : undefined,
+        });
+        if (sane.corrected) {
+          console.warn(`[Companion] session/end — session ${sessionId}: rejected watch elevation +${stats.totalAscent}/-${stats.totalDescent} m over ${Math.round(stats.totalDistance ?? 0)} m; using +${sane.ascent}/-${sane.descent} m from the altitude series`);
+          stats = { ...stats, totalAscent: sane.ascent, totalDescent: sane.descent };
+        }
+      }
+
       // Update session with end time and stats
       const [updated] = await db.update(garminCompanionSessions)
         .set({
@@ -14257,6 +14350,9 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           let heartRateData: any[] | null = null;
           let paceData: any[] | null = null;
           let altitudeData: any[] | null = null;
+          let cadenceData: number[] | null = null;
+          let maxCadence: number | null = null;
+          let minCadence: number | null = null;
           let storedKmSplits: any[] | null = null;
 
           const allDataPoints = await db.select()
@@ -14294,6 +14390,18 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
               .filter(d => d.heartRate != null && d.heartRate > 20)
               .map(d => d.heartRate as number);
             if (hrSamples.length >= 5) heartRateData = hrSamples;
+
+            // Cadence series + max/min, same shape as HR. The per-point cadence already went
+            // into gpsTrack, but cadence_data / max_cadence / min_cadence were never written,
+            // so every watch-only run stored no cadence chart and no max (Carsell, 26 Nov).
+            const cadSamples = allDataPoints
+              .filter(d => d.cadence != null && d.cadence > 0 && d.cadence < 260)
+              .map(d => d.cadence as number);
+            if (cadSamples.length >= 5) {
+              cadenceData = cadSamples;
+              maxCadence = Math.round(Math.max(...cadSamples));
+              minCadence = Math.round(Math.min(...cadSamples));
+            }
 
             // Build pace array from stored pace values (sec/km)
             const paceSamples = allDataPoints
@@ -14398,6 +14506,9 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
             if (heartRateData && heartRateData.length > 0) mergeFields.heartRateData = heartRateData;
             if (paceData && paceData.length > 0) mergeFields.paceData = paceData;
             if (altitudeData && altitudeData.length > 0) mergeFields.altitudeData = altitudeData;
+            if (cadenceData && cadenceData.length > 0) mergeFields.cadenceData = cadenceData;
+            if (maxCadence != null) mergeFields.maxCadence = maxCadence;
+            if (minCadence != null) mergeFields.minCadence = minCadence;
             if (storedKmSplits && storedKmSplits.length > 0) mergeFields.kmSplits = storedKmSplits;
             if (gpsTrackFromData && gpsTrackFromData.length > 0) mergeFields.gpsTrack = gpsTrackFromData;
             if (derivedTotalSteps != null && (phoneMatchedRun as any).totalSteps == null) mergeFields.totalSteps = derivedTotalSteps;
@@ -14428,6 +14539,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
             avgHeartRate: stats.avgHeartRate ?? null,
             maxHeartRate: stats.maxHeartRate ?? null,
             cadence: stats.avgCadence ?? null,
+            maxCadence,
+            minCadence,
             elevationGain: stats.totalAscent ?? null,
             elevationLoss: stats.totalDescent ?? null,
             elevation: stats.totalAscent ?? null,
@@ -14462,6 +14575,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
             heartRateData: heartRateData,
             paceData: paceData,
             altitudeData: altitudeData,
+            cadenceData: cadenceData,
             // GPS track built from garminRealtimeData per-second points (standalone runs)
             gpsTrack: gpsTrackFromData,
           }).returning();
@@ -14557,6 +14671,19 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       if (!points || !Array.isArray(points) || points.length === 0) {
         return res.status(400).json({ error: "No points provided" });
       }
+
+      // Reject an impossible watch-accumulated ascent (see utils/watch-elevation.ts) in
+      // favour of a recount from the batch's own altitude column (alt_dm).
+      const batchElevation = saneWatchElevation({
+        ascent: totalAscent,
+        descent: null,
+        distanceM,
+        altitudes: points.map((p: any) => (Array.isArray(p) && typeof p[3] === "number" ? p[3] / 10 : null)),
+      });
+      if (batchElevation.corrected) {
+        console.warn(`[Offline Batch] Session ${sessionId}: rejected watch ascent ${totalAscent} m over ${Math.round(Number(distanceM) || 0)} m; using ${batchElevation.ascent} m from the altitude series`);
+      }
+      const saneTotalAscent: number | null = batchElevation.ascent;
 
       // Find the existing run record created by session/end.
       // For truly phone-less runs session/end never reaches the server, so
@@ -14711,8 +14838,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
             avgHeartRate:   avgHR,
             maxHeartRate:   maxHR,
             cadence:        avgCad,
-            elevationGain:  totalAscent ?? null,
-            elevation:      totalAscent ?? null,
+            elevationGain:  saneTotalAscent ?? null,
+            elevation:      saneTotalAscent ?? null,
             name:           defaultRunName({ sessionType: resolvedBatchSessionType, runTime: batchLocalStart.runTime }),
             sessionType:    resolvedBatchSessionType,
             ...batchLocalStart,
@@ -14823,7 +14950,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       }
       // Fall back to the watch-accumulated totalAscent which is computed
       // at full 250ms resolution and is therefore more accurate.
-      const finalAscent = totalAscent && totalAscent > 0 ? totalAscent : computedAscent;
+      const finalAscent = saneTotalAscent && saneTotalAscent > 0 ? saneTotalAscent : computedAscent;
 
       // ── Patch the run record ─────────────────────────────────────────────
       // The app record is canonical. Offline Garmin data fills genuine gaps but
@@ -14880,6 +15007,17 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       if (hasExistingAlt)         console.log(`[Offline Batch] Preserved existing altitude data — watch batch skipped`);
       if (!shouldUpdateCadence && _existingCadRaw) console.log(`[Offline Batch] Preserved canonical cadence data — watch batch skipped`);
       if (hasExistingKmSplits) console.log(`[Offline Batch] Preserved existing km splits — watch batch skipped`);
+
+      // Max/min cadence were never written for watch runs. Fill them from the batch when the
+      // run has none, whichever path created it.
+      const batchCadValues = cadenceData.map(c => c.value).filter(v => v > 0 && v < 260);
+      if (batchCadValues.length >= 5) {
+        if ((existingRun as any).maxCadence == null) updatePayload.maxCadence = Math.round(Math.max(...batchCadValues));
+        if ((existingRun as any).minCadence == null) updatePayload.minCadence = Math.round(Math.min(...batchCadValues));
+        if ((existingRun as any).cadence == null) {
+          updatePayload.cadence = Math.round(batchCadValues.reduce((s, v) => s + v, 0) / batchCadValues.length);
+        }
+      }
 
       if (finalAscent != null) {
         updatePayload.elevationGain = finalAscent;
@@ -16597,7 +16735,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           userProfile: (() => {
             const base = body.userProfile || (user ? {
               fitnessLevel: user.fitnessLevel || undefined,
-              age: user.dob ? Math.floor((Date.now() - new Date(user.dob).getTime()) / (365.25 * 24 * 60 * 60 * 1000)) : undefined,
+              age: ageFromDob(user.dob) ?? undefined,
               weight: user.weight ? parseFloat(user.weight as any) : undefined,
             } : undefined);
             // Injuries always come from the DB record, whatever the client sent.
@@ -16982,15 +17120,65 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
   // Key = userId, cleared once the request completes or fails.
   const planGenerationInProgress = new Set<string>();
 
+  // Which goal a new plan would be built for, and how long it would run (server/plan-goal-match.ts).
+  // The plan screens call it so they show "Ends on race day" with the same answer the server uses.
+  // GET /api/plan-goal-match?goalType=half_marathon[&goalId=…][&firstSessionStart=tomorrow][&tz=Europe/London]
+  app.get("/api/plan-goal-match", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const goalType = String(req.query.goalType ?? "");
+      const goalId = req.query.goalId ? String(req.query.goalId) : null;
+      const tz = req.query.tz ? String(req.query.tz) : null;
+      const firstSessionStart = req.query.firstSessionStart ? String(req.query.firstSessionStart) : "tomorrow";
+      const match = await findGoalForPlan(req.user!.userId, goalType, goalId, tz, firstSessionStart);
+      // A target date picked on the plan screen (no saved goal yet): the weeks it gives, counted
+      // the way the plan lays weeks out. Null when it isn't after the first session day.
+      const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.targetDate ?? ""));
+      const targetDateWeeks = dateMatch
+        ? weeksToRace(new Date(Date.UTC(+dateMatch[1], +dateMatch[2] - 1, +dateMatch[3])), tz, firstSessionStart)
+        : null;
+      res.json({
+        targetDateWeeks,
+        goal: match ? {
+          id: match.goal.id,
+          title: match.goal.title,
+          eventName: match.goal.eventName ?? null,
+          eventLocation: match.goal.eventLocation ?? null,
+          distanceTarget: match.goal.distanceTarget ?? null,
+          timeTargetSeconds: match.goal.timeTargetSeconds ?? null,
+          targetDate: match.raceDate ? match.raceDate.toISOString().slice(0, 10) : null,
+          type: match.goal.type ?? null,
+          healthTarget: match.goal.healthTarget ?? null,
+        } : null,
+        raceWeeks: match?.raceWeeks ?? null,
+        raceTooFar: match?.raceTooFar ?? false,
+        weeksToRace: match?.weeksToRace ?? null,
+        maxRaceWeeks: MAX_RACE_PLAN_WEEKS,
+      });
+    } catch (error: any) {
+      console.error("[PlanGoalMatch] Failed:", error?.message ?? error);
+      res.status(500).json({ error: "Could not check goals" });
+    }
+  });
+
   app.post("/api/training-plans/generate", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     let keepLock = false; // a background job releases the lock itself when it finishes
+    // A goal saved for this plan (health / consistency plans) is removed if no plan comes of it.
+    let createdGoalId: string | null = null;
+    let planBuilt = false;
+    const dropCreatedGoal = async () => {
+      if (!createdGoalId || planBuilt) return;
+      const id = createdGoalId;
+      createdGoalId = null;
+      await db.delete(goals).where(eq(goals.id, id))
+        .catch((e: any) => console.warn(`[Training Plan] Could not remove goal ${id}:`, e?.message ?? e));
+    };
     try {
       const userId = req.user!.userId;
-      const {
+      let {
         goalType,
         targetDistance,
         targetDate,
-        durationWeeks,  // user-selected duration (takes priority over targetDate)
+        durationWeeks,  // user-selected duration (a race date from the goal overrides it)
         experienceLevel,
         daysPerWeek,
         firstSessionStart = "flexible", // "today" | "tomorrow" | "flexible"
@@ -17005,12 +17193,23 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       } = req.body;
       // iOS sends targetTimeSeconds / linkedGoalId / is_pre_event_plan; these were silently
       // dropped, so iPhone plans lost the target time, the goal link and pre-race mode.
-      const targetTime = req.body.targetTime ?? req.body.targetTimeSeconds;
-      const goalId = req.body.goalId ?? req.body.linkedGoalId ?? null;
+      let targetTime = req.body.targetTime ?? req.body.targetTimeSeconds;
+      const requestedGoalId = req.body.goalId ?? req.body.linkedGoalId ?? null;
       const isPreEventPlan = req.body.isPreEventPlan ?? req.body.is_pre_event_plan ?? false;
 
       // ── Tier limit check ─────────────────────────────────────────────────
       const planUser = await storage.getUser(userId);
+      // Free trial: a plan is capped to its first sessions (plan-trial-cap.ts). Only apps that
+      // show the locked weeks send supportsTrialCap; older ones keep the "not in the free
+      // trial" answer rather than showing sessions they'd then be refused.
+      if (
+        planUser &&
+        req.body.supportsTrialCap !== true &&
+        resolveEffectiveTier(planUser.subscriptionTier, planUser.trialExpiresAt, planUser.createdAt) === "free" &&
+        (await capForNewPlan(userId)) != null
+      ) {
+        return res.status(403).json(featureNotIncludedResponse("trainingPlansGenerated", "free"));
+      }
       const planAllowed = await checkAndEnforceLimit(res, userId, planUser?.subscriptionTier, "trainingPlansGenerated", 1, planUser?.trialExpiresAt ?? null, planUser?.createdAt ?? null, planUser?.aiPlansEnabled ?? true);
       if (!planAllowed) return;
 
@@ -17059,9 +17258,110 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
 
       planGenerationInProgress.add(userId);
 
-      if (!goalType || !targetDistance) {
+      // Health & wellbeing / consistency plans have no distance or target time (plan-wellbeing.ts).
+      const wellbeingPlan = isWellbeingPlanType(goalType);
+      if (wellbeingPlan) {
+        targetDistance = null;
+        targetTime = undefined;
+      } else {
+        // The standard types fix the distance: Android sent 5 km for every 10K plan made by
+        // tapping the 10K tile (GeneratePlanViewModel never updated it, fixed 2026-11-30).
+        const standardKm = standardDistanceKm(String(goalType));
+        if (standardKm != null && Number(targetDistance) !== standardKm) {
+          console.log(`[Training Plan] ${goalType} plan sent targetDistance=${targetDistance}: using ${standardKm} km`);
+          targetDistance = standardKm;
+        }
+      }
+
+      if (!goalType || (!wellbeingPlan && !targetDistance)) {
         return res.status(400).json({ error: "goalType and targetDistance are required" });
       }
+
+      // ── The goal this plan is for (server/plan-goal-match.ts) ───────────────
+      // The app's goalId when it sent one, else the runner's active goal of the same distance.
+      // A goal with a race date sets the plan length so it ends on race day; its target time
+      // fills in when the app sent none. The goal's event name and notes reach the prompt via goalId.
+      let goalMatch = await findGoalForPlan(userId, goalType, requestedGoalId, userTimezone, firstSessionStart)
+        .catch((err: any) => { console.warn(`[Training Plan] Goal match failed:`, err?.message ?? err); return null; });
+      // A plan made without a goal saves the goal the plan screen asked about (the same choices
+      // as Create Goal, but no title: it's named from the target), so the Goals screen tracks it
+      // and later blocks can read it. Removed again if the plan isn't built. Only when the
+      // runner has no matching goal already (that one is used instead).
+      const planGoal = req.body.planGoal;
+      if (!goalMatch && !requestedGoalId && planGoal && typeof planGoal === "object") {
+        const text = (v: any, n: number) => (String(v ?? "").trim().slice(0, n) || null);
+        const kg = (v: any) => { const n = Number(v); return n >= 20 && n <= 350 ? n : null; };
+        const goalDate = (() => {
+          const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(planGoal.targetDate ?? ""));
+          return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+        })();
+        let values: typeof goals.$inferInsert;
+        if (wellbeingPlan) {
+          const isConsistency = goalType === "consistency";
+          const healthTarget = isConsistency ? null : text(planGoal.healthTarget, 120);
+          const weeklyRunTarget = Number(planGoal.weeklyRunTarget) > 0 ? Math.min(14, Math.round(Number(planGoal.weeklyRunTarget))) : null;
+          const injuryRecovery = !isConsistency && planTypeForHealthTarget(healthTarget) === "injury_comeback";
+          values = {
+            userId,
+            type: isConsistency ? "CONSISTENCY" : "HEALTH_WELLBEING",
+            title: wellbeingGoalTitle(goalType, healthTarget, weeklyRunTarget),
+            healthTarget,
+            weeklyRunTarget,
+            targetWeightKg: goalType === "lose_weight" ? kg(planGoal.targetWeightKg) : null,
+            startingWeightKg: goalType === "lose_weight" ? kg(planGoal.startingWeightKg) : null,
+            injuryBodyPart: injuryRecovery ? text(planGoal.injuryBodyPart, 40) : null,
+            injuryDate: injuryRecovery ? text(planGoal.injuryDate, 20) : null,
+            injurySeverity: injuryRecovery ? text(planGoal.injurySeverity, 20) : null,
+            injuryNotes: injuryRecovery ? text(planGoal.injuryNotes, 1000) : null,
+          };
+        } else {
+          const distanceLabel: Record<string, string> = { "5k": "5K", "10k": "10K", half_marathon: "Half Marathon", marathon: "Marathon", ultra: "Ultra Marathon" };
+          const km = Number(targetDistance);
+          const distanceTarget = distanceLabel[String(goalType)] ?? (km > 0 ? `${Math.round(km * 10) / 10} km` : null);
+          const eventName = text(planGoal.eventName, 120);
+          const secs = Number(targetTime) > 0 ? Math.round(Number(targetTime)) : null;
+          const fmt = (t: number) => `${Math.floor(t / 3600) ? `${Math.floor(t / 3600)}:` : ""}${String(Math.floor((t % 3600) / 60)).padStart(Math.floor(t / 3600) ? 2 : 1, "0")}:${String(t % 60).padStart(2, "0")}`;
+          values = {
+            userId,
+            type: String(planGoal.type).toUpperCase() === "EVENT" ? "EVENT" : "DISTANCE_TIME",
+            title: eventName ?? `${distanceTarget ?? "Distance"}${secs ? ` in ${fmt(secs)}` : ""}`,
+            distanceTarget,
+            timeTargetSeconds: secs,
+            eventName,
+            eventLocation: text(planGoal.eventLocation, 120),
+          };
+        }
+        const [created] = await db.insert(goals).values({
+          ...values,
+          status: "active",
+          targetDate: goalDate,
+          notes: text(planGoal.notes, 1000),
+        }).returning();
+        createdGoalId = created.id;
+        console.log(`[Training Plan] Created ${created.type} goal ${created.id} ("${created.title}") for a ${goalType} plan`);
+        goalMatch = await findGoalForPlan(userId, goalType, created.id, userTimezone, firstSessionStart).catch(() => null);
+      }
+      const goalId = goalMatch?.goal.id ?? createdGoalId ?? requestedGoalId;
+      if (goalMatch && !requestedGoalId) {
+        console.log(`[Training Plan] Matched ${goalType} plan to goal ${goalMatch.goal.id} ("${goalMatch.goal.title}")`);
+      }
+      if (goalMatch?.raceDate && goalMatch.raceWeeks && !(wellbeingPlan && goalMatch.raceWeeks < 2)) {
+        if (Number(durationWeeks) !== goalMatch.raceWeeks) {
+          console.log(`[Training Plan] Race ${goalMatch.raceDate.toISOString().slice(0, 10)}: ${goalMatch.raceWeeks} weeks (app asked for ${durationWeeks ?? "none"})`);
+        }
+        targetDate = goalMatch.raceDate.toISOString();
+        durationWeeks = undefined;
+      } else if (goalMatch?.raceTooFar) {
+        console.log(`[Training Plan] Race ${goalMatch.goal.targetDate} is ${goalMatch.weeksToRace} weeks away: long-term goal, plan keeps ${durationWeeks} weeks`);
+      }
+      // The goal's target time only when the plan runs to that race (or the goal has no date):
+      // a time for a race months beyond this plan would set paces it isn't building to.
+      if (!wellbeingPlan && !(Number(targetTime) > 0) && goalMatch?.goal.timeTargetSeconds && !goalMatch.raceTooFar) {
+        targetTime = goalMatch.goal.timeTargetSeconds;
+      }
+
+      // An app saying a heart-rate watch is paired: remembered, so zones are used (server/hr-source.ts).
+      if (req.body.hasHeartRateDevice === true) await recordHeartRateDeviceReported(userId);
       
       // Validate duration inputs
       if (!durationWeeks && !targetDate) {
@@ -17139,7 +17439,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const planId = await generateTrainingPlan(
           userId,
           goalType,
-          safeTargetDistance ?? targetDistance,
+          safeTargetDistance ?? (wellbeingPlan ? 0 : targetDistance),
           safeTargetTime,
           parsedTargetDate,
           experienceLevel || "intermediate",
@@ -17157,7 +17457,10 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           safeWeight,
           // Plan intent: pre-event sharpening vs building up
           isPreEventPlan === true,
+          // Free trial: only the first sessions are generated and unlocked (plan-trial-cap.ts)
+          await capForNewPlan(userId),
         );
+        planBuilt = true;
 
         // Link plan to goal if goalId was provided
         if (goalId) {
@@ -17202,6 +17505,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
               errorMessage: err?.message ?? String(err), platform: clientPlatform(req), details: { jobId, background: true } });
             await failPlanJob(jobId, "We couldn't build your plan this time. Please try again.", "PLAN_GENERATION_FAILED")
               .catch(e => console.error(`[Training Plan] Could not mark job ${jobId} failed:`, e));
+            await dropCreatedGoal();
           } finally {
             planGenerationInProgress.delete(userId);
           }
@@ -17219,7 +17523,10 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       res.status(500).json({ error: error.message || "Failed to generate training plan" });
     } finally {
       // Always release the lock so the user can try again if something fails
-      if (!keepLock) planGenerationInProgress.delete(req.user!.userId);
+      if (!keepLock) {
+        planGenerationInProgress.delete(req.user!.userId);
+        await dropCreatedGoal();
+      }
     }
   });
   
@@ -17276,8 +17583,10 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
             )
           );
 
+        const trialSessionCap = await activePlanCap(plan);
         return {
           ...plan,
+          trialSessionCap,
           totalWorkouts: totalWorkouts[0]?.count || 0,
           completedWorkouts: completedWorkouts[0]?.count || 0
         };
@@ -17307,6 +17616,17 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         return res.status(404).json({ error: "Training plan not found" });
       }
       
+      // Free-trial cap: lifted here if the runner has AI Plans now (and the rest generated).
+      const trialSessionCap = await activePlanCap(plan[0]);
+      const lockedIds = trialSessionCap == null
+        ? new Set<string>()
+        : await lockedWorkoutIdsForPlan({ ...plan[0], trialSessionCap });
+      // The rest of the plan is being built: just now, by lifting the trial cap above (that
+      // generation starts in the background, so it may not have claimed the plan yet), or by a
+      // next block already running. The apps say so and reload until it's done.
+      const capJustLifted = plan[0].trialSessionCap != null && trialSessionCap == null;
+      const generatingNextBlock = capJustLifted || (await isNextBlockGenerating(plan[0].id));
+
       // Get weeks
       const weeks = await db
         .select()
@@ -17325,10 +17645,21 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           
           return {
             ...week,
-            workouts
+            workouts: workouts.map((w) => ({ ...w, locked: lockedIds.has(w.id) })),
           };
         })
       );
+
+      // What the apps need to show the cap: free sessions, how many are done, locked count.
+      const allWorkouts: Array<{ locked: boolean; isCompleted: boolean | null; workoutType: string | null }> =
+        weeksWithWorkouts.flatMap((w) => w.workouts as any[]);
+      const trialCap = trialSessionCap == null ? null : {
+        freeSessions: trialSessionCap,
+        freeSessionsCompleted: allWorkouts.filter((w) => !w.locked && w.isCompleted && (w.workoutType ?? "").toLowerCase() !== "rest").length,
+        lockedSessions: lockedIds.size,
+        lockedWeeks: Math.max(0, plan[0].totalWeeks - (plan[0].generatedThroughWeek ?? plan[0].totalWeeks)),
+        message: `Your free trial includes the first ${trialSessionCap} sessions of this plan. Upgrade to a plan with AI Plans to unlock all ${plan[0].totalWeeks} weeks.`,
+      };
       
       // ── Baseline performance data ──────────────────────────────────────────
       // Fetch native AI Run Coach runs only (Garmin data excluded — legal constraint)
@@ -17439,8 +17770,10 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       }
       
       res.json({
-        plan: plan[0],
+        plan: { ...plan[0], trialSessionCap, createdAt: planWeekOneAnchor(plan[0].createdAt, weeksWithWorkouts) },
         weeks: weeksWithWorkouts,
+        trialCap,
+        generatingNextBlock,
         performanceBaseline
       });
     } catch (error: any) {
@@ -17678,10 +18011,14 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
       const generatedThroughWeek = plan.generatedThroughWeek ?? plan.totalWeeks;
       const isFullyGenerated = generatedThroughWeek >= plan.totalWeeks;
       const nextBlockAt = plan.nextBlockAt;
+      // A block being built right now: the stored nextBlockAt is the old date, so don't quote it.
+      const generating = !isFullyGenerated && (await isNextBlockGenerating(plan.id));
 
       // Human-readable next block message
       let nextBlockMessage: string | null = null;
-      if (!isFullyGenerated && nextBlockAt) {
+      if (generating) {
+        nextBlockMessage = "The rest of your plan is being built now. It will appear here in a minute or two.";
+      } else if (!isFullyGenerated && nextBlockAt) {
         const dateStr = nextBlockAt.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
         nextBlockMessage = `Your next training block will be generated on ${dateStr}. This ensures your plan evolves with your progress and adapts to your actual fitness.`;
       }
@@ -17694,7 +18031,8 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         isFullyGenerated,
         nextBlockAt: nextBlockAt ?? null,
         nextBlockMessage,
-        nextBlockReady: !isFullyGenerated && nextBlockAt != null && new Date(nextBlockAt) <= new Date(),
+        generating,
+        nextBlockReady: !generating && !isFullyGenerated && nextBlockAt != null && new Date(nextBlockAt) <= new Date(),
       });
     } catch (err: any) {
       console.error("Error getting block status:", err);
@@ -17967,6 +18305,14 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
       const tomorrow = new Date(today);
       tomorrow.setDate(tomorrow.getDate() + 1);
 
+      // Free-trial plan: sessions past its free ones are locked (plan-trial-cap.ts). A locked
+      // session is only offered when no free one is left open: a runner who missed a free
+      // session gets that one back (as overdue) instead of a "you've used your free sessions"
+      // card while they still have some.
+      const [capPlan] = await db.select().from(trainingPlans).where(eq(trainingPlans.id, planId)).limit(1);
+      const lockedIds = capPlan ? await lockedWorkoutIdsForPlan(capPlan) : new Set<string>();
+      const withLock = (w: typeof plannedWorkouts.$inferSelect) => ({ ...w, locked: lockedIds.has(w.id) });
+
       // 1. Look for an incomplete workout scheduled EXACTLY today
       const todaysWorkouts = await db.select().from(plannedWorkouts)
         .where(and(
@@ -17975,25 +18321,30 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
           lt(plannedWorkouts.scheduledDate, tomorrow),
           eq(plannedWorkouts.isCompleted, false)
         ))
-        .orderBy(plannedWorkouts.scheduledDate)
-        .limit(1);
+        .orderBy(plannedWorkouts.scheduledDate);
 
-      if (todaysWorkouts.length > 0) {
-        return res.json({ workout: todaysWorkouts[0], isToday: true, isOverdue: false });
-      }
-
-      // 2. No workout today — look for the most recent overdue (incomplete, scheduled before today)
+      // 2. The most recent overdue (incomplete, scheduled before today)
       const overdueWorkouts = await db.select().from(plannedWorkouts)
         .where(and(
           eq(plannedWorkouts.trainingPlanId, planId),
           lt(plannedWorkouts.scheduledDate, today),
           eq(plannedWorkouts.isCompleted, false)
         ))
-        .orderBy(desc(plannedWorkouts.scheduledDate))
-        .limit(1);
+        .orderBy(desc(plannedWorkouts.scheduledDate));
 
+      const todayUnlocked = todaysWorkouts.find((w) => !lockedIds.has(w.id));
+      if (todayUnlocked) {
+        return res.json({ workout: withLock(todayUnlocked), isToday: true, isOverdue: false });
+      }
+      const overdueUnlocked = overdueWorkouts.find((w) => !lockedIds.has(w.id) && (w.workoutType ?? "").toLowerCase() !== "rest");
+      if (overdueUnlocked && lockedIds.size > 0) {
+        return res.json({ workout: withLock(overdueUnlocked), isToday: false, isOverdue: true });
+      }
+      if (todaysWorkouts.length > 0) {
+        return res.json({ workout: withLock(todaysWorkouts[0]), isToday: true, isOverdue: false });
+      }
       if (overdueWorkouts.length > 0) {
-        return res.json({ workout: overdueWorkouts[0], isToday: false, isOverdue: true });
+        return res.json({ workout: withLock(overdueWorkouts[0]), isToday: false, isOverdue: true });
       }
 
       // 3. Rest day — no workout today and nothing overdue
@@ -18236,22 +18587,50 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         return res.status(404).json({ error: "Plan not found or not authorized" });
       }
 
-      // Update each workout with new day of week and scheduled date
-      for (const update of updates) {
-        // Parse date string "yyyy-MM-dd" as UTC date at midnight
-        const [year, month, day] = update.scheduledDate.split('-').map(Number);
-        const scheduledDate = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-        
-        if (isNaN(scheduledDate.getTime())) {
-          return res.status(400).json({ error: `Invalid date format: ${update.scheduledDate}` });
+      // The new date is worked out here from the session's own plan week (Monday–Sunday, as
+      // plans are generated) and the chosen day, not taken from the app. Ravi (iOS 1.8.32,
+      // 2026-12-01) got "Invalid date format": iOS couldn't read the timestamp it was sent, so
+      // it sent the session's old timestamp straight back. Both apps also counted weeks from
+      // Sunday, so a move to Sunday landed in the previous week. Apps send Sunday as 0 (older)
+      // or 7 (newer, Monday-first picker); stored dayOfWeek stays as plan generation saves it,
+      // 0 = Sunday … 6 = Saturday (JS getDay), which both apps display via day % 7.
+      const parseDay = (v: unknown): Date | null => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? ""));
+        if (!m) return null;
+        const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        return isNaN(d.getTime()) ? null : d;
+      };
+      const isoWeekday = (d: Date) => ((d.getUTCDay() + 6) % 7) + 1; // 1 = Mon … 7 = Sun
+      const resolved: Array<{ workoutId: string; dayOfWeek: number; scheduledDate: Date }> = [];
+      for (const update of updates ?? []) {
+        const [existing] = await db.select({ scheduledDate: plannedWorkouts.scheduledDate })
+          .from(plannedWorkouts)
+          .where(and(eq(plannedWorkouts.id, update.workoutId), eq(plannedWorkouts.trainingPlanId, planId)))
+          .limit(1);
+        if (!existing) {
+          return res.status(404).json({ success: false, error: "Session not found in this plan", message: "Session not found in this plan" });
         }
-        
+        const targetDay = update.dayOfWeek === 0 ? 7 : update.dayOfWeek; // 1 = Mon … 7 = Sun
+        let scheduledDate: Date | null = null;
+        const current = existing.scheduledDate ? new Date(existing.scheduledDate) : null;
+        if (current && targetDay >= 1 && targetDay <= 7) {
+          const base = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()));
+          const monday = new Date(base.getTime() - (isoWeekday(base) - 1) * 86_400_000);
+          scheduledDate = new Date(monday.getTime() + (targetDay - 1) * 86_400_000);
+        } else {
+          scheduledDate = parseDay(update.scheduledDate);
+        }
+        if (!scheduledDate) {
+          const msg = "Couldn't work out the new date for that session. Please try again.";
+          return res.status(400).json({ success: false, error: msg, message: msg });
+        }
+        resolved.push({ workoutId: update.workoutId, dayOfWeek: scheduledDate.getUTCDay(), scheduledDate });
+      }
+
+      for (const r of resolved) {
         await db.update(plannedWorkouts)
-          .set({
-            dayOfWeek: update.dayOfWeek,
-            scheduledDate: scheduledDate
-          })
-          .where(eq(plannedWorkouts.id, update.workoutId));
+          .set({ dayOfWeek: r.dayOfWeek, scheduledDate: r.scheduledDate })
+          .where(and(eq(plannedWorkouts.id, r.workoutId), eq(plannedWorkouts.trainingPlanId, planId)));
       }
 
       res.json({ success: true, message: "Workouts rescheduled successfully" });
@@ -18811,6 +19190,8 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
       name: run.name || undefined,
       weatherData: (run.weatherData ?? run.weather_data) || undefined,
       timezone: timezone || undefined,
+      sessionPhases: Array.isArray(run.sessionPhases ?? run.session_phases) ? (run.sessionPhases ?? run.session_phases) : undefined,
+      workoutType: run.workoutType ?? run.workout_type ?? undefined,
     };
   }
 
@@ -19915,4 +20296,31 @@ function buildShareNotFoundPage(): string {
   </div>
 </body>
 </html>`;
+}
+
+
+/**
+ * Both apps count plan weeks from the Monday of `plan.createdAt` (calculateActualCurrentWeek).
+ * A plan made on a Sunday with a "tomorrow" start has week 1 on the NEXT Monday
+ * (training-plan-service weekShiftDays), so report week 1's Monday (noon UTC, which is that
+ * Monday or early Tuesday in every timezone) instead — installed apps then show the right week
+ * with no update. For every other plan that is the creation week's Monday, the same week as before.
+ */
+export function planWeekOneAnchor(createdAt: any, weeks: any[]): any {
+  const created = createdAt ? new Date(createdAt) : null;
+  if (!created || isNaN(created.getTime())) return createdAt;
+  for (const w of weeks ?? []) {
+    const wo = (w.workouts ?? []).find((x: any) => x?.scheduledDate);
+    if (!wo || !w.weekNumber) continue;
+    const d = new Date(wo.scheduledDate);
+    if (isNaN(d.getTime())) continue;
+    // Workouts are stored at the runner's local midnight as UTC, so the UTC date is their date.
+    const monday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7) - (w.weekNumber - 1) * 7, 12);
+    // Sanity window: week 1 starts in the week of creation or the next one. Outside it (odd data),
+    // keep the real createdAt. Inside it this is the true week-1 Monday, which also fixes Android
+    // parsing createdAt's UTC wall-clock as local time (NZ Monday morning = Sunday UTC → a week off).
+    const day = 24 * 3600 * 1000;
+    return monday >= created.getTime() - 8 * day && monday <= created.getTime() + 8 * day ? new Date(monday) : createdAt;
+  }
+  return createdAt;
 }

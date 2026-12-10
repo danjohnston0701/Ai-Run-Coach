@@ -1,4 +1,6 @@
 import OpenAI from "openai";
+import { tanakaMaxHR, zoneForHR, ZONE_BOUNDS } from "./heart-rate-zones";
+import { classifySession } from "./plan-quality";
 import { COACHING_PHASE_PROMPT, determinePhase, type CoachingPhase } from "../shared/coaching-statements";
 import { runnerProfileBlock, profileIndicatesRaceDay, accountDataWindowNote } from "./runner-profile-service";
 import { resolveActivityType, activityVocab } from "./coaching-activity";
@@ -54,6 +56,13 @@ export const toneDirective = (tone?: string): string => {
   }
 };
 
+/** "26:40" / "1:02:05" — exact clock time for prompts (h:mm:ss over an hour). */
+export function clockTime(totalSec: number): string {
+  const t = Math.max(0, Math.round(totalSec));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+}
+
 /**
  * Returns an LLM prompt directive for accent-aware phrasing.
  * Ensures the TEXT the LLM writes matches the accent the TTS will speak with.
@@ -73,6 +82,11 @@ export const accentDirective = (accent?: string): string => {
     case 'newzealand':
     case 'nz':
       return 'Write with New Zealand English phrasing, using words like — "sweet as", "good on ya", "choice", "chur". Understated Kiwi warmth. Use "kilometres".';
+    case 'indian':
+      return 'Write with Indian English phrasing, using words like — "shabash", "superb", "very good pace", "well done, keep it up". Warm and encouraging; use the local words sparingly. Use "kilometres".';
+    case 'singaporean':
+    case 'singapore':
+      return 'Write with Singaporean English phrasing, using words like — "steady", "can do", "power", and an occasional "lah". Upbeat and practical; use the local words sparingly. Use "kilometres".';
     case 'american':
       return 'Write with American English phrasing, using words like — "awesome", "great job", "crushing it". High energy and direct.';
     case 'south african':
@@ -1230,7 +1244,7 @@ CRITICAL: No GPS elevation data available for this ${isWalkSession ? 'walk' : 'r
   // the prompt would actively contradict the race-day block in their profile.
   const isRaceDaySplit = profileIndicatesRaceDay(params.runnerProfile);
   const trainingSessionContext = isTrainingSession && !isRaceDaySplit
-    ? `\nTraining Session Context: This km split is part of a SCHEDULED TRAINING SESSION (${workoutType!.replace(/_/g, ' ')} workout) in the ${personLabel}'s coaching plan — NOT a race or goal attempt. Do NOT compare their pace to their long-term race goal. Instead, frame the coaching around what this session is building.${sessionSplitContext}`
+    ? `\nTraining Session Context: This km split is part of a TRAINING SESSION (${workoutType!.replace(/_/g, ' ')} workout) the ${personLabel} chose or was set — NOT a race or goal attempt. It may be a plan session or one they picked themselves, so don't mention a plan unless the context says there is one. Do NOT compare their pace to their long-term race goal. Instead, frame the coaching around what this session is building.${sessionSplitContext}`
     : '';
 
   // Compute target pace comparison for split coaching (so AI can tell runner if they're on track)
@@ -1431,8 +1445,12 @@ export async function generateCompletionSummary(params: {
   coachAccent?: string;
   runnerName?: string;
   activityType?: string;
+  workoutType?: string | null;
 }): Promise<string> {
-  const { distance, targetDistance, elapsedTime, targetTime, currentPace, coachName, coachTone, coachAccent, runnerName, activityType } = params;
+  const { distance, targetDistance, elapsedTime, targetTime, currentPace, coachName, coachTone, coachAccent, runnerName, activityType, workoutType } = params;
+  // An easy session's finish celebrates the controlled effort, never speed ("rocket strapped
+  // to your sneakers" after Wayne's easy 2 km, 2026-12-03).
+  const easySession = isEasyEffortSession(workoutType);
   
   // Format the final stats
   const totalTimeStr = formatDurationSpoken(elapsedTime, true);
@@ -1453,7 +1471,8 @@ Give ONE SENTENCE of brief, celebratory congratulations.
 - NO coaching advice or tips — this is the finish line moment.
 - Short and punchy — maximum 2 sentences.
 - ${toneDirective(coachTone)}
-- This moment repeats every run — invent fresh wording each time rather than a stock celebratory phrase.`;
+- This moment repeats every run — invent fresh wording each time rather than a stock celebratory phrase.${easySession ? `
+- This was an EASY ${String(workoutType).replace(/_/g, ' ')} session: praise the relaxed, controlled effort and the consistency. Do NOT praise speed or call it fast, swift or speedy.` : ''}`;
 
   try {
     const completion = await openai.chat.completions.create({
@@ -1969,6 +1988,13 @@ STOP nagging about the target. Switch to: acknowledge the effort they ARE puttin
     case 'nz':
       runnerProfileContext += '\nWrite with natural New Zealand English phrasing — use New Zealand slang and words like, but not limited to "sweet as", "good on ya", "choice", "chur". Understated, genuine warmth — not over the top. Kiwi style, and use kilometers for distance.';
       break;
+    case 'indian':
+      runnerProfileContext += '\nWrite with natural Indian English phrasing — words like, but not limited to "shabash", "superb", "very good pace", "well done, keep it up". Warm and encouraging; use local words sparingly, never as a caricature, and use kilometers for distance.';
+      break;
+    case 'singaporean':
+    case 'singapore':
+      runnerProfileContext += '\nWrite with natural Singaporean English phrasing — words like, but not limited to "steady", "can do", "power", an occasional "lah". Upbeat and practical; use local words sparingly, never as a caricature, and use kilometers for distance.';
+      break;
     case 'american':
       runnerProfileContext += '\nWrite with natural American English phrasing — use American slang and words like, but not limited to "awesome", "great job", "crushing it", "miles" if user prefers or "kilometres". High energy and direct, and use kilometers for distance.';
       break;
@@ -2127,22 +2153,13 @@ STOP nagging about the target. Switch to: acknowledge the effort they ARE puttin
 
 // Helper: calculate age-adjusted max heart rate (Tanaka formula is more accurate than 220-age)
 function calcMaxHR(age?: number): number {
-  if (age && age > 10 && age < 100) {
-    return Math.round(208 - 0.7 * age); // Tanaka formula — more accurate than 220-age
-  }
-  return 190; // Fallback for unknown age
+  return tanakaMaxHR(age) ?? 190; // Tanaka; fallback for unknown age
 }
 
 // Helper function to determine heart rate zone
 function getHeartRateZone(hr: number, age?: number): string {
-  const maxHR = calcMaxHR(age);
-  const percentage = (hr / maxHR) * 100;
-
-  if (percentage < 60) return 'Zone 1 (Recovery)';
-  if (percentage < 70) return 'Zone 2 (Aerobic)';
-  if (percentage < 80) return 'Zone 3 (Tempo)';
-  if (percentage < 90) return 'Zone 4 (Threshold)';
-  return 'Zone 5 (Maximum)';
+  const zone = zoneForHR(hr, calcMaxHR(age));
+  return ['', 'Zone 1 (Recovery)', 'Zone 2 (Easy aerobic)', 'Zone 3 (Steady)', 'Zone 4 (Threshold)', 'Zone 5 (VO2 max)'][zone];
 }
 
 /**
@@ -3156,7 +3173,8 @@ export async function generateTTS(
   voice: string = "alloy",
   instructions?: string,
   coachAccent?: string,
-  coachGender?: string
+  coachGender?: string,
+  coachTone?: string,  // picks the voice within the accent (polly-service VOICES)
 ): Promise<Buffer> {
   // Belt and braces with the prompt rule: a model that ignores "no emojis" must still never
   // reach a TTS engine with one. Applied here rather than in polly-service so the OpenAI
@@ -3168,18 +3186,19 @@ export async function generateTTS(
   
   if (isPollyConfigured()) {
     try {
-      const pollyVoice = mapAccentToPollyVoice(coachAccent, coachGender);
+      const pollyVoice = mapAccentToPollyVoice(coachAccent, coachGender, coachTone);
       const awsRegion = process.env.AWS_REGION || "ap-southeast-2";
       console.log(`[TTS] Using Polly Neural — accent: ${coachAccent}, gender: ${coachGender}, voice: ${pollyVoice}, region: ${awsRegion}`);
       const buffer = await synthesizeSpeech(
         text,
         coachAccent,
         coachGender,
-        instructions
+        instructions,
+        coachTone
       );
       return buffer;
     } catch (pollyError: any) {
-      console.warn(`[TTS] Polly synthesis failed, falling back to OpenAI. accent: ${coachAccent}, voice: ${mapAccentToPollyVoice(coachAccent, coachGender)}, region: ${process.env.AWS_REGION || "ap-southeast-2"}, error:`, pollyError.message);
+      console.warn(`[TTS] Polly synthesis failed, falling back to OpenAI. accent: ${coachAccent}, voice: ${mapAccentToPollyVoice(coachAccent, coachGender, coachTone)}, region: ${process.env.AWS_REGION || "ap-southeast-2"}, error:`, pollyError.message);
       // Fall through to OpenAI fallback
     }
   } else {
@@ -3242,6 +3261,13 @@ export function buildTTSInstructions(
     case 'newzealand':
     case 'nz':
       parts.push('Speak with a New Zealand accent. Short "i" vowels (like "fush and chups"), flat vowels, slight Kiwi lilt. Genuine and understated warmth — not over the top.');
+      break;
+    case 'indian':
+      parts.push('Speak with an Indian English accent. Clear, warm and encouraging, with a natural Indian English rhythm.');
+      break;
+    case 'singaporean':
+    case 'singapore':
+      parts.push('Speak with a Singaporean English accent. Crisp and upbeat, with a natural Singaporean rhythm.');
       break;
     case 'american':
       parts.push('Speak with a General American accent. Clear, confident, energetic delivery.');
@@ -3828,7 +3854,7 @@ function analyzePositiveWeatherConditions(
 }
 
 export async function generateWellnessAwarePreRunBriefing(params: {
-  distance: number;
+  distance: number | null;
   elevationGain: number;
   elevationLoss?: number;
   maxGradientDegrees?: number;
@@ -3937,7 +3963,7 @@ export async function generateWellnessAwarePreRunBriefing(params: {
     
     routeInfo = `
 ROUTE:
-- Distance: ${formatDistanceForTTS(distance)}
+- Distance: ${formatDistanceForTTS(distance ?? undefined)}
 - Difficulty: ${difficulty}
 - Elevation gain: ${gain}m / Elevation loss: ${loss}m
 - Terrain: ${terrainDescription}
@@ -3945,16 +3971,26 @@ ${gradientNote ? `- Gradient: ${gradientNote}` : ''}
 - Route type: Road ${activityLabel} on mapped route`;
   } else {
     // Free walk/run (no route) - NO terrain mention at all
-    routeInfo = `
+    routeInfo = distance && distance > 0 ? `
 ${activityLabelShout} (No planned route):
 - Distance: ${formatDistanceForTTS(distance)}
-- Type: Free ${activityLabel} / Training ${activityLabel}`;
+- Type: Free ${activityLabel} / Training ${activityLabel}` : `
+${activityLabelShout} (No planned route):
+- Distance: none set. This session is not a distance target. Never state or imply a total distance (no "5 km run").`;
   }
+
+  // A session type picked on the setup screen (no training plan): intervals, tempo, fartlek…
+  // The brief used to hear only "5 km" for these (the server filled a default distance) and
+  // announced Daniel's 4 × 400 m session as a 5 km run (2026-11-22).
+  const setupSessionContext = !trainingPlanId && workoutType && workoutType !== 'free'
+    ? `\nSESSION TYPE: ${workoutType}${workoutDescription ? ` — ${workoutDescription}` : ''}
+- Lead the briefing with this session (e.g. "four 400 metre reps today"), not with a distance.`
+    : '';
 
   // Add target pace info if user has a target time/pace
   if (targetTime && resolvedTargetPace) {
     routeInfo += `
-- Target: Complete ${formatDistanceForTTS(distance)} in ${formatDurationForTTS(targetTime)} (target pace: ${formatPaceForTTS(resolvedTargetPace)})`;
+- Target: Complete ${formatDistanceForTTS(distance ?? undefined)} in ${formatDurationForTTS(targetTime)} (target pace: ${formatPaceForTTS(resolvedTargetPace)})`;
   }
 
   // ── POLICY: Garmin Connect data excluded from AI processing ──────────────
@@ -4015,7 +4051,7 @@ ${fitnessLevel ? `${isWalk ? 'Walker' : 'Runner'}'s fitness level: ${fitnessLeve
 
 Generate a personalized pre-${activityLabel} briefing for an upcoming ${activityLabel}.
 ${routeInfo}
-${coachingPlanContext}
+${coachingPlanContext}${setupSessionContext}
 - ${weatherInfo}
 ${weatherAdvantage}
 
@@ -4028,7 +4064,7 @@ ${coachingPlanContext ? `1. "briefing": 2-3 SHORT SENTENCES (max 35 words). This
 3. "weatherAdvice": ONE sentence (≤15 words) on how weather conditions affect the run. Be specific (wind, temp, rain, etc.). Can be empty if weather is neutral.
 4. "warnings": Array of warnings — empty if none. Include readiness warnings if wellness data suggests caution.
 5. "${hasRoute === true ? 'routeInsight' : 'readinessInsight'}": ONE sentence (≤12 words). ${wellnessContext ? 'Key readiness or terrain challenge affecting this specific workout.' : 'One specific motivational detail tied to this workout.'}`
-: `1. "briefing": 2-3 SENTENCES (max 40 words) for a free-form run. Lead with distance${resolvedTargetPace ? ' and target pace' : ''}, mention weather and how it might affect you. ${wellnessContext ? 'Include your readiness status.' : ''} Be conversational. ${PACE_FORMAT_RULE}
+: `1. "briefing": 2-3 SENTENCES (max 40 words) for a ${setupSessionContext ? 'self-chosen session' : 'free-form run'}. Lead with ${setupSessionContext ? 'the session' : `distance${resolvedTargetPace ? ' and target pace' : ''}`}, mention weather and how it might affect you. ${wellnessContext ? 'Include your readiness status.' : ''} Be conversational. ${PACE_FORMAT_RULE}
 2. "intensityAdvice": ONE sentence (≤15 words). About pace, effort, and listening to your body today.
 3. "weatherAdvice": ONE sentence (≤15 words) on how conditions will impact the ${activityLabel}. Empty if weather is neutral/favorable.
 4. "warnings": Array of warnings ${wellnessContext ? 'if wellness or weather suggest adjusting intensity' : 'based on weather or route conditions'}. Empty if none.
@@ -4174,9 +4210,9 @@ function buildEnhancedCoachingSystemPrompt(context: EnhancedCoachingContext): st
     switch (context.targetHeartRateZone) {
       case 1: prompt += 'Recovery zone - keep it very easy.'; break;
       case 2: prompt += 'Aerobic zone - conversational pace.'; break;
-      case 3: prompt += 'Tempo zone - comfortably hard.'; break;
-      case 4: prompt += 'Threshold zone - hard but sustainable.'; break;
-      case 5: prompt += 'Maximum zone - very hard, short intervals.'; break;
+      case 3: prompt += 'Steady zone - purposeful but controlled.'; break;
+      case 4: prompt += 'Threshold zone - comfortably hard, short phrases only.'; break;
+      case 5: prompt += 'VO2 max zone - very hard, short intervals.'; break;
     }
     
     if (context.heartRate) {
@@ -4195,12 +4231,7 @@ function buildEnhancedCoachingSystemPrompt(context: EnhancedCoachingContext): st
 }
 
 function getHeartRateZoneNumber(hr: number, maxHr: number): number {
-  const percent = (hr / maxHr) * 100;
-  if (percent < 60) return 1;
-  if (percent < 70) return 2;
-  if (percent < 80) return 3;
-  if (percent < 90) return 4;
-  return 5;
+  return zoneForHR(hr, maxHr);
 }
 
 /**
@@ -4272,7 +4303,7 @@ export async function generateHeartRateCoaching(params: {
   const percentMax = Math.round((currentHR / effectiveMaxHR) * 100);
   const runnerFirstName = firstNameOf(runnerName) ?? null;
   
-  const zoneNames = ['', 'Recovery', 'Aerobic', 'Tempo', 'Threshold', 'Maximum'];
+  const zoneNames = ['', 'Recovery', 'Easy aerobic', 'Steady', 'Threshold', 'VO2 max'];
   
   let wellnessContext = '';
   if (wellness) {
@@ -4855,6 +4886,55 @@ function buildElevationConsistencyContext(params: {
   return analysis;
 }
 
+const VARIABLE_PACE_WORKOUTS = new Set(["intervals", "interval", "short_interval", "hill_repeats", "fartlek", "walk_run"]);
+
+function sessionPhasePace(p: any): number | null {
+  const secs = Number(p?.endSec) - Number(p?.startSec), m = Number(p?.endM) - Number(p?.startM);
+  if (!(secs >= 5) || !(m >= 20)) return null;
+  const pace = secs / (m / 1000);
+  return pace >= 120 && pace <= 1800 ? Math.round(pace) : null;
+}
+const fmtSecPace = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, "0")}/km`;
+function cvPercent(xs: number[]): number {
+  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+  return Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length) / mean * 100;
+}
+
+/** Prompt section for a session with a phase timeline, or a variable-pace type without one. */
+export function buildSessionStructureContext(phases: any, workoutType?: string): string {
+  const type = (workoutType || "").toLowerCase();
+  const list: any[] = Array.isArray(phases) ? phases : [];
+  const reps = list.filter((p) => p?.kind === "work").map((p) => ({ p, pace: sessionPhasePace(p) })).filter((r) => r.pace != null) as { p: any; pace: number }[];
+  if (reps.length === 0) {
+    if (!VARIABLE_PACE_WORKOUTS.has(type)) return "";
+    return `
+## SESSION TYPE: ${type.replace(/_/g, " ")}
+- Pace varies by design in this session (hard efforts and easy stretches). Do NOT judge pace consistency from km splits, do NOT call uneven splits a pacing problem, and do NOT describe it as a tempo or steady run.
+`;
+  }
+  const recs = list.filter((p) => p?.kind === "recovery").map(sessionPhasePace).filter((v): v is number => v != null);
+  const tMin = reps.map((r) => r.p.targetPaceMinSec).find((v) => v != null);
+  const tMax = reps.map((r) => r.p.targetPaceMaxSec).find((v) => v != null) ?? tMin;
+  const lines = list.map((p) => {
+    const pace = sessionPhasePace(p);
+    const secs = Number(p.endSec) - Number(p.startSec), m = Number(p.endM) - Number(p.startM);
+    return `- ${p.label}: ${m} m in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}${pace ? ` (${fmtSecPace(pace)})` : ""}`;
+  }).join("\n");
+  const repPaces = reps.map((r) => r.pace);
+  const onTarget = tMax != null ? repPaces.filter((p) => p <= tMax).length : null;
+  return `
+## SESSION STRUCTURE (${type ? type.replace(/_/g, " ") : "rep session"}) — phases as run
+${lines}
+- Reps: ${reps.length}, average ${fmtSecPace(repPaces.reduce((a, b) => a + b, 0) / repPaces.length)}, fastest ${fmtSecPace(Math.min(...repPaces))}, slowest ${fmtSecPace(Math.max(...repPaces))}, spread ${Math.max(...repPaces) - Math.min(...repPaces)} s/km, rep-to-rep variation ${cvPercent(repPaces).toFixed(1)}%.
+${tMin != null && tMax != null ? `- Rep target: ${fmtSecPace(tMin)}–${fmtSecPace(tMax)}; ${onTarget} of ${reps.length} reps at or quicker than the slow end.` : "- No rep target pace was set (coached on effort)."}
+${recs.length >= 2 ? `- Recoveries: ${recs.length}, rep-to-rep variation ${cvPercent(recs).toFixed(1)}% (they are easy jogs or walks, so looser is fine).` : ""}
+
+**CRITICAL — this is a rep session (${type ? type.replace(/_/g, " ") : "reps"}), not a steady or tempo run:**
+- "paceAnalysis" must judge the REPS (against the target if set, and against each other: did they hold, fade or build?) and the RECOVERIES separately. Never judge pace consistency from km splits or overall average pace — they mix reps and recoveries.
+- Never call this a tempo, threshold or steady run. Describe it as the session it is, using the rep numbers above.
+`;
+}
+
 export async function generateComprehensiveRunAnalysis(params: {
   runData: any;
   // User-selected activity for this session — "run" or "walk".
@@ -4990,7 +5070,7 @@ Think of yourself analyzing a training session you coached in person - you'd und
 
 ## RUN DATA:
 - Distance: ${effectiveDistanceKm > 0 ? formatDistanceForCoaching(effectiveDistanceKm) : '?'}
-- Duration: ${effectiveDurationSec > 0 ? Math.floor(effectiveDurationSec / 60) : '?'} minutes
+- Duration: ${effectiveDurationSec > 0 ? clockTime(effectiveDurationSec) : '?'}
 - Average Pace: ${runData.avgPace || (garminActivity?.averagePace ? `${Math.floor(garminActivity.averagePace)}:${Math.floor((garminActivity.averagePace % 1) * 60).toString().padStart(2, '0')}` : 'N/A')}/km
 - Session Type: ${sessionType}
 - Device Activity Classification: ${runData.activityType || garminActivity?.activityType || 'Not provided'}
@@ -5025,9 +5105,12 @@ Think of yourself analyzing a training session you coached in person - you'd und
   }
 
   if (runData.targetTime || runData.targetDistance) {
-    const targetMinutes = runData.targetTime ? Math.round(runData.targetTime / 60000) : null;
+    // Exact times, never whole minutes: the target was rounded (26:40 → "27 minutes") while the
+    // duration was floored (26:40 → "26 minutes"), so a run exactly on a 26:40 target was praised
+    // for "a full minute to spare" (2026-12-01).
+    const targetSec = runData.targetTime ? Math.round(runData.targetTime / 1000) : null;
     prompt += `- Target Distance: ${runData.targetDistance ? `${runData.targetDistance}km` : 'N/A'}\n`;
-    prompt += `- Target Time: ${targetMinutes ? `${targetMinutes} minutes` : 'N/A'}\n`;
+    prompt += `- Target Time: ${targetSec ? clockTime(targetSec) : 'N/A'}\n`;
     if (typeof runData.wasTargetAchieved === "boolean") {
       prompt += `- Target Achieved: ${runData.wasTargetAchieved ? "Yes" : "No"}\n`;
     }
@@ -5182,6 +5265,11 @@ Terrain: ${garminDataFromWatch.terrainSummary}
 Consider how terrain affects reasonable pacing and form expectations.`;
     }
   }
+
+  // Phased session (intervals, hill repeats, fartlek, walk-run): the reps and recoveries as run.
+  // Without this the model judged Daniel's 4 × 400 m by km-split evenness and called it a tempo
+  // session (2026-11-22). Reps and recoveries are judged separately; km splits are not.
+  prompt += buildSessionStructureContext(runData?.sessionPhases, workoutType);
 
   // Add training plan context if available
   if (linkedPlanId || workoutType) {
@@ -5982,18 +6070,15 @@ export async function generateEliteCoaching(params: EliteCoachingParams): Promis
   const completedSplits = kmSplits?.length ?? Math.floor(distance);
   const hasFastestSplit = !!(fastestSplitKm && fastestSplitPace && completedSplits >= 2);
 
-  // For Zone 1-2 aerobic/recovery runs, skip speed-focused coaching (final pushes, sprint finishes)
-  // FINAL KM is different — if they're in Zone 4-5, that's appropriate for a finishing push
-  // Only constrain HR if they're in a recovery/easy zone (Z1-Z2) during the final stage
-  // For interval/threshold work in the final km, pushing into Z4-5 is EXPECTED and GOOD
-  if ((coachingType === 'final_500m' || coachingType === 'final_100m') && targetHeartRateZone && targetHeartRateZone <= 2) {
-    // Only suppress sprint coaching if this is a RECOVERY session (Z1-Z2 target)
-    return `Great work maintaining Zone ${targetHeartRateZone}! Keep the effort steady to the finish. Focus on your breathing and heart rate, not the pace.`;
-  }
+  const isFinishCue = coachingType === 'final_500m' || coachingType === 'final_250m' || coachingType === 'final_100m';
+  // Easy-effort sessions finish relaxed: never "push / dig deep / sprint". This used to apply
+  // only to plan sessions or a Z1–2 target zone, so an Easy run picked on the setup screen got
+  // the race finish (Wayne, 2026-12-03: "unleash every ounce… GO, GO, GO!" on an easy 3 km).
+  const easyFinish = isFinishCue && isEasyEffortSession(workoutType, targetHeartRateZone);
 
-  // For training plan sessions, disable "push hard" final sprint coaching
+  // For training plan sessions (quality ones too), disable "push hard" final sprint coaching
   // Training sessions are about executing the plan, not racing — "finish strong" is not relevant
-  if ((coachingType === 'final_500m' || coachingType === 'final_100m') && trainingPlanId && workoutType) {
+  if (isFinishCue && !easyFinish && trainingPlanId && workoutType) {
     // Instead of sprint motivation, focus on steady effort and plan completion
     return `Excellent effort on this ${workoutType.replace(/_/g, ' ')} session! Keep your current effort steady for the final stretch. You're right on track with your training plan.`;
   }
@@ -6495,6 +6580,7 @@ ${PACE_FORMAT_RULE}`;
         targetContext = `Strong effort — ${etaOverTargetPercent?.toFixed(1)}% over target, but they've given it their all.`;
       }
 
+      if (easyFinish) { typePrompt = easyFinishPrompt('Final 500 meters', status, noTerrainRule, remainingMeters || 500, isWalkSession, workoutType); systemExtra = EASY_FINISH_SYSTEM; break; }
       typePrompt = `COACHING TYPE: Final 500 meters
 
 ${status}
@@ -6521,6 +6607,7 @@ The ${isWalkSession ? 'walker' : 'runner'} has ${remainingMeters || 500} meters 
         targetContext = `Strong effort — ${etaOverTargetPercent?.toFixed(1)}% over target, but they've given it their all.`;
       }
 
+      if (easyFinish) { typePrompt = easyFinishPrompt('Final 250 meters', status, noTerrainRule, remainingMeters || 250, isWalkSession, workoutType); systemExtra = EASY_FINISH_SYSTEM; break; }
       typePrompt = `COACHING TYPE: Final 250 meters
 
 ${status}
@@ -6542,6 +6629,7 @@ The ${isWalkSession ? 'walker' : 'runner'} has ${remainingMeters || 250} meters 
         targetContext100 = "Regardless of the final time, this has been a strong effort — that matters more right now.";
       }
 
+      if (easyFinish) { typePrompt = easyFinishPrompt('Final 100 meters', '', '', remainingMeters || 100, isWalkSession, workoutType); systemExtra = EASY_FINISH_SYSTEM; break; }
       typePrompt = isWalkSession
         ? `COACHING TYPE: Final 100 meters
 
@@ -6895,8 +6983,36 @@ function softenFinishCuesForGentleSessions(
 // walk-run (Z2 112–131, jogs at 134–152 on hills at 9–10 min/km) got 13 "slow down" cues he
 // could not act on. So for these sessions:
 //   • hr-high alerts fire only above a safety ceiling — the top of Zone 3, derived from the
-//     Zone 2 ceiling with the same %-of-max model (Z2 = 60–70%, Z3 = 70–80% of max HR);
+//     Zone 2 ceiling with the same %-of-max model (ZONE_BOUNDS in heart-rate-zones.ts);
 //   • hr-low alerts are dropped — never push effort up in a walk-run.
+/**
+ * Easy-effort session: the finish stays relaxed (no push, no sprint). Steady types from the
+ * plans or the setup screen (easy, recovery, long run, walk-run, orientation), or any session
+ * whose target heart-rate zone is 1–2.
+ */
+export function isEasyEffortSession(workoutType?: string | null, targetHeartRateZone?: number | null): boolean {
+  if (targetHeartRateZone && targetHeartRateZone <= 2) return true;
+  if (!workoutType) return false;
+  return ['easy', 'recovery', 'long', 'walk_run', 'orientation'].includes(classifySession(workoutType));
+}
+
+const EASY_FINISH_SYSTEM = 'This is an EASY session nearly done. The win today is finishing relaxed at the same comfortable effort. Never tell them to push, speed up, sprint, dig deep, raise cadence, empty the tank or give it everything.';
+
+function easyFinishPrompt(label: string, status: string, noTerrainRule: string, remaining: number, isWalk: boolean, workoutType?: string | null): string {
+  const who = isWalk ? 'walker' : 'runner';
+  const kind = workoutType ? workoutType.replace(/_/g, ' ') : 'easy';
+  return `COACHING TYPE: ${label} of an EASY session (${kind})
+
+${status}
+${noTerrainRule}
+
+The ${who} has about ${remaining} meters left of an easy ${isWalk ? 'walk' : 'run'}. Give 1-2 warm, calm sentences, in your own fresh words (don't echo the wording below or your earlier cues):
+- The point: keep the same easy effort to the end; there's nothing to chase today.
+- Optionally one thing to notice (breathing, relaxed shoulders, how comfortable it feels) or why easy running pays off.
+- NEVER say push, speed up, faster, sprint, dig deep, kick, finish strong, strong finish, unleash, crank it up, lift the knees, raise the cadence, empty the tank, give it everything or "GO".`;
+}
+
+const Z3_TOP_OVER_Z2_TOP = ZONE_BOUNDS[3] / ZONE_BOUNDS[2];
 const EFFORT_LED_SESSION_TYPES = new Set(["walk_run"]);
 const EFFORT_LED_SESSION_GOALS = new Set(["reintroduce_running"]);
 
@@ -6911,7 +7027,7 @@ function relaxHrAlertsForEffortLedSessions(
   }
   const isHigh = (t: SessionCoachingTrigger) => /hr_zone_high|hr_high|heart_rate_high/.test(t.type);
   const isLow = (t: SessionCoachingTrigger) => /hr_zone_low|hr_low|heart_rate_low/.test(t.type);
-  const ceiling = zone2MaxHR && zone2MaxHR > 0 ? Math.round(zone2MaxHR * 0.8 / 0.7) : null;
+  const ceiling = zone2MaxHR && zone2MaxHR > 0 ? Math.round(zone2MaxHR * Z3_TOP_OVER_Z2_TOP) : null;
   return triggers
     .filter(t => !isLow(t))
     .map(t => {
@@ -6981,7 +7097,7 @@ export function finalizeTimedAndEffortLedPlan(
 
     // 2. Effort-led: no pace targets, and an HR band that is a safety ceiling, not a zone the
     //    runner is told to stay inside (a beginner's slowest jog often sits above Zone 2).
-    const ceiling = ctx.zone2MaxHR && ctx.zone2MaxHR > 0 ? Math.round(ctx.zone2MaxHR * 0.8 / 0.7) : undefined;
+    const ceiling = ctx.zone2MaxHR && ctx.zone2MaxHR > 0 ? Math.round(ctx.zone2MaxHR * Z3_TOP_OVER_Z2_TOP) : undefined;
     phases = phases.map(p => {
       const isRecovery = /^(recovery|walk|rest|float)/i.test(p.name) || /warm|cool/i.test(p.name);
       return { ...p, targetPaceMin: undefined, targetPaceMax: undefined, targetHRMin: undefined,
@@ -7072,7 +7188,7 @@ export function finalizeTimedAndEffortLedPlan(
   if (effortLed && repeating.length > 0) {
     // The apps fall back to these when a phase has no HR target — a walk break must not inherit
     // a jog's 110–130 band, and nothing should read a pace target.
-    const ceiling = ctx.zone2MaxHR && ctx.zone2MaxHR > 0 ? Math.round(ctx.zone2MaxHR * 0.8 / 0.7) : undefined;
+    const ceiling = ctx.zone2MaxHR && ctx.zone2MaxHR > 0 ? Math.round(ctx.zone2MaxHR * Z3_TOP_OVER_Z2_TOP) : undefined;
     targetMetrics = { ...targetMetrics, mainEffortPaceMin: undefined, mainEffortPaceMax: undefined,
       mainEffortHRMin: undefined, mainEffortHRMax: ceiling };
   }
@@ -7497,6 +7613,14 @@ export async function generateSessionTriggerMessage(params: {
   const isWorkPhase = (params as any).isWorkPhase as boolean | undefined;
   const phaseElapsedMinutes = (params as any).phaseElapsedMinutes as number | undefined;
   const phaseRemainingMinutes = (params as any).phaseRemainingMinutes as number | undefined;
+  // Distance-based phases (e.g. a 400 m rep): length and metres left. Absent for timed phases.
+  const phaseDistanceMeters = (params as any).phaseDistanceMeters as number | undefined;
+  const phaseRemainingMeters = (params as any).phaseRemainingMeters as number | undefined;
+  const phaseDistanceText = phaseDistanceMeters !== undefined && phaseDistanceMeters !== null && phaseDistanceMeters > 0
+    ? (phaseRemainingMeters !== undefined && phaseRemainingMeters !== null
+        ? `${phaseDistanceMeters} m phase, ${Math.round(phaseRemainingMeters / 10) * 10} m remaining`
+        : `${phaseDistanceMeters} m phase`)
+    : '';
 
   const repContext = (currentRepNumber && totalRepsInSession)
     ? [
@@ -7507,14 +7631,14 @@ export async function generateSessionTriggerMessage(params: {
           : 'FINAL rep',
         phaseElapsedMinutes !== undefined && phaseRemainingMinutes !== undefined
           ? `${Math.round(phaseElapsedMinutes * 10) / 10} min into this phase, ${Math.round(phaseRemainingMinutes * 10) / 10} min remaining`
-          : '',
+          : phaseDistanceText,
       ].filter(Boolean).join(' — ')
     : '';
 
   // Phase time context for non-interval sessions
   const phaseTimeContext = (!currentRepNumber && phaseElapsedMinutes !== undefined && phaseRemainingMinutes !== undefined)
     ? `${Math.round(phaseElapsedMinutes * 10) / 10} min into current phase, ${Math.round(phaseRemainingMinutes * 10) / 10} min remaining`
-    : '';
+    : (!currentRepNumber ? phaseDistanceText : '');
 
   // ── Build the full session context block ──────────────────────────────────
   // Includes workout philosophy so GPT understands WHY this session exists, not just

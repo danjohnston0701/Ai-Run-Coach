@@ -1,4 +1,4 @@
-# Garmin + iPhone setup video — script v1 (2026-09-30)
+# Garmin + iPhone setup video — script v2 (2026-12-01: "Send to Garmin Watch", session types, location line)
 
 Two cuts from one set of recordings:
 - **Long (16:9, ~2:15)** — YouTube tutorial + in-app help video.
@@ -16,7 +16,7 @@ All phone shots = iPhone simulator; all watch shots = Connect IQ simulator (Fore
 | 1 | 0:00–0:07 | Your Garmin tracks the run. Your iPhone coaches you through it. Here's how to get them working together — it takes about two minutes. | Watch and phone side by side, a run in progress, pace ticking over. Slow push-in. |
 | 2 | 0:07–0:22 | First, add the free Ai Run Coach app to your watch. On your iPhone, open Profile, then Connected Devices, and tap Get Watch App to download it from the Connect IQ Store. | Phone: Profile → "Connected Devices" → "Download from Connect IQ Store" card → zoom to "Get Watch App". |
 | 3 | 0:22–0:45 | Open the app on your watch and it'll show a six-digit code. Back on your phone, tap Pair Garmin Device, then Enter Code From Watch, and type it in. That's it — you only ever do this once. | Watch: pairing code screen ("You only need to do this once."). Phone: "Pair Garmin Device" → "Enter Code From Watch Instead" → "Enter watch code" → "Garmin watch linked". |
-| 4 | 0:45–1:05 | Now set up your run on the phone as you normally would — a distance, a target time, or a session from your training plan. Then tap Prepare for Watch. Your coach gets the session ready and sends it to your wrist. | Phone: run setup, pick 5 km + target time → zoom to "Prepare for Watch". Watch: switches from "Prepare on Phone" to the coached start screen. |
+| 4 | 0:45–1:05 | Now set up your run on the phone — a free run, a session like intervals or a tempo run, or one from your training plan. Then tap Send to Garmin Watch. The first time, allow location While Using the App, so your coach keeps talking with your phone locked. Your session goes straight to your wrist. | Phone: run setup (session type, 5 km + target time) → zoom to "Send to Garmin Watch". Watch: switches from "Prepare on Phone" to the coached start screen. |
 | 5 | 1:05–1:20 | Your phone now waits for the watch. Lock it and pop it in your pocket — your coach still talks to you through your headphones. | Phone: "Waiting for Watch" screen, bottom bar "Press START on your watch to begin". Screen dims to lock. |
 | 6 | 1:20–1:35 | On the watch, stand still outdoors until GPS locks, then press START. Your phone starts at exactly the same moment. | Watch: GPS "Searching" → ready → START press (button highlight). Phone: flips to live run, same elapsed time. |
 | 7 | 1:35–1:55 | Your watch shows pace, distance and heart rate on your wrist, and your coach uses that same data to guide you — when to ease off, when to push, how your splits are looking. | Watch run screen; phone live run with map. Caption pops for a coaching cue (text of the cue, no audio clash). |
@@ -34,7 +34,7 @@ Word count ≈ 300 → ~2:10 at a relaxed 140 wpm.
 |---|-----------|------|
 | 1 | Garmin on your wrist, a coach in your ear. Here's the setup. | Watch + phone, run in progress. |
 | 2 | Get Ai Run Coach from the Connect IQ Store, then pair your watch with the six-digit code — once, and you're done. | Store tile → watch code → phone "Garmin watch linked". |
-| 3 | Set up your run on your phone and tap Prepare for Watch. | Run setup → "Prepare for Watch". |
+| 3 | Set up your run on your phone and tap Send to Garmin Watch. | Run setup → "Send to Garmin Watch". |
 | 4 | Pocket the phone. Press START on the watch — both start together. | Phone "Press START on your watch to begin" → watch START → phone goes live. |
 | 5 | Your watch tracks every metre. Your coach talks you through it. | Watch run screen + coaching caption. |
 | 6 | Finish on the watch, and your full breakdown is waiting on your phone. | Run Summary. |

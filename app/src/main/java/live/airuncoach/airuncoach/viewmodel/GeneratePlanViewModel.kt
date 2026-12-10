@@ -11,6 +11,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import live.airuncoach.airuncoach.domain.model.Goal
 import live.airuncoach.airuncoach.domain.model.Injury
@@ -19,6 +20,10 @@ import live.airuncoach.airuncoach.domain.model.RegularSession
 import live.airuncoach.airuncoach.domain.model.User
 import live.airuncoach.airuncoach.network.ApiService
 import live.airuncoach.airuncoach.network.model.GeneratePlanRequest
+import live.airuncoach.airuncoach.network.model.PlanGoalMatchResponse
+import live.airuncoach.airuncoach.network.model.PlanGoalRequest
+import live.airuncoach.airuncoach.service.GarminWatchManager
+import live.airuncoach.airuncoach.service.SamsungWatchManager
 import live.airuncoach.airuncoach.network.model.InjuryRequest
 import live.airuncoach.airuncoach.network.model.RegularSessionRequest
 import live.airuncoach.airuncoach.network.model.UpdateUserRequest
@@ -140,18 +145,140 @@ class GeneratePlanViewModel @Inject constructor(
     val isPreEventPlan: StateFlow<Boolean> = _isPreEventPlan.asStateFlow()
 
     // "today" | "tomorrow" | "flexible"
-    private val _firstSessionStart = MutableStateFlow("today")
+    private val _firstSessionStart = MutableStateFlow("tomorrow") // server never schedules today unless chosen (2026-11-23)
     val firstSessionStart: StateFlow<String> = _firstSessionStart.asStateFlow()
 
     // Regular sessions the user does each week (e.g. Parkrun, running club)
     private val _regularSessions = MutableStateFlow<List<RegularSession>>(emptyList())
     val regularSessions: StateFlow<List<RegularSession>> = _regularSessions.asStateFlow()
 
+    // ── What the plan is for, when it isn't started from a goal ─────────────────
+    // The same choices as Create Goal (Marné, 2026-11-30: a "lose weight" runner could only pick
+    // a race). EVENT / DISTANCE_TIME use the distance grid; HEALTH_WELLBEING and CONSISTENCY are
+    // plans with no distance (server/plan-wellbeing.ts). The server saves the goal with the plan.
+    private val _goalKind = MutableStateFlow(GOAL_KIND_DISTANCE)
+    val goalKind: StateFlow<String> = _goalKind.asStateFlow()
+
+    private val _healthTarget = MutableStateFlow("")
+    val healthTarget: StateFlow<String> = _healthTarget.asStateFlow()
+    private val _customHealthGoal = MutableStateFlow("")
+    val customHealthGoal: StateFlow<String> = _customHealthGoal.asStateFlow()
+
+    private val _eventName = MutableStateFlow("")
+    val eventName: StateFlow<String> = _eventName.asStateFlow()
+    private val _eventLocation = MutableStateFlow("")
+    val eventLocation: StateFlow<String> = _eventLocation.asStateFlow()
+
+    /** Optional target date, yyyy-MM-dd. */
+    private val _planTargetDate = MutableStateFlow<String?>(null)
+    val planTargetDate: StateFlow<String?> = _planTargetDate.asStateFlow()
+
+    private var startingWeightKg: Double? = null
+    private var targetWeightKg: Double? = null
+
+    private val _injuryBodyPart = MutableStateFlow("")
+    val injuryBodyPart: StateFlow<String> = _injuryBodyPart.asStateFlow()
+    private val _injuryDate = MutableStateFlow("")
+    val injuryDate: StateFlow<String> = _injuryDate.asStateFlow()
+    private val _injurySeverity = MutableStateFlow("")
+    val injurySeverity: StateFlow<String> = _injurySeverity.asStateFlow()
+    private val _injuryNotes = MutableStateFlow("")
+    val injuryNotes: StateFlow<String> = _injuryNotes.asStateFlow()
+
+    /** A health or consistency plan: no distance, no target time. */
+    val isWellbeingPlan: Boolean get() = _goalType.value in WELLBEING_PLAN_TYPES
+
+    fun setGoalKind(kind: String) {
+        if (kind == _goalKind.value) return
+        _goalKind.value = kind
+        when (kind) {
+            GOAL_KIND_HEALTH -> applyGoalType(planTypeForHealthTarget(_healthTarget.value.ifBlank { _customHealthGoal.value }))
+            GOAL_KIND_CONSISTENCY -> applyGoalType("consistency")
+            else -> if (isWellbeingPlan) applyGoalType("5k")
+        }
+    }
+
+    fun setHealthTarget(target: String) {
+        _healthTarget.value = target
+        _customHealthGoal.value = ""
+        applyGoalType(planTypeForHealthTarget(target))
+    }
+
+    fun setCustomHealthGoal(text: String) {
+        _customHealthGoal.value = text
+        _healthTarget.value = ""
+        applyGoalType("general_fitness")
+    }
+
+    fun setEventName(v: String) { _eventName.value = v }
+    fun setEventLocation(v: String) { _eventLocation.value = v }
+    fun setWeights(startKg: Double?, targetKg: Double?) { startingWeightKg = startKg; targetWeightKg = targetKg }
+    fun setInjuryBodyPart(v: String) { _injuryBodyPart.value = v }
+    fun setInjuryDate(v: String) { _injuryDate.value = v }
+    fun setInjurySeverity(v: String) { _injurySeverity.value = v }
+    fun setInjuryNotes(v: String) { _injuryNotes.value = v }
+
+    fun setPlanTargetDate(isoDate: String?) {
+        if (isoDate == _planTargetDate.value) return
+        _planTargetDate.value = isoDate
+        refreshGoalMatch()
+    }
+
+    /** Weeks the chosen target date gives, when the plan should end on it (2–20 weeks). */
+    fun targetDateWeeks(): Int? = _goalMatch.value
+        ?.takeIf { it.goal == null && _planTargetDate.value != null }
+        ?.targetDateWeeks?.takeIf { it in 2..(_goalMatch.value?.maxRaceWeeks ?: 20) }
+
     // Linked goal (optional — pre-fills the form)
     private val _linkedGoal = MutableStateFlow<Goal?>(null)
     val linkedGoal: StateFlow<Goal?> = _linkedGoal.asStateFlow()
 
     // User injuries for AI to consider in plan design
+    /** Plan goal type of the goal the screen was opened from (its id is only sent for that type). */
+    private var prefilledGoalType: String? = null
+
+    /**
+     * The goal the server will build this plan for (server/plan-goal-match.ts): the runner's active
+     * goal of the same distance even when the plan isn't started from the goal. A race-dated goal
+     * sets the plan length ([PlanGoalMatchResponse.raceWeeks]) and the slider is replaced.
+     */
+    private val _goalMatch = MutableStateFlow<PlanGoalMatchResponse?>(null)
+    val goalMatch: StateFlow<PlanGoalMatchResponse?> = _goalMatch.asStateFlow()
+    private var goalMatchJob: Job? = null
+
+    fun refreshGoalMatch() {
+        val type = _goalType.value
+        val explicit = if (prefilledGoalType == type) _linkedGoal.value?.id else null
+        goalMatchJob?.cancel()
+        goalMatchJob = viewModelScope.launch {
+            val match = try {
+                apiService.getPlanGoalMatch(goalType = type, goalId = explicit, firstSessionStart = _firstSessionStart.value,
+                targetDate = _planTargetDate.value)
+            } catch (e: Exception) {
+                Log.w("GeneratePlanVM", "Goal match failed: ${e.message}")
+                return@launch
+            }
+            if (type != _goalType.value) return@launch
+            _goalMatch.value = match
+            (match.raceWeeks ?: targetDateWeeks())?.let { _durationWeeks.value = it }
+                ?: run { if (_durationWeeks.value > 20) _durationWeeks.value = 10 }
+            val secs = match.goal?.timeTargetSeconds
+            if (!isWellbeingPlan && !_hasTimeGoal.value && secs != null && secs > 0) {
+                _hasTimeGoal.value = true
+                _targetHours.value   = (secs / 3600).toString().padStart(2, '0')
+                _targetMinutes.value = ((secs % 3600) / 60).toString().padStart(2, '0')
+                _targetSeconds.value = (secs % 60).toString().padStart(2, '0')
+            }
+        }
+    }
+
+    /** A Garmin or Galaxy Watch app has reported in: the plan may use heart-rate zones. */
+    private fun hasHeartRateDevice(): Boolean =
+        context.getSharedPreferences("garmin_watch_prefs", Context.MODE_PRIVATE)
+            .getString(GarminWatchManager.PREF_WATCH_APP_VERSION, null) != null ||
+        context.getSharedPreferences(SamsungWatchManager.PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(SamsungWatchManager.PREF_WATCH_APP_VERSION, null) != null
+
     private val _injuries = MutableStateFlow<List<Injury>>(emptyList())
     val injuries: StateFlow<List<Injury>> = _injuries.asStateFlow()
 
@@ -164,6 +291,7 @@ class GeneratePlanViewModel @Inject constructor(
     init {
         loadFitnessLevelFromProfile()
         loadInjuriesFromProfile()
+        refreshGoalMatch()
     }
 
     /**
@@ -205,7 +333,16 @@ class GeneratePlanViewModel @Inject constructor(
 
     fun prefillFromGoal(goal: Goal) {
         _linkedGoal.value = goal
-        when (goal.distanceTarget) {
+        val wellbeingType = when (goal.type.uppercase()) {
+            GOAL_KIND_HEALTH -> planTypeForHealthTarget(goal.healthTarget)
+            GOAL_KIND_CONSISTENCY -> "consistency"
+            else -> null
+        }
+        if (wellbeingType != null) {
+            _goalKind.value = goal.type.uppercase()
+            _goalType.value = wellbeingType
+            goal.weeklyRunTarget?.takeIf { it in 1..7 }?.let { _daysPerWeek.value = it }
+        } else when (goal.distanceTarget) {
             "5K"           -> { _goalType.value = "5k";            _targetDistance.value = "5.0"  }
             "10K"          -> { _goalType.value = "10k";           _targetDistance.value = "10.0" }
             "Half Marathon"-> { _goalType.value = "half_marathon"; _targetDistance.value = "21.1" }
@@ -217,6 +354,8 @@ class GeneratePlanViewModel @Inject constructor(
                 if (km != null) _targetDistance.value = km.toString()
             }
         }
+        prefilledGoalType = _goalType.value
+        refreshGoalMatch()
         goal.timeTargetSeconds?.let { secs ->
             if (secs > 0) {
                 _hasTimeGoal.value = true
@@ -248,7 +387,19 @@ class GeneratePlanViewModel @Inject constructor(
         }
     }
 
-    fun setGoalType(type: String) { _goalType.value = type }
+    /** A distance tile: also sets its distance (the 10K tile used to leave it at 5 km). */
+    fun setGoalType(type: String) {
+        if (type == _goalType.value) return
+        standardDistanceKm(type)?.let { _targetDistance.value = it }
+        applyGoalType(type)
+    }
+
+    private fun applyGoalType(type: String) {
+        if (type == _goalType.value) return
+        _goalType.value = type
+        if (type in WELLBEING_PLAN_TYPES) _hasTimeGoal.value = false
+        refreshGoalMatch()
+    }
     fun setTargetDistance(dist: String) { _targetDistance.value = dist }
     fun setTargetHours(h: String) { _targetHours.value = h }
     fun setTargetMinutes(m: String) { _targetMinutes.value = m }
@@ -256,7 +407,11 @@ class GeneratePlanViewModel @Inject constructor(
     fun setHasTimeGoal(has: Boolean) { _hasTimeGoal.value = has }
     fun setDaysPerWeek(days: Int) { _daysPerWeek.value = days }
     fun setDurationWeeks(weeks: Int) { _durationWeeks.value = weeks }
-    fun setFirstSessionStart(value: String) { _firstSessionStart.value = value }
+    fun setFirstSessionStart(value: String) {
+        if (value == _firstSessionStart.value) return
+        _firstSessionStart.value = value
+        refreshGoalMatch()
+    }
     /** Records whether this is a pre-event sharpening block vs a build-up plan. */
     fun setIsPreEventPlan(value: Boolean) { _isPreEventPlan.value = value }
 
@@ -392,8 +547,16 @@ class GeneratePlanViewModel @Inject constructor(
     }
 
     fun generatePlan() {
-        val distKm = _targetDistance.value.toDoubleOrNull() ?: 5.0
-        val targetTimeSecs: Int? = if (_hasTimeGoal.value) {
+        // Same rule as Create Goal: an injury-recovery plan needs the injured area.
+        if (creatingGoal() && _goalType.value == "injury_comeback" && _healthTarget.value == "Injury Recovery" &&
+            _injuryBodyPart.value.isBlank()) {
+            _generateState.value = GeneratePlanState.Error("Please select or enter the injured body part")
+            return
+        }
+        val wellbeing = isWellbeingPlan
+        val distKm = if (wellbeing) 0.0 else standardDistanceKm(_goalType.value)?.toDoubleOrNull()
+            ?: _targetDistance.value.toDoubleOrNull() ?: 5.0
+        val targetTimeSecs: Int? = if (_hasTimeGoal.value && !wellbeing) {
             val hours = _targetHours.value.toIntOrNull() ?: 0
             val mins  = _targetMinutes.value.toIntOrNull() ?: 0
             val secs  = _targetSeconds.value.toIntOrNull() ?: 0
@@ -414,6 +577,18 @@ class GeneratePlanViewModel @Inject constructor(
                         notes = injury.notes,
                         injuryDate = injury.injuryDate  // ISO date — lets AI calculate weeks since injury for rehab staging
                     )
+                }.let { list ->
+                    // An injury-recovery goal set on this screen is an injury the plan must work around.
+                    val part = _injuryBodyPart.value.trim()
+                    if (creatingGoal() && _goalType.value == "injury_comeback" && part.isNotEmpty() &&
+                        list.none { it.bodyPart.equals(part, ignoreCase = true) }) {
+                        list + InjuryRequest(
+                            bodyPart = part.lowercase(),
+                            status = _injurySeverity.value.ifBlank { "recovering" }.lowercase(),
+                            notes = _injuryNotes.value.ifBlank { null },
+                            injuryDate = _injuryDate.value.ifBlank { null }
+                        )
+                    } else list
                 }
                 
                 val userSessionType = getUserSessionType()
@@ -421,11 +596,14 @@ class GeneratePlanViewModel @Inject constructor(
                     goalType = _goalType.value,
                     targetDistance = distKm,
                     targetTime = targetTimeSecs,
-                    targetDate = null,
+                    targetDate = _goalMatch.value?.takeIf { it.raceWeeks != null }?.goal?.targetDate,
+                    // A target date picked here sets the length on the server (via the goal it saves).
                     durationWeeks = _durationWeeks.value,
+                    planGoal = if (creatingGoal()) buildPlanGoal() else null,
                     experienceLevel = _experienceLevel.value,
                     daysPerWeek = _daysPerWeek.value,
-                    goalId = _linkedGoal.value?.id,
+                    goalId = _goalMatch.value?.goal?.id
+                        ?: _linkedGoal.value?.id?.takeIf { prefilledGoalType == _goalType.value },
                     firstSessionStart = _firstSessionStart.value,
                     isPreEventPlan = _isPreEventPlan.value,
                     regularSessions = _regularSessions.value.map { s ->
@@ -448,7 +626,8 @@ class GeneratePlanViewModel @Inject constructor(
                     // User's local timezone so the server assigns session dates correctly
                     userTimezone = java.util.TimeZone.getDefault().id,
                     // Activity type (run or walk) from user's default session type
-                    activityType = userSessionType
+                    activityType = userSessionType,
+                    hasHeartRateDevice = if (hasHeartRateDevice()) true else null
                 )
                 val response = apiService.generateTrainingPlan(request)
                 val planId = response.planId
@@ -492,6 +671,29 @@ class GeneratePlanViewModel @Inject constructor(
                 _generateState.value = GeneratePlanState.Error(e.message ?: "Failed to generate plan")
             }
         }
+    }
+
+    /** No goal behind this plan yet: the server saves one from this screen's answers. */
+    private fun creatingGoal(): Boolean = _linkedGoal.value == null && _goalMatch.value?.goal == null
+
+    private fun buildPlanGoal(): PlanGoalRequest {
+        val kind = _goalKind.value
+        val health = kind == GOAL_KIND_HEALTH
+        val injury = health && _goalType.value == "injury_comeback"
+        return PlanGoalRequest(
+            type = kind,
+            targetDate = _planTargetDate.value,
+            healthTarget = if (health) _healthTarget.value.ifBlank { _customHealthGoal.value.trim() }.ifBlank { null } else null,
+            startingWeightKg = if (_goalType.value == "lose_weight") startingWeightKg else null,
+            targetWeightKg = if (_goalType.value == "lose_weight") targetWeightKg else null,
+            weeklyRunTarget = if (kind == GOAL_KIND_CONSISTENCY) _daysPerWeek.value else null,
+            eventName = if (kind == GOAL_KIND_EVENT) _eventName.value.trim().ifBlank { null } else null,
+            eventLocation = if (kind == GOAL_KIND_EVENT) _eventLocation.value.trim().ifBlank { null } else null,
+            injuryBodyPart = if (injury) _injuryBodyPart.value.ifBlank { null } else null,
+            injuryDate = if (injury) _injuryDate.value.ifBlank { null } else null,
+            injurySeverity = if (injury) _injurySeverity.value.ifBlank { null } else null,
+            injuryNotes = if (injury) _injuryNotes.value.ifBlank { null } else null,
+        )
     }
 
     /**
@@ -632,4 +834,31 @@ class GeneratePlanViewModel @Inject constructor(
     fun resetPromoState() {
         _promoRedeemState.value = PromoRedeemState.Idle
     }
+}
+
+// ── Plan goal kinds (the Create Goal types) and plan types with no distance ─────
+const val GOAL_KIND_EVENT = "EVENT"
+const val GOAL_KIND_DISTANCE = "DISTANCE_TIME"
+const val GOAL_KIND_HEALTH = "HEALTH_WELLBEING"
+const val GOAL_KIND_CONSISTENCY = "CONSISTENCY"
+
+/** Plan goal types with no race distance (server/plan-wellbeing.ts WELLBEING_PLAN_TYPES). */
+val WELLBEING_PLAN_TYPES = setOf("lose_weight", "general_fitness", "build_endurance", "injury_comeback", "consistency")
+
+/** "Lose weight" → lose_weight …; the runner's own health goal → general_fitness (server planTypeForHealthTarget). */
+fun planTypeForHealthTarget(target: String?): String = when (target?.trim()?.lowercase()) {
+    "lose weight" -> "lose_weight"
+    "improve endurance" -> "build_endurance"
+    "injury recovery" -> "injury_comeback"
+    else -> "general_fitness"
+}
+
+/** Distance of the standard plan types, as the form's text value. */
+fun standardDistanceKm(type: String): String? = when (type) {
+    "5k" -> "5.0"
+    "10k" -> "10.0"
+    "half_marathon" -> "21.1"
+    "marathon" -> "42.2"
+    "ultra" -> "50.0"
+    else -> null
 }

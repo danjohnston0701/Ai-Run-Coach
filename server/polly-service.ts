@@ -9,9 +9,8 @@
 import { PollyClient, SynthesizeSpeechCommand } from "@aws-sdk/client-polly";
 import { trackPollyCost } from "./cost-tracking-service";
 
-// Regional availability of Neural voices (as of 2025):
-// All major neural voices (Brian, Amy, Stephen, Olivia, Sean, Niamh, Matthew, Joanna)
-// are available across: us-east-1, eu-west-1, ap-southeast-2
+// The voices in VOICES below are available in each accent's region: neural in us-east-1,
+// eu-west-1 and ap-southeast-2; Curtis (generative) in ap-southeast-2, not eu-west-1.
 //
 // We route each accent to its OPTIMAL region for LATENCY:
 //   eu-west-1      — British, Irish, Scottish (closest to UK)
@@ -27,8 +26,17 @@ const credentials = {
 /**
  * Map accent to optimal AWS region for Polly Neural TTS
  */
+/**
+ * The apps save the accent as shown ("New Zealand", "British"); older rows are lowercase.
+ * Every lookup goes through this, so "New Zealand" finds new_zealand. Before 2026-12-01 it
+ * didn't, and New Zealand coaches spoke with the British voice.
+ */
+export function normalizeAccent(accent: string | undefined): string {
+  return (accent || "british").trim().toLowerCase().replace(/[\s-]+/g, "_");
+}
+
 function getRegionForAccent(accent: string | undefined): string {
-  const normalizedAccent = (accent || "british").toLowerCase();
+  const normalizedAccent = normalizeAccent(accent);
   
   const regionMap: Record<string, string> = {
     // EU accents → eu-west-1 (Dublin)
@@ -42,6 +50,11 @@ function getRegionForAccent(accent: string | undefined): string {
     
     // US accent → us-east-1 (N. Virginia)
     american: process.env.AWS_REGION_AMERICAN || "us-east-1",
+
+    // Added 2026-12-01; each region tested with every voice it serves
+    indian: process.env.AWS_REGION_INDIAN || "ap-southeast-1",
+    singaporean: process.env.AWS_REGION_SINGAPOREAN || "ap-southeast-1",
+    south_african: process.env.AWS_REGION_SOUTH_AFRICAN || "eu-west-1",
   };
   
   return regionMap[normalizedAccent] || "us-east-1";
@@ -62,52 +75,79 @@ function getPollyClient(region: string): PollyClient {
   return pollyClients[region];
 }
 
+interface PollyVoice { id: string; engine: "neural" | "generative" }
+
+/** Coaching tones grouped by how they should sound (the apps' ten tones). */
+type ToneGroup = "lively" | "warm" | "measured" | "firm";
+const TONE_GROUPS: Record<string, ToneGroup> = {
+  energetic: "lively", motivational: "lively", playful: "lively",
+  friendly: "warm", zen: "warm",
+  instructive: "measured", analytical: "measured", factual: "measured",
+  tough_love: "firm", abrupt: "firm",
+};
+
+/** A gender's voices: `default`, overridden per tone group where Polly has more than one voice. */
+type ToneVoices = { default: PollyVoice } & Partial<Record<ToneGroup, PollyVoice>>;
+
+const n = (id: string): PollyVoice => ({ id, engine: "neural" });
+const g = (id: string): PollyVoice => ({ id, engine: "generative" });
+
 /**
- * Map coach accent and gender to Polly Neural voice ID
+ * Coach voices by accent, gender and tone (every voice tested in its accent's region,
+ * 2026-12-01). Prefer neural; generative only where Polly has no neural voice for the accent
+ * (it costs more). No `male` = female-only accent (the apps disable Male; the server maps it).
+ * - Australian male: Curtis; Russell for measured tones (Daniel, 2026-12-01). "Stephen", used
+ *   before, is American.
+ * - Irish, New Zealand, South African, Singaporean: Polly only has a female voice. "Sean",
+ *   used before for Irish male, doesn't exist (every cue fell back to OpenAI).
+ * - Scottish: no Scottish voice; uses the British ones.
+ * Unused for now: Kimberly, Salli (en-US neural), Nate, Kenneth, Tiffany (en-US generative).
  */
-export function mapAccentToPollyVoice(
-  accent: string | undefined,
-  gender: string | undefined
-): string {
-  const normalizedAccent = (accent || "british").toLowerCase();
-  const normalizedGender = (gender || "male").toLowerCase();
+const VOICES: Record<string, { male?: ToneVoices; female: ToneVoices }> = {
+  american: {
+    male:   { default: n("Matthew"), lively: n("Stephen"), measured: n("Gregory"), firm: n("Joey") },
+    female: { default: n("Joanna"),  lively: n("Ruth"), warm: n("Danielle"), firm: n("Kendra") },
+  },
+  british: {
+    male:   { default: n("Brian"), measured: n("Arthur") },
+    female: { default: n("Amy"),   warm: n("Emma"), measured: n("Emma") },
+  },
+  australian: {
+    male:   { default: g("Curtis"), measured: g("Russell") },
+    female: { default: n("Olivia") },
+  },
+  indian: {
+    male:   { default: g("Arjun") },
+    female: { default: n("Kajal"), lively: g("Kiara"), warm: g("Kiara") },
+  },
+  irish:         { female: { default: n("Niamh") } },
+  new_zealand:   { female: { default: n("Aria") } },
+  south_african: { female: { default: n("Ayanda") } },
+  singaporean:   { female: { default: n("Jasmine") } },
+};
+VOICES.scottish = VOICES.british;
 
-  const voiceMap: Record<string, Record<string, string>> = {
-    british: {
-      male: "Brian",      // en-GB Neural male
-      female: "Amy",      // en-GB Neural female
-    },
-    american: {
-      male: "Matthew",    // en-US Neural male
-      female: "Joanna",   // en-US Neural female
-    },
-    australian: {
-      male: "Stephen",    // en-AU Neural male (Russell is Standard-only, not Neural)
-      female: "Olivia",   // en-AU Neural female
-    },
-    irish: {
-      male: "Sean",       // en-IE Neural male
-      female: "Niamh",    // en-IE Neural female
-    },
-    scottish: {
-      male: "Brian",      // en-GB Neural male (Scottish accent uses British voices)
-      female: "Amy",      // en-GB Neural female (Scottish accent uses British voices)
-    },
-    new_zealand: {
-      male: "Aria",       // en-NZ — no male Neural voice exists, Aria is gender-neutral enough
-      female: "Aria",     // en-NZ Neural female
-    },
-  };
+export function normalizeTone(tone: string | undefined): string {
+  return (tone || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+}
 
-  const accentMap = voiceMap[normalizedAccent] || voiceMap.british;
-  return accentMap[normalizedGender] || accentMap.male;
+export function pollyVoiceFor(accent: string | undefined, gender: string | undefined, tone?: string): PollyVoice {
+  const accentVoices = VOICES[normalizeAccent(accent)] || VOICES.british;
+  const voices = (gender || "male").toLowerCase() === "female" ? accentVoices.female : (accentVoices.male ?? accentVoices.female);
+  const group = TONE_GROUPS[normalizeTone(tone)];
+  return (group && voices[group]) || voices.default;
+}
+
+/** Map coach accent, gender and tone to the Polly voice ID */
+export function mapAccentToPollyVoice(accent: string | undefined, gender: string | undefined, tone?: string): string {
+  return pollyVoiceFor(accent, gender, tone).id;
 }
 
 /**
  * Map accent to Polly language code
  */
 function mapAccentToLanguageCode(accent: string | undefined): string {
-  const normalizedAccent = (accent || "british").toLowerCase();
+  const normalizedAccent = normalizeAccent(accent);
 
   const languageMap: Record<string, string> = {
     british: "en-GB",
@@ -116,6 +156,9 @@ function mapAccentToLanguageCode(accent: string | undefined): string {
     irish: "en-IE",
     scottish: "en-GB",  // Scottish accent uses British English language code
     new_zealand: "en-NZ",
+    indian: "en-IN",
+    south_african: "en-ZA",
+    singaporean: "en-SG",
   };
 
   return languageMap[normalizedAccent] || "en-GB";
@@ -217,7 +260,8 @@ export async function synthesizeSpeech(
   text: string,
   accent?: string,
   gender?: string,
-  tone?: string
+  tone?: string,       // TTS instructions text (unused by Polly)
+  coachTone?: string,  // the coach's tone: picks the voice within the accent (VOICES)
 ): Promise<Buffer> {
   if (!text || text.trim().length === 0) {
     throw new Error("Text content is required for TTS synthesis");
@@ -227,7 +271,8 @@ export async function synthesizeSpeech(
   // that cause unnatural pauses in Polly neural voices
   let enhancedText = sanitizeForTTS(text);
 
-  const voiceId = mapAccentToPollyVoice(accent, gender);
+  const voice = pollyVoiceFor(accent, gender, coachTone);
+  const voiceId = voice.id;
   const languageCode = mapAccentToLanguageCode(accent);
   const region = getRegionForAccent(accent);
   const pollyClient = getPollyClient(region);
@@ -240,7 +285,7 @@ export async function synthesizeSpeech(
       TextType: "ssml",
       OutputFormat: "mp3",
       VoiceId: voiceId,
-      Engine: "neural", // Use Neural engine for high quality
+      Engine: voice.engine, // neural, or generative where Polly has no neural voice for the accent
       LanguageCode: languageCode,
     });
 
@@ -287,7 +332,7 @@ export async function synthesizeSpeech(
       text: text.substring(0, 100),
       accent,
       gender,
-      voiceId: mapAccentToPollyVoice(accent, gender),
+      voiceId: mapAccentToPollyVoice(accent, gender, coachTone),
       error: error.message || error,
     });
     throw new Error(`Failed to synthesize speech with Polly: ${error.message}`);
@@ -345,17 +390,7 @@ export function getAvailableVoices(accent: string): {
   male: string;
   female: string;
 } {
-  const voiceMap: Record<string, Record<string, string>> = {
-    british: { male: "Brian", female: "Amy" },
-    american: { male: "Matthew", female: "Joanna" },
-    australian: { male: "Stephen", female: "Olivia" },
-    irish: { male: "Sean", female: "Niamh" },
-    scottish: { male: "Brian", female: "Amy" },
-    indian: { male: "Kajal", female: "Kajal" },
-    new_zealand: { male: "Aria", female: "Aria" },
-  };
-
-  return voiceMap[accent.toLowerCase()] || voiceMap.british;
+  return { male: pollyVoiceFor(accent, "male").id, female: pollyVoiceFor(accent, "female").id };
 }
 
 /**

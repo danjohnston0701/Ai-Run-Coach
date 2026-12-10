@@ -1,4 +1,5 @@
-# Scene 8 (phone): the saved run's Run Insights — tabs, splits, charts, then the coach's AI review.
+# Scene 8 (phone): the saved run's Run Insights — Summary (map, km split bars, splits), Graphs,
+# then the coach's AI review, then the effort trace + pulse cards under it (2026-12-01 re-film).
 appId: live.airuncoach.Ai-Run-Coach
 ---
 - runFlow: pause.yaml
@@ -18,9 +19,6 @@ appId: live.airuncoach.Ai-Run-Coach
 - scroll
 - runFlow: pause.yaml
 - runFlow: pause.yaml
-- scroll
-- runFlow: pause.yaml
-- runFlow: pause.yaml
 - tapOn: "AI Insights"
 - runFlow: pause.yaml
 - scrollUntilVisible:
@@ -30,7 +28,16 @@ appId: live.airuncoach.Ai-Run-Coach
 - tapOn: "Generate AI Insights"
 - extendedWaitUntil:
     notVisible: "Generate AI Insights"
-    timeout: 60000
+    timeout: 90000
 - runFlow: pause.yaml
+- runFlow: pause.yaml
+- runFlow: pause.yaml
+- scroll
+- runFlow: pause.yaml
+- runFlow: pause.yaml
+- scroll
+- runFlow: pause.yaml
+- runFlow: pause.yaml
+- scroll
 - runFlow: pause.yaml
 - runFlow: pause.yaml

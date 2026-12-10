@@ -24,8 +24,84 @@ class ConnectedDevicesViewModel @Inject constructor(
     private val garminAuthManager: GarminAuthManager,
     private val apiService: ApiService,
     private val runRepository: live.airuncoach.airuncoach.data.repository.RunRepository,
-    private val sessionManager: live.airuncoach.airuncoach.data.SessionManager
+    private val sessionManager: live.airuncoach.airuncoach.data.SessionManager,
+    private val healthRunImporter: live.airuncoach.airuncoach.data.HealthRunImporter,
 ) : ViewModel() {
+
+    // ── Import runs from Health Connect (replaces the Strava import, 2026-12-10) ──
+    // One-off: the runner taps Import, grants Health Connect access once, and the last 90 days of
+    // runs and walks recorded by other apps are sent to POST /api/runs/import-health in batches.
+    // Tapping again imports anything new (the server skips what it already has).
+
+    sealed interface HealthImportState {
+        data object Idle : HealthImportState
+        data object Unavailable : HealthImportState          // no Health Connect on this phone
+        data object NeedsUpdate : HealthImportState          // Health Connect must be installed/updated
+        data object Reading : HealthImportState
+        data class Uploading(val done: Int, val total: Int) : HealthImportState
+        data class Done(val imported: Int, val alreadyHad: Int) : HealthImportState
+        data class Failed(val message: String) : HealthImportState
+    }
+
+    private val _healthImport = MutableStateFlow<HealthImportState>(
+        when {
+            healthRunImporter.isAvailable() -> HealthImportState.Idle
+            healthRunImporter.needsProviderUpdate() -> HealthImportState.NeedsUpdate
+            else -> HealthImportState.Unavailable
+        }
+    )
+    val healthImport: StateFlow<HealthImportState> = _healthImport
+
+    val healthPermissionContract = androidx.health.connect.client.PermissionController.createRequestPermissionResultContract()
+
+    suspend fun healthPermissionsToRequest(): Set<String> = healthRunImporter.permissionsToRequest()
+
+    suspend fun hasHealthPermissions(): Boolean = healthRunImporter.hasRequiredPermissions()
+
+    /** Read Health Connect and upload. Call once permissions are granted. */
+    fun importHealthRuns() {
+        if (_healthImport.value is HealthImportState.Reading || _healthImport.value is HealthImportState.Uploading) return
+        viewModelScope.launch {
+            try {
+                if (!healthRunImporter.hasRequiredPermissions()) {
+                    _healthImport.value = HealthImportState.Failed("Allow Ai Run Coach to read exercise and distance in Health Connect, then try again.")
+                    return@launch
+                }
+                _healthImport.value = HealthImportState.Reading
+                val workouts = healthRunImporter.readWorkouts()
+                var imported = 0
+                var alreadyHad = 0
+                val batches = workouts.chunked(10)
+                for ((i, batch) in batches.withIndex()) {
+                    _healthImport.value = HealthImportState.Uploading(i * 10, workouts.size)
+                    val response = apiService.importHealthRuns(live.airuncoach.airuncoach.network.HealthImportRequest(workouts = batch))
+                    if (!response.success) {
+                        _healthImport.value = HealthImportState.Failed(response.error ?: "Import failed. Please try again.")
+                        return@launch
+                    }
+                    imported += response.imported
+                    alreadyHad += response.duplicates
+                }
+                if (imported > 0) {
+                    sessionManager.getUserId()?.takeIf { it.isNotBlank() }?.let { runRepository.invalidateRunsForUser(it) }
+                }
+                _healthImport.value = HealthImportState.Done(imported, alreadyHad)
+            } catch (e: retrofit2.HttpException) {
+                val body = try { e.response()?.errorBody()?.string() } catch (_: Exception) { null }
+                val msg = body?.let { Regex("\"error\"\\s*:\\s*\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+                _healthImport.value = HealthImportState.Failed(msg ?: "Import failed (${e.code()}). Please try again.")
+            } catch (e: Exception) {
+                Log.e(TAG, "Health Connect import failed", e)
+                _healthImport.value = HealthImportState.Failed("Import failed: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun clearHealthImportResult() {
+        if (_healthImport.value is HealthImportState.Done || _healthImport.value is HealthImportState.Failed) {
+            _healthImport.value = HealthImportState.Idle
+        }
+    }
 
     // ── Garmin ────────────────────────────────────────────────────────────────
 

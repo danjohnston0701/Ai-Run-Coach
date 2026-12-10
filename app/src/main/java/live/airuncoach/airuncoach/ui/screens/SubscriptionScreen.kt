@@ -1281,7 +1281,7 @@ private fun UsageRowsContainer(
                 unit = "routes",
                 accentColor = Colors.primary,
                 isUnlimited = !isFreeTrial && usage.routesGeneratedLimit == -1,
-                isLocked = isFreeTrial,   // Always locked on free trial
+                isLocked = isFreeTrial && (isTrialExpired || routesLimit == 0),
                 lockedLabel = "Paid plans only"
             )
             HorizontalDivider(color = Colors.border, thickness = 1.dp)
@@ -1293,7 +1293,7 @@ private fun UsageRowsContainer(
                 unit = "plans",
                 accentColor = Color(0xFFA78BFA),
                 isUnlimited = !isFreeTrial && usage.trainingPlansLimit == -1,
-                isLocked = isFreeTrial,   // Always locked on free trial
+                isLocked = isFreeTrial && (isTrialExpired || plansLimit == 0),
                 lockedLabel = "Paid plans only"
             )
         }
@@ -1578,8 +1578,11 @@ data class PlanData(
             features = listOf(
                 PlanFeature("50km of AI Coaching per month during trial", true),
                 PlanFeature("15 AI Session Summaries per month during trial", true),
-                PlanFeature("No AI Route Generation", false),
-                PlanFeature("No AI Training Plans", false),
+                // Mirrors TIER_LIMITS.free (server/tier-limits.ts); these three count across
+                // the whole trial, not per month.
+                PlanFeature("1 AI Training Plan, first 4 sessions unlocked", true),
+                PlanFeature("5 AI Route Generations during trial", true),
+                PlanFeature("4 one-off AI Sessions during trial", true),
                 PlanFeature("Never auto-charged — it simply ends, you choose whether to upgrade", true)
             )
         )

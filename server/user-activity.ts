@@ -90,6 +90,9 @@ const RULES: Rule[] = [
   // Account
   { method: "POST", path: "/api/auth/register", action: "New user registration" },
   { method: "POST", path: "/api/auth/login", action: "User logged in" },
+  // Teams (routes-teams.ts)
+  { method: "POST", path: "/api/teams/join", action: "Joined a team" },
+  { method: "POST", path: "/api/teams/:teamId/leave", action: "Left a team" },
   { method: "POST", path: "/api/auth/forgot-password", action: "Reset password request" },
   { method: "POST", path: "/api/auth/reset-password", action: "Reset password" },
   { method: "POST", path: "/api/auth/change-password", action: "Changed password" },
@@ -107,7 +110,9 @@ const RULES: Rule[] = [
   // AI plans
   // A background job (async: true) is logged as "Generated AI plan" when it finishes (routes.ts).
   { method: "POST", path: "/api/training-plans/generate", action: (req) => (req.body?.async === true ? "Started AI plan" : "Generated AI plan") },
+  { method: "POST", path: "/api/single-sessions", action: "Generated one-off AI session" },
   { method: "PUT", path: "/api/training-plans/:planId/regenerate", action: "Regenerated AI plan" },
+  { method: "PUT", path: "/api/training-plans/:planId/reschedule-sessions", action: "Rescheduled plan sessions" },
   { method: "POST", path: "/api/training-plans/:planId/next-block", action: "Generated next AI plan block" },
   { method: "POST", path: "/api/training-plans/:planId/adapt", action: "Adapted AI plan" },
   { method: "POST", path: "/api/training-plans/:planId/reassess", action: "Reassessed AI plan" },
@@ -177,6 +182,7 @@ const RULES: Rule[] = [
   { method: "POST", path: "/api/strava/auth/authorize", action: "Connected Strava" },
   { method: "POST", path: "/api/strava/disconnect", action: "Disconnected Strava" },
   { method: "POST", path: "/api/strava/import-history", action: "Imported Strava history" },
+  { method: "POST", path: "/api/runs/import-health", action: "Imported run history (Health or Strava archive)" },
 ];
 
 const COMPILED = RULES.map((r) => ({
@@ -259,6 +265,14 @@ export const CLIENT_ACTIONS = new Set([
   "Generated share video",
   "Watch app no answer after prompt",
   "Watch app answered late after prompt",
+  "Watch app crash breadcrumb",
+  // iOS (2026-11-28): the run screen's location gate (Always + Precise) blocked a session,
+  // and the watch started while the phone was still behind it (Carsell, 26 Nov).
+  "Run location gate shown",
+  "Watch started before phone was ready",
+  // iOS: "Send to Watch" without Always + Precise location shows the set-up guide first.
+  "Watch location guide shown",
+  "Watch location guide completed",
 ]);
 
 export function registerUserActivityRoutes(app: Express) {

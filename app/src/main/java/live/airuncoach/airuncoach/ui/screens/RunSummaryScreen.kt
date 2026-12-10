@@ -3,6 +3,9 @@
 package live.airuncoach.airuncoach.ui.screens
 
 
+import live.airuncoach.airuncoach.domain.model.HeartRateZones
+import live.airuncoach.airuncoach.ui.components.SessionBreakdownCard
+import live.airuncoach.airuncoach.ui.components.hasReps
 import live.airuncoach.airuncoach.ui.components.FREE_TRIAL_DAYS
 import live.airuncoach.airuncoach.ui.components.WatchOnlyRunNotice
 import live.airuncoach.airuncoach.domain.model.isWatchOnlySession
@@ -1490,8 +1493,26 @@ internal fun AiInsightsTabContent(
             }
         }
 
-        // Pace Consistency — moved here from Summary tab so it sits alongside the AI analysis
-        item { PaceConsistencyCard(run = run) }
+        // Pace Consistency — moved here from Summary tab so it sits alongside the AI analysis.
+        // A session with reps is judged rep against rep and recovery against recovery; another
+        // variable-pace type (fartlek with no reps recorded…) isn't scored on km splits at all.
+        // A session with reps gets the Round 1 summary under the AI analysis (Daniel, 2026-11-22):
+        // rep lab (with the rep / recovery consistency), effort trace, pulse.
+        val runPhases = run.sessionPhases
+        if (runPhases.hasReps()) {
+            item { live.airuncoach.airuncoach.ui.components.RepLabCard(runPhases!!, run.routePoints, run.startTime) }
+        } else {
+            item {
+                when {
+                    run.workoutType?.lowercase() in live.airuncoach.airuncoach.ui.components.VARIABLE_PACE_TYPES -> Unit
+                    else -> PaceConsistencyCard(run = run)
+                }
+            }
+        }
+        // Effort trace and pulse on every run (Daniel, 2026-11-23); each hides itself without
+        // enough GPS / heart-rate data. Reps are shaded on the trace only when there are any.
+        item { live.airuncoach.airuncoach.ui.components.EffortTraceCard(run.routePoints, run.startTime, runPhases) }
+        item { live.airuncoach.airuncoach.ui.components.PulseCard(run.routePoints, run.heartRate.takeIf { it > 0 }, run.routePoints.mapNotNull { it.heartRate }.filter { it in 40..230 }.maxOrNull()) }
 
         // AI Coaching During Run — standalone section, always visible regardless of analysis state
         if (coachingNotes.isNotEmpty()) {
@@ -1592,19 +1613,32 @@ internal fun SummaryTabContent(
             MainStatsGridFlagship(run = run, lastRunForDelta = lastRunForDelta)
         }
 
-        item {
-            if (run.kmSplits.isNotEmpty()) {
-                KmSplitsCardFlagship(run.kmSplits)
+        // Phased session (reps): the session breakdown first, then the km splits as usual
+        // (Daniel, 2026-11-22: show both, intervals on top).
+        val phases = run.sessionPhases
+        if (phases.hasReps()) {
+            item {
+                SessionBreakdownCard(
+                    title = live.airuncoach.airuncoach.utils.RunNaming.planWorkoutName(run.workoutType) ?: "Session breakdown",
+                    phases = phases!!,
+                )
             }
         }
-
-        item { SplitAnalysisCard(run = run) }
-
-        // Km Splits Visual Bar Chart
-        item {
-            if (run.kmSplits.size >= 2) {
-                KmSplitsVisualChart(kmSplits = run.kmSplits)
+        if (true) { // km splits for every run, phased or not
+            // New split bars first, above the original splits table (Daniel, 2026-11-23).
+            item {
+                if (run.kmSplits.size >= 2) {
+                    live.airuncoach.airuncoach.ui.components.KmSplitBarsCard(run.kmSplits, run.distance / 1000.0, run.routePoints)
+                }
             }
+
+            item {
+                if (run.kmSplits.isNotEmpty()) {
+                    KmSplitsCardFlagship(run.kmSplits)
+                }
+            }
+
+            item { SplitAnalysisCard(run = run) }
         }
 
         // Effort Score / Training Load
@@ -5704,10 +5738,10 @@ private fun HeartRateZonesCardFlagship(heartRateData: List<Int>?) {
                 }
 
                 val maxHr = (hr.maxOrNull() ?: 185).coerceAtLeast(185)
-                val z2 = 0.60 * maxHr
-                val z3 = 0.70 * maxHr
-                val z4 = 0.80 * maxHr
-                val z5 = 0.90 * maxHr
+                val z2 = HeartRateZones.ZONE_BOUNDS[1] * maxHr
+                val z3 = HeartRateZones.ZONE_BOUNDS[2] * maxHr
+                val z4 = HeartRateZones.ZONE_BOUNDS[3] * maxHr
+                val z5 = HeartRateZones.ZONE_BOUNDS[4] * maxHr
 
                 fun pct(range: IntRange): Int {
                     val count = hr.count { it in range }
@@ -6479,7 +6513,7 @@ private fun buildHRPaceData(
         return pace to avgHr.roundToInt()
     }
 
-    val zThresholds = listOf(0.50, 0.60, 0.70, 0.80, 0.90, 1.0).map { (it * maxHr).toInt() }
+    val zThresholds = listOf(HeartRateZones.ZONE_BOUNDS[0], HeartRateZones.ZONE_BOUNDS[1], HeartRateZones.ZONE_BOUNDS[2], HeartRateZones.ZONE_BOUNDS[3], HeartRateZones.ZONE_BOUNDS[4], 1.0).map { (it * maxHr).toInt() }
 
     fun hrZone(hr: Int): Int = when {
         hr < zThresholds[1] -> 1
@@ -6548,10 +6582,10 @@ private fun HRPaceScatterCard(run: RunSession, userAge: Int?) {
     }
 
     // Zone HR thresholds for bands (% of maxHr)
-    val z2 = (0.60 * maxHr).toInt()
-    val z3 = (0.70 * maxHr).toInt()
-    val z4 = (0.80 * maxHr).toInt()
-    val z5 = (0.90 * maxHr).toInt()
+    val z2 = (HeartRateZones.ZONE_BOUNDS[1] * maxHr).toInt()
+    val z3 = (HeartRateZones.ZONE_BOUNDS[2] * maxHr).toInt()
+    val z4 = (HeartRateZones.ZONE_BOUNDS[3] * maxHr).toInt()
+    val z5 = (HeartRateZones.ZONE_BOUNDS[4] * maxHr).toInt()
 
     val trendLine = remember(points) {
         linearRegressionLine(points, minPace, maxPace)
@@ -6773,8 +6807,8 @@ private fun HeartRateZonesVisualCard(heartRateData: List<Int>?, run: RunSession?
         // so that a Zone-2 run (peak ~145 bpm) doesn't compress all zone thresholds downward.
         val userMaxHr = tanakaMaxHr(userAge)
         maxHr = run.heartRateData?.filter { it > 0 }?.maxOrNull()?.coerceAtLeast(userMaxHr) ?: userMaxHr
-        val z2 = (0.60 * maxHr).toInt(); val z3 = (0.70 * maxHr).toInt()
-        val z4 = (0.80 * maxHr).toInt(); val z5 = (0.90 * maxHr).toInt()
+        val z2 = (HeartRateZones.ZONE_BOUNDS[1] * maxHr).toInt(); val z3 = (HeartRateZones.ZONE_BOUNDS[2] * maxHr).toInt()
+        val z4 = (HeartRateZones.ZONE_BOUNDS[3] * maxHr).toInt(); val z5 = (HeartRateZones.ZONE_BOUNDS[4] * maxHr).toInt()
         zones = listOf(
             ZoneInfo("Zone 5","Maximum",  Color(0xFFE53935), z5..maxHr,   ((t5*100)/total).toInt(), t5),
             ZoneInfo("Zone 4","Threshold",Color(0xFFFF9800), z4 until z5, ((t4*100)/total).toInt(), t4),
@@ -6789,8 +6823,8 @@ private fun HeartRateZonesVisualCard(heartRateData: List<Int>?, run: RunSession?
         if (hr.isEmpty()) return
         val userMaxHr = tanakaMaxHr(userAge)
         maxHr = (hr.maxOrNull() ?: userMaxHr).coerceAtLeast(userMaxHr)
-        val z2 = (0.60 * maxHr).toInt(); val z3 = (0.70 * maxHr).toInt()
-        val z4 = (0.80 * maxHr).toInt(); val z5 = (0.90 * maxHr).toInt()
+        val z2 = (HeartRateZones.ZONE_BOUNDS[1] * maxHr).toInt(); val z3 = (HeartRateZones.ZONE_BOUNDS[2] * maxHr).toInt()
+        val z4 = (HeartRateZones.ZONE_BOUNDS[3] * maxHr).toInt(); val z5 = (HeartRateZones.ZONE_BOUNDS[4] * maxHr).toInt()
         val total = hr.size
         zones = listOf(
             Triple("Zone 5","Maximum",  Color(0xFFE53935)) to (z5..maxHr),
@@ -6998,10 +7032,10 @@ private fun RunMetricRingsRow(run: RunSession, userAge: Int? = null, userHeightC
     // Compute zone boundaries from user's Tanaka max HR
     val hrZoneThresholds = remember(maxHr) {
         listOf(
-            (maxHr * 0.60).toInt(),   // Z1 upper (< 60%)
-            (maxHr * 0.70).toInt(),   // Z2 upper (60-70%)
-            (maxHr * 0.80).toInt(),   // Z3 upper (70-80%)
-            (maxHr * 0.90).toInt(),   // Z4 upper (80-90%)
+            (maxHr * HeartRateZones.ZONE_BOUNDS[1]).toInt(),   // Z1 upper
+            (maxHr * HeartRateZones.ZONE_BOUNDS[2]).toInt(),   // Z2 upper
+            (maxHr * HeartRateZones.ZONE_BOUNDS[3]).toInt(),   // Z3 upper
+            (maxHr * HeartRateZones.ZONE_BOUNDS[4]).toInt(),   // Z4 upper
             maxHr                     // Z5 upper (90-100%)
         )
     }
@@ -7315,10 +7349,10 @@ private fun IntensityDistributionCard(run: RunSession) {
     data class IntensityZone(val name: String, val color: Color, val percent: Float)
 
     val zones = remember(hr, maxHr) {
-        val easy = hr.count { it < (0.70 * maxHr) }
-        val moderate = hr.count { it in (0.70 * maxHr).toInt() until (0.80 * maxHr).toInt() }
-        val hard = hr.count { it in (0.80 * maxHr).toInt() until (0.90 * maxHr).toInt() }
-        val maximal = hr.count { it >= (0.90 * maxHr) }
+        val easy = hr.count { it < (HeartRateZones.ZONE_BOUNDS[2] * maxHr) }
+        val moderate = hr.count { it in (HeartRateZones.ZONE_BOUNDS[2] * maxHr).toInt() until (HeartRateZones.ZONE_BOUNDS[3] * maxHr).toInt() }
+        val hard = hr.count { it in (HeartRateZones.ZONE_BOUNDS[3] * maxHr).toInt() until (HeartRateZones.ZONE_BOUNDS[4] * maxHr).toInt() }
+        val maximal = hr.count { it >= (HeartRateZones.ZONE_BOUNDS[4] * maxHr) }
         val total = hr.size.toFloat()
 
         listOf(

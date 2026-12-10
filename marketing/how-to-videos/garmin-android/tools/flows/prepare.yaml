@@ -1,4 +1,4 @@
-# Scene 4 (phone): dashboard → Run Without Route → Prepare for Watch → Waiting for Watch.
+# Scene 4 (phone): dashboard → Run Without Route → Send to Garmin Watch → Waiting for Watch.
 # The 26:40 target is preset in the app's user_prefs (see RECORDING.md).
 appId: live.airuncoach.airuncoach
 ---
@@ -7,7 +7,7 @@ appId: live.airuncoach.airuncoach
 - tapOn: "RUN WITHOUT ROUTE"
 - runFlow: pause.yaml
 - runFlow: pause.yaml
-- tapOn: "Prepare for Watch"
+- tapOn: "Send to Garmin Watch"
 - runFlow: pause.yaml
 - extendedWaitUntil:
     visible: "Waiting for Watch"

@@ -23,6 +23,14 @@ const RunVideoShare = lazy(() => import("@/pages/RunVideoShare"));
 const AdminHub = lazy(() => import("@/pages/AdminHub"));
 const AdminAIConfig = lazy(() => import("@/pages/AdminAIConfig"));
 const AdminCostDashboard = lazy(() => import("@/pages/AdminCostDashboard"));
+const AdminDevUpdates = lazy(() => import("@/pages/AdminDevUpdates"));
+const AdminSendPush = lazy(() => import("@/pages/AdminSendPush"));
+const JoinTeam = lazy(() => import("@/pages/JoinTeam"));
+const ImportStrava = lazy(() => import("@/pages/ImportStrava"));
+const MyTeams = lazy(() => import("@/pages/MyTeams"));
+const Coach = lazy(() => import("@/pages/Coach"));
+const CoachPlayer = lazy(() => import("@/pages/CoachPlayer"));
+const CoachRun = lazy(() => import("@/pages/CoachRun"));
 
 // Signed-in app
 const Dashboard = lazy(() => import("@/pages/app/Dashboard"));
@@ -93,6 +101,16 @@ function Router() {
         <Route path="/admin" component={AdminHub} />
         <Route path="/admin/ai-config" component={AdminAIConfig} />
         <Route path="/admin/costs" component={AdminCostDashboard} />
+        <Route path="/admin/dev-updates" component={AdminDevUpdates} />
+        <Route path="/admin/push" component={AdminSendPush} />
+
+        {/* Teams and the coach console, and the Strava archive import (they manage their own sign-in) */}
+        <Route path="/join/:code" component={JoinTeam} />
+        <Route path="/import/strava" component={ImportStrava} />
+        <Route path="/teams" component={MyTeams} />
+        <Route path="/coach" component={Coach} />
+        <Route path="/coach/:teamId/players/:userId" component={CoachPlayer} />
+        <Route path="/coach/:teamId/runs/:runId" component={CoachRun} />
 
         {/* Signed in */}
         <Route path="/dashboard">{() => <Private component={Dashboard} />}</Route>
@@ -117,6 +135,9 @@ function Router() {
         <Route path="/setup">{() => <Redirect to="/settings" />}</Route>
         <Route path="/notifications/manage">{() => <Redirect to="/settings?tab=notifications" />}</Route>
         <Route path="/events">{() => <Redirect to="/routes" />}</Route>
+        <Route path="/event/:id">{() => <Redirect to="/routes" />}</Route>
+        <Route path="/route-preview">{() => <Redirect to="/routes" />}</Route>
+        <Route path="/friend/:friendId">{() => <Redirect to="/friends" />}</Route>
         <Route path="/run">{() => <Redirect to="/dashboard" />}</Route>
 
         <Route component={NotFound} />

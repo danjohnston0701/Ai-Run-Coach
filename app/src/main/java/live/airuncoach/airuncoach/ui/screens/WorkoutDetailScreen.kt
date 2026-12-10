@@ -1,5 +1,8 @@
 package live.airuncoach.airuncoach.ui.screens
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import live.airuncoach.airuncoach.util.SINGLE_SESSION_GOAL_TYPE
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
@@ -68,8 +71,25 @@ fun WorkoutDetailScreen(
     onNavigateBack: () -> Unit,
     onStartWorkout: (WorkoutDetails) -> Unit,
     onMarkComplete: (WorkoutDetails) -> Unit,
-    onSkipWorkout: (WorkoutDetails) -> Unit = {}
+    onSkipWorkout: (WorkoutDetails) -> Unit = {},
+    onNavigateToSubscription: () -> Unit = {}
 ) {
+    // Past a free-trial plan's free sessions (server/plan-trial-cap.ts). The plan screen and the
+    // dashboard never open one, but a link from elsewhere could: say so instead of letting the
+    // runner prepare a session the server will refuse.
+    if (workout.locked) {
+        Column(
+            modifier = Modifier.fillMaxSize().background(Colors.backgroundRoot).padding(Spacing.lg),
+            verticalArrangement = Arrangement.Center
+        ) {
+            live.airuncoach.airuncoach.ui.components.LockedTodayCard(onUpgrade = onNavigateToSubscription)
+            Spacer(modifier = Modifier.height(Spacing.md))
+            TextButton(onClick = onNavigateBack, modifier = Modifier.fillMaxWidth()) {
+                Text("Back", color = Colors.textSecondary)
+            }
+        }
+        return
+    }
     val context = LocalContext.current
     val color = workoutTypeColor(workout.workoutType)
     val runSessionViewModel: RunSessionViewModel = hiltViewModel()
@@ -83,6 +103,25 @@ fun WorkoutDetailScreen(
         ?: 190  // Tanaka fallback for unknown age
     // Drive watch send state from ViewModel (supports async prepare-coaching flow)
     val watchSendState by runSessionViewModel.watchSendState.collectAsState()
+    // "You have a plan session today" prompt state (one-off AI sessions only)
+    val detailScope = rememberCoroutineScope()
+    var planSessionClash by remember { mutableStateOf<live.airuncoach.airuncoach.network.model.OpenPlanSessionTodayResponse?>(null) }
+    var pendingPlanSessionAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var isCheckingPlanSession by remember { mutableStateOf(false) }
+    planSessionClash?.workout?.let { planWorkout ->
+        live.airuncoach.airuncoach.ui.components.PlanSessionChoiceDialog(
+            planSession = planWorkout,
+            planGoalType = planSessionClash?.goalType,
+            onChoice = { choice ->
+                WorkoutHolder.planSessionChoice = choice
+                val action = pendingPlanSessionAction
+                planSessionClash = null
+                pendingPlanSessionAction = null
+                action?.invoke()
+            },
+            onDismiss = { planSessionClash = null; pendingPlanSessionAction = null },
+        )
+    }
     LaunchedEffect(Unit) { runSessionViewModel.resetWatchSendState() }
 
     // ── Live Tracking observer invites (same picker as the free-run setup screen) ──
@@ -300,6 +339,9 @@ fun WorkoutDetailScreen(
 
             Spacer(modifier = Modifier.height(Spacing.lg))
 
+            // HR zones only when the server gave this session one: a runner with no heart-rate
+            // source gets effort targets only (server/hr-source.ts, 2026-11-23).
+            val hasHeartRateZones = workout.hrZoneNumber != null || workout.hrZoneMinBpm != null
             // ── Key stats ─────────────────────────────────────────────────────
             if (workout.workoutType != "rest") {
                 // Top row: Distance + Intensity (50/50)
@@ -320,7 +362,12 @@ fun WorkoutDetailScreen(
                         val zoneLabel = if (isIntervalType && baseZone != peakZone)
                             "Z$baseZone → Z$peakZone" else "Zone $peakZone"
                         val effortLabel = peakZoneInfo.effort
-                        WorkoutStatCard(label = "Intensity", value = zoneLabel, subtitleValue = effortLabel, icon = R.drawable.icon_heart_vector, modifier = Modifier.weight(1f))
+                        if (hasHeartRateZones) {
+                            WorkoutStatCard(label = "Intensity", value = zoneLabel, subtitleValue = effortLabel, icon = R.drawable.icon_heart_vector, modifier = Modifier.weight(1f))
+                        } else {
+                            // No heart-rate source: the server sends no zone (server/hr-source.ts), so effort only.
+                            WorkoutStatCard(label = "Effort", value = effortLabel, icon = R.drawable.icon_heart_vector, modifier = Modifier.weight(1f))
+                        }
                     }
                     // Spacer if intensity is missing
                     if (workout.intensity == null) {
@@ -334,14 +381,14 @@ fun WorkoutDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.md)
                 ) {
-                    workout.targetPace?.let {
+                    workout.displayTargetPace?.let {
                         WorkoutStatCard(label = "Target Pace", value = it, icon = R.drawable.icon_timer_vector, modifier = Modifier.weight(1f))
                     }
                 }
                 Spacer(modifier = Modifier.height(Spacing.lg))
 
                 // ── Zone description and pace guidance ─────────────────────────────
-                workout.intensity?.let {
+                workout.intensity?.takeIf { hasHeartRateZones }?.let {
                     val isIntervalType = workout.workoutType.lowercase() in
                             setOf("hill_repeats", "intervals", "fartlek")
                     val peakZone = resolveZoneNumber(workout, userMaxHR)
@@ -466,10 +513,12 @@ fun WorkoutDetailScreen(
                                 Spacer(modifier = Modifier.height(Spacing.sm))
                                 Text("What it feels like:", style = AppTextStyles.small.copy(fontWeight = FontWeight.SemiBold), color = Colors.textSecondary)
                                 Text(baseInfo.description, style = AppTextStyles.small, color = Colors.textSecondary)
-                                if (!workout.targetPace.isNullOrBlank()) {
+                                // restTargetPace, not targetPace: on rep sessions targetPace is the
+                                // whole-session average, which is neither the warm-up nor the recovery pace.
+                                if (!workout.restTargetPace.isNullOrBlank()) {
                                     Spacer(modifier = Modifier.height(Spacing.sm))
                                     Text("Pace guidance:", style = AppTextStyles.small.copy(fontWeight = FontWeight.SemiBold), color = Colors.textSecondary)
-                                    Text("Base / recovery pace: ${workout.targetPace}/km", style = AppTextStyles.small, color = Colors.textSecondary)
+                                    Text("Recovery pace: ${workout.restTargetPace}/km", style = AppTextStyles.small, color = Colors.textSecondary)
                                 }
                                 // Recovery HR cap
                                 if (workout.restHeartRateMax != null) {
@@ -485,7 +534,7 @@ fun WorkoutDetailScreen(
             }
 
             // ── Zone comparison chart ──────────────────────────────────────────
-            workout.intensity?.let {
+            workout.intensity?.takeIf { hasHeartRateZones }?.let {
                 val isIntervalType = workout.workoutType.lowercase() in
                         setOf("hill_repeats", "intervals", "fartlek")
                 val peakZone = resolveZoneNumber(workout, userMaxHR)
@@ -705,7 +754,7 @@ fun WorkoutDetailScreen(
                         distanceKm       = workout.distance?.toFloat() ?: 0f,
                         workoutType      = workout.workoutType,
                         workoutIntensity = workout.intensity,
-                        targetPace       = workout.targetPace,
+                        targetPace       = workout.displayTargetPace,
                         intervalCount    = workout.intervalCount,
                         intervalDistKm   = workout.intervalDistanceMeters?.let { it / 1000f },
                         intervalDurSecs  = workout.intervalDurationSeconds
@@ -714,6 +763,27 @@ fun WorkoutDetailScreen(
                 val onStartPhone = {
                     commitLiveTrackingSelection()
                     onStartWorkout(workout)
+                }
+                // One-off AI session on a day with an open plan session: ask whether it counts
+                // for the plan session first (WorkoutHolder.planSessionChoice → the saved run).
+                val isSingleSession = WorkoutHolder.planContext?.goalType == SINGLE_SESSION_GOAL_TYPE
+                val withPlanSessionCheck: (() -> Unit) -> Unit = { action ->
+                    if (!isSingleSession || isCheckingPlanSession) {
+                        if (!isSingleSession) action()
+                    } else {
+                        isCheckingPlanSession = true
+                        detailScope.launch {
+                            val open = runSessionViewModel.fetchOpenPlanSessionToday()
+                            isCheckingPlanSession = false
+                            if (open?.workout != null) {
+                                planSessionClash = open
+                                pendingPlanSessionAction = action
+                            } else {
+                                WorkoutHolder.planSessionChoice = null
+                                action()
+                            }
+                        }
+                    }
                 }
 
                 // Watch connected: "Send to {brand} Watch" (primary filled) with
@@ -729,7 +799,7 @@ fun WorkoutDetailScreen(
                                 sendState = watchSendState,
                                 isPrimary = true,
                                 isSamsungWatch = connectedWatchIsSamsung,
-                                onPrepare = onPrepareWatch
+                                onPrepare = { withPlanSessionCheck(onPrepareWatch) }
                             )
                         }
                         Box(modifier = Modifier.fillMaxWidth()) {
@@ -737,13 +807,13 @@ fun WorkoutDetailScreen(
                                 text = "Start on Phone",
                                 leadingIconRes = R.drawable.icon_play_vector,
                                 enabled = canStart,
-                                onClick = onStartPhone
+                                onClick = { withPlanSessionCheck(onStartPhone) }
                             )
                         }
                     }
                 } else {
                     Button(
-                        onClick = onStartPhone,
+                        onClick = { withPlanSessionCheck(onStartPhone) },
                         enabled = canStart,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -1265,14 +1335,7 @@ fun resolveZoneNumber(workout: WorkoutDetails, userMaxHR: Int = 190): Int {
         // Interval workouts: derive PEAK zone from work-interval HR if available
         workout.intervalHeartRateMax?.let { intervalHrMax ->
             if (intervalHrMax in 50..230) {
-                val hrPercent = intervalHrMax.toDouble() / userMaxHR * 100
-                return when {
-                    hrPercent >= 90 -> 5
-                    hrPercent >= 80 -> 4
-                    hrPercent >= 70 -> 3
-                    hrPercent >= 60 -> 2
-                    else            -> 1
-                }
+                return HeartRateZones.zoneFor(intervalHrMax, userMaxHR)
             }
         }
         // No interval HR data — fall through to type defaults below

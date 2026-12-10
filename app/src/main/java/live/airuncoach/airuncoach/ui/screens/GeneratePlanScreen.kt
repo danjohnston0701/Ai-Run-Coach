@@ -47,6 +47,12 @@ import live.airuncoach.airuncoach.viewmodel.FITNESS_LEVEL_DESCRIPTIONS
 import live.airuncoach.airuncoach.viewmodel.FITNESS_LEVELS
 import live.airuncoach.airuncoach.viewmodel.GeneratePlanState
 import live.airuncoach.airuncoach.viewmodel.GeneratePlanViewModel
+import live.airuncoach.airuncoach.viewmodel.GOAL_KIND_CONSISTENCY
+import live.airuncoach.airuncoach.viewmodel.GOAL_KIND_DISTANCE
+import live.airuncoach.airuncoach.viewmodel.GOAL_KIND_EVENT
+import live.airuncoach.airuncoach.viewmodel.GOAL_KIND_HEALTH
+import live.airuncoach.airuncoach.viewmodel.WELLBEING_PLAN_TYPES
+import live.airuncoach.airuncoach.utils.WeightUnits
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -73,6 +79,7 @@ fun GeneratePlanScreen(
     val hasTimeGoal by viewModel.hasTimeGoal.collectAsState()
     val daysPerWeek by viewModel.daysPerWeek.collectAsState()
     val durationWeeks by viewModel.durationWeeks.collectAsState()
+    val goalMatch by viewModel.goalMatch.collectAsState()
     val experienceLevel by viewModel.experienceLevel.collectAsState()
     val generateState by viewModel.generateState.collectAsState()
     val regularSessions by viewModel.regularSessions.collectAsState()
@@ -80,6 +87,30 @@ fun GeneratePlanScreen(
     val injuries by viewModel.injuries.collectAsState()
     val fitnessLevelFromProfile by viewModel.fitnessLevelFromProfile.collectAsState()
     val isPreEventPlan by viewModel.isPreEventPlan.collectAsState()
+    val goalKind by viewModel.goalKind.collectAsState()
+    val healthTarget by viewModel.healthTarget.collectAsState()
+    val customHealthGoal by viewModel.customHealthGoal.collectAsState()
+    val eventName by viewModel.eventName.collectAsState()
+    val eventLocation by viewModel.eventLocation.collectAsState()
+    val planTargetDate by viewModel.planTargetDate.collectAsState()
+    val injuryBodyPart by viewModel.injuryBodyPart.collectAsState()
+    val injuryDate by viewModel.injuryDate.collectAsState()
+    val injurySeverity by viewModel.injurySeverity.collectAsState()
+    val injuryNotes by viewModel.injuryNotes.collectAsState()
+    // A health or consistency plan: no distance or target time (server/plan-wellbeing.ts).
+    val isWellbeing = goalType in WELLBEING_PLAN_TYPES
+    var showTargetDatePicker by remember { mutableStateOf(false) }
+    // Lose-weight details, typed in the runner's unit (as on Create Goal).
+    val userPrefs = remember { context.getSharedPreferences("user_prefs", android.content.Context.MODE_PRIVATE) }
+    val profileUser = remember {
+        userPrefs.getString("user", null)?.let { runCatching { com.google.gson.Gson().fromJson(it, live.airuncoach.airuncoach.domain.model.User::class.java) }.getOrNull() }
+    }
+    var weightUnit by remember { mutableStateOf(WeightUnits.load(userPrefs, profileUser?.country)) }
+    var startingWeightText by remember { mutableStateOf(WeightUnits.format(profileUser?.weight, weightUnit)) }
+    var targetWeightText by remember { mutableStateOf("") }
+    LaunchedEffect(startingWeightText, targetWeightText, weightUnit) {
+        viewModel.setWeights(WeightUnits.toKg(startingWeightText, weightUnit), WeightUnits.toKg(targetWeightText, weightUnit))
+    }
     val isKeyboardVisible = WindowInsets.isImeVisible
     val density = LocalDensity.current
     val bottomContentPadding = if (isKeyboardVisible) {
@@ -189,40 +220,132 @@ fun GeneratePlanScreen(
                         Spacer(modifier = Modifier.height(Spacing.lg))
                     }
 
-                    // Goal-link nudge — shown when no goal is pre-filled
-                    if (prefilledGoal == null) {
-                        GoalLinkNudge(
-                            onCreateGoalFirst = onCreateGoalFirst
-                        )
-                        Spacer(modifier = Modifier.height(Spacing.lg))
-                    }
-
-                    // ── Section 1: Goal Type ────────────────────────────────���───────────
+                    // ── Section 1: What the plan is for ──────────────────────────────────
+                    // Without a goal, the same choices as Create Goal (Marné, 2026-11-30: a runner
+                    // who wants to lose weight could only pick a race). The server saves the goal.
                     SectionHeader(title = "What are you training for?", icon = R.drawable.icon_target_vector)
                     Spacer(modifier = Modifier.height(Spacing.md))
 
-                    val goalOptions = listOf(
-                        "5k" to "5K",
-                        "10k" to "10K",
-                        "half_marathon" to "Half Marathon",
-                        "marathon" to "Marathon",
-                        "ultra" to "Ultra Marathon",
-                        "custom" to "Custom Distance"
-                    )
-                    GoalTypeGrid(
-                        options = goalOptions,
-                        selected = goalType,
-                        onSelect = { viewModel.setGoalType(it) }
-                    )
+                    if (prefilledGoal == null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                                GoalTypeCard(
+                                    modifier = Modifier.weight(1f), title = "Event", subtitle = "Race or\ncompetition",
+                                    icon = R.drawable.icon_calendar_vector, isSelected = goalKind == GOAL_KIND_EVENT,
+                                    onClick = { viewModel.setGoalKind(GOAL_KIND_EVENT) }
+                                )
+                                GoalTypeCard(
+                                    modifier = Modifier.weight(1f), title = "Distance/Time", subtitle = "Personal record\ntarget",
+                                    icon = R.drawable.icon_timer_vector, isSelected = goalKind == GOAL_KIND_DISTANCE,
+                                    onClick = { viewModel.setGoalKind(GOAL_KIND_DISTANCE) }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                                GoalTypeCard(
+                                    modifier = Modifier.weight(1f), title = "Health &\nWellbeing", subtitle = "Fitness or weight\ngoals",
+                                    icon = R.drawable.icon_heart_vector, isSelected = goalKind == GOAL_KIND_HEALTH,
+                                    onClick = { viewModel.setGoalKind(GOAL_KIND_HEALTH) }
+                                )
+                                GoalTypeCard(
+                                    modifier = Modifier.weight(1f), title = "Consistency", subtitle = "Run frequency\ntarget",
+                                    icon = R.drawable.icon_chart_vector, isSelected = goalKind == GOAL_KIND_CONSISTENCY,
+                                    onClick = { viewModel.setGoalKind(GOAL_KIND_CONSISTENCY) }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(Spacing.lg))
 
-                    if (goalType == "custom") {
+                        if (goalKind == GOAL_KIND_EVENT) {
+                            FormField(label = "Event name (optional)", value = eventName, onValueChange = viewModel::setEventName,
+                                placeholder = "e.g., London Marathon 2027")
+                            Spacer(modifier = Modifier.height(Spacing.md))
+                            FormField(label = "Event location (optional)", value = eventLocation, onValueChange = viewModel::setEventLocation,
+                                placeholder = "e.g., London, UK")
+                            Spacer(modifier = Modifier.height(Spacing.md))
+                        }
+                        when (goalKind) {
+                            GOAL_KIND_HEALTH -> {
+                                HealthTargetSection(
+                                    selectedTarget = healthTarget,
+                                    customGoal = customHealthGoal,
+                                    onTargetSelected = viewModel::setHealthTarget,
+                                    onCustomGoalChange = viewModel::setCustomHealthGoal
+                                )
+                                if (healthTarget == "Lose weight") {
+                                    Spacer(modifier = Modifier.height(Spacing.md))
+                                    WeightTargetSection(
+                                        startingWeight = startingWeightText,
+                                        targetWeight = targetWeightText,
+                                        unit = weightUnit,
+                                        onUnitChange = { unit ->
+                                            startingWeightText = WeightUnits.convertText(startingWeightText, weightUnit, unit)
+                                            targetWeightText = WeightUnits.convertText(targetWeightText, weightUnit, unit)
+                                            weightUnit = unit
+                                            WeightUnits.save(userPrefs, unit)
+                                        },
+                                        onStartingWeightChange = { startingWeightText = it },
+                                        onTargetWeightChange = { targetWeightText = it }
+                                    )
+                                }
+                                if (healthTarget == "Injury Recovery") {
+                                    Spacer(modifier = Modifier.height(Spacing.md))
+                                    InjuryRecoverySection(
+                                        bodyPart = injuryBodyPart, date = injuryDate, severity = injurySeverity, notes = injuryNotes,
+                                        onBodyPartChange = viewModel::setInjuryBodyPart, onDateChange = viewModel::setInjuryDate,
+                                        onSeverityChange = viewModel::setInjurySeverity, onNotesChange = viewModel::setInjuryNotes
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(Spacing.md))
+                            }
+                            GOAL_KIND_CONSISTENCY -> {
+                                Text(
+                                    "How many times a week you'll run is set under Training preferences below.",
+                                    style = AppTextStyles.small, color = Colors.textMuted
+                                )
+                                Spacer(modifier = Modifier.height(Spacing.md))
+                            }
+                            else -> {}
+                        }
+                    }
+
+                    if (!isWellbeing) {
+                        val goalOptions = listOf(
+                            "5k" to "5K",
+                            "10k" to "10K",
+                            "half_marathon" to "Half Marathon",
+                            "marathon" to "Marathon",
+                            "ultra" to "Ultra Marathon",
+                            "custom" to "Custom Distance"
+                        )
+                        GoalTypeGrid(
+                            options = goalOptions,
+                            selected = goalType,
+                            onSelect = { viewModel.setGoalType(it) }
+                        )
+
+                        if (goalType == "custom") {
+                            Spacer(modifier = Modifier.height(Spacing.md))
+                            OutlinedTextField(
+                                value = targetDistance,
+                                onValueChange = viewModel::setTargetDistance,
+                                label = { Text("Distance (km)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = groupRunTextFieldColors()
+                            )
+                        }
+                    } else if (prefilledGoal != null) {
+                        Text(
+                            "A ${if (goalType == "consistency") "consistency" else "health & wellbeing"} plan: no race distance or target time.",
+                            style = AppTextStyles.small, color = Colors.textMuted
+                        )
+                    }
+
+                    if (prefilledGoal == null) {
                         Spacer(modifier = Modifier.height(Spacing.md))
-                        OutlinedTextField(
-                            value = targetDistance,
-                            onValueChange = viewModel::setTargetDistance,
-                            label = { Text("Distance (km)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = groupRunTextFieldColors()
+                        TargetDateField(
+                            isoDate = planTargetDate,
+                            onPick = { showTargetDatePicker = true },
+                            onClear = { viewModel.setPlanTargetDate(null) }
                         )
                     }
 
@@ -235,6 +358,7 @@ fun GeneratePlanScreen(
                     val isMarathonDistance = goalType == "marathon" || (goalType == "custom" && customDistanceKm in 40.0..42.2)
                     val isHalfMarathonDistance = goalType == "half_marathon" || (goalType == "custom" && customDistanceKm in 18.0..22.0)
 
+                    if (!isWellbeing) {
                     // ── Section 2: Time Goal ─────────────────────────────────────────────
                     SectionHeader(title = "Do you have a time target?", icon = R.drawable.icon_timer_vector)
                     Spacer(modifier = Modifier.height(Spacing.sm))
@@ -347,6 +471,8 @@ fun GeneratePlanScreen(
                         }
                     }
 
+                    }
+
                     Spacer(modifier = Modifier.height(Spacing.xl))
 
                     // ── Section 3: Experience Level (synced with user profile) ───────────
@@ -438,6 +564,7 @@ fun GeneratePlanScreen(
                     // (Distance categories already calculated above for early use in the form)
 
                     val minWeeks = when {
+                        isWellbeing -> 2
                         isUltraDistance -> 8
                         goalType == "marathon" || isMarathonDistance -> 4
                         goalType == "half_marathon" || isHalfMarathonDistance -> 4
@@ -459,9 +586,22 @@ fun GeneratePlanScreen(
                         else -> if (customDistanceKm > 0) (customDistanceKm / 3).toInt().coerceIn(4, 16) else 6
                     }
 
+                    // Set by the goal's race date when there is one (server/plan-goal-match.ts).
+                    val raceWeeks = goalMatch?.raceWeeks
+                    val matchedGoal = goalMatch?.goal
+                    val dateWeeks = goalMatch?.targetDateWeeks?.takeIf { matchedGoal == null && planTargetDate != null && it in 2..(goalMatch?.maxRaceWeeks ?: 20) }
+                    if (raceWeeks != null && matchedGoal != null && !(isWellbeing && raceWeeks < 2)) {
+                        RaceDayCard(title = matchedGoal.eventName ?: matchedGoal.title, isoDate = matchedGoal.targetDate, weeks = raceWeeks,
+                            isRace = !isWellbeing, fromGoal = true)
+                    } else if (dateWeeks != null) {
+                        RaceDayCard(title = null, isoDate = planTargetDate, weeks = dateWeeks, isRace = !isWellbeing, fromGoal = false)
+                    } else {
+                    if (matchedGoal != null) {
+                        Text("Working towards your goal: ${matchedGoal.eventName ?: matchedGoal.title}", style = AppTextStyles.small, color = Colors.textSecondary)
+                    }
                     Text("Programme length: $durationWeeks weeks", style = AppTextStyles.body.copy(fontWeight = FontWeight.Medium), color = Colors.textPrimary)
                     Slider(
-                        value = durationWeeks.toFloat(),
+                        value = durationWeeks.coerceIn(minWeeks, maxWeeks).toFloat(),
                         onValueChange = { viewModel.setDurationWeeks(it.toInt()) },
                         valueRange = minWeeks.toFloat()..maxWeeks.toFloat(),
                         steps = maxWeeks - minWeeks - 1,
@@ -472,11 +612,19 @@ fun GeneratePlanScreen(
                         Text("$minWeeks weeks", style = AppTextStyles.small, color = Colors.textMuted)
                         Text("$maxWeeks weeks", style = AppTextStyles.small, color = Colors.textMuted)
                     }
+                    val weeksAway = goalMatch?.weeksToRace
+                    if (goalMatch?.raceTooFar == true && weeksAway != null && !isWellbeing) {
+                        Text(
+                            "Your race is $weeksAway weeks away. This plan builds your base towards it rather than being built around race day; your race plan comes nearer the time.",
+                            style = AppTextStyles.small, color = Colors.textMuted
+                        )
+                    }
+                    }
 
                     // Pre-event intent question — shown when the chosen duration is shorter than the
                     // recommended build-up for this goal. Fires for any goal type (including custom
                     // distances) as long as the computed recommendedMinWeeks is meaningful (> 4).
-                    val showPreEventQuestion = recommendedMinWeeks > 4 && durationWeeks < recommendedMinWeeks
+                    val showPreEventQuestion = !isWellbeing && recommendedMinWeeks > 4 && durationWeeks < recommendedMinWeeks
                     AnimatedVisibility(visible = showPreEventQuestion) {
                         Column {
                             Spacer(modifier = Modifier.height(Spacing.md))
@@ -607,7 +755,7 @@ fun GeneratePlanScreen(
                     val startOptions = listOf(
                         Triple("today", "Today", "First session scheduled for today"),
                         Triple("tomorrow", "Tomorrow", "Start fresh from tomorrow"),
-                        Triple("flexible", "Flexible", "AI picks the best start day based on your schedule")
+                        Triple("flexible", "Flexible", "AI picks the best start day, from tomorrow")
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         startOptions.forEach { (key, label, subtitle) ->
@@ -845,6 +993,28 @@ fun GeneratePlanScreen(
                         }
                     }
 
+                    // ── Free trial: say up front what the trial plan includes ────────────
+                    // (server/plan-trial-cap.ts: first 4 sessions; the rest with AI Plans)
+                    val trialSubscriptionVm: live.airuncoach.airuncoach.viewmodel.SubscriptionViewModel = hiltViewModel()
+                    if (remember { trialSubscriptionVm.isInActiveTrial() }) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Colors.primary.copy(alpha = 0.10f)),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(modifier = Modifier.padding(Spacing.md), verticalAlignment = Alignment.Top) {
+                                Icon(Icons.Filled.Lock, contentDescription = null, tint = Colors.primary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(Spacing.sm))
+                                Text(
+                                    "Your free trial includes the first 4 sessions of your plan. The rest of your ${durationWeeks}-week plan is built and unlocked when you upgrade to a plan with AI Plans.",
+                                    style = AppTextStyles.small,
+                                    color = Colors.textPrimary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(Spacing.md))
+                    }
+
                     // ── Generate CTA ─────────────────────────────────────────────────────
                     Button(
                         onClick = {
@@ -913,6 +1083,13 @@ fun GeneratePlanScreen(
     }
 
     // ── Add Injury Dialog ────────────────────────────────────────────────────
+    if (showTargetDatePicker) {
+        PlanTargetDatePickerDialog(
+            onDismiss = { showTargetDatePicker = false },
+            onConfirm = { viewModel.setPlanTargetDate(it) }
+        )
+    }
+
     if (showAddInjuryDialog) {
         AddInjuryDialog(
             injury = editingInjury,
@@ -1547,59 +1724,6 @@ fun AddRegularSessionDialog(
 // Goal Link Nudge — shown at the top of GeneratePlanScreen when no goal is linked
 // ─────────────────────────────────────────────────────────────────────────────
 
-@Composable
-private fun GoalLinkNudge(
-    onCreateGoalFirst: () -> Unit
-) {
-    var dismissed by remember { mutableStateOf(false) }
-    if (dismissed) return
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Colors.backgroundSecondary),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Colors.primary.copy(alpha = 0.25f))
-    ) {
-        Column(modifier = Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                Icon(painterResource(R.drawable.icon_target_vector), null, tint = Colors.primary, modifier = Modifier.size(20.dp))
-                Text(
-                    "Link this plan to a goal?",
-                    style = AppTextStyles.body.copy(fontWeight = FontWeight.Bold),
-                    color = Colors.textPrimary
-                )
-            }
-            Text(
-                "Goals help the AI understand your motivation and give you a single place to track everything — injuries, progress, target times, and your plan — all together.",
-                style = AppTextStyles.small,
-                color = Colors.textSecondary,
-                lineHeight = 17.sp
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-            ) {
-                Button(
-                    onClick = onCreateGoalFirst,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Colors.primary, contentColor = Colors.buttonText),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
-                ) {
-                    Text("Create a goal first", style = AppTextStyles.small.copy(fontWeight = FontWeight.Bold))
-                }
-                OutlinedButton(
-                    onClick = { dismissed = true },
-                    modifier = Modifier.weight(1f),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Colors.backgroundTertiary)
-                ) {
-                    Text("Continue without goal", style = AppTextStyles.small, color = Colors.textMuted)
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DateOfInjuryPickerDialog(
@@ -1658,5 +1782,90 @@ private fun DateOfInjuryPickerDialog(
         ) {
             DatePicker(state = datePickerState)
         }
+    }
+}
+
+/** "Ends on race day" / "Ends on your target date" in place of the length slider. */
+@Composable
+private fun RaceDayCard(title: String?, isoDate: String?, weeks: Int, isRace: Boolean, fromGoal: Boolean) {
+    val dateText = isoDate?.let { ymd ->
+        runCatching {
+            java.time.LocalDate.parse(ymd).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.getDefault()))
+        }.getOrDefault(ymd)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Colors.backgroundSecondary, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(if (isRace) "🏁  Ends on race day" else "🎯  Ends on your target date",
+            style = AppTextStyles.body.copy(fontWeight = FontWeight.SemiBold), color = Colors.textPrimary)
+        Text(
+            listOfNotNull(title, dateText, "$weeks weeks").joinToString(" · "),
+            style = AppTextStyles.body, color = Colors.textPrimary
+        )
+        Text(
+            if (fromGoal) "Your plan is built to your goal's date. Change the date on the goal to change its length."
+            else "Your plan is built to this date. Clear the date to choose the length yourself.",
+            style = AppTextStyles.small, color = Colors.textMuted
+        )
+    }
+}
+
+/** Optional target date for a plan made without a goal (it's saved on the goal the plan creates). */
+@Composable
+private fun TargetDateField(isoDate: String?, onPick: () -> Unit, onClear: () -> Unit) {
+    val text = isoDate?.let { ymd ->
+        runCatching {
+            java.time.LocalDate.parse(ymd).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.getDefault()))
+        }.getOrDefault(ymd)
+    }
+    FormFieldLabel(text = "Target Date (optional)")
+    Spacer(modifier = Modifier.height(Spacing.sm))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Colors.backgroundSecondary)
+            .clickable(onClick = onPick)
+            .padding(horizontal = Spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(text ?: "Select a date", style = AppTextStyles.body, color = if (text == null) Colors.textMuted else Colors.textPrimary)
+        if (text != null) {
+            Text("Clear", style = AppTextStyles.small, color = Colors.primary, modifier = Modifier.clickable(onClick = onClear))
+        } else {
+            Icon(painterResource(R.drawable.icon_calendar_vector), contentDescription = "Select date", tint = Colors.textMuted, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlanTargetDatePickerDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    val tomorrowUtc = java.time.LocalDate.now().plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+    val state = rememberDatePickerState(
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= tomorrowUtc
+        }
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                state.selectedDateMillis?.let { millis ->
+                    onConfirm(java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString())
+                }
+                onDismiss()
+            }) { Text("Confirm", color = Colors.primary) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Colors.textMuted) } },
+        colors = DatePickerDefaults.colors(containerColor = Colors.backgroundSecondary)
+    ) {
+        DatePicker(state = state)
     }
 }

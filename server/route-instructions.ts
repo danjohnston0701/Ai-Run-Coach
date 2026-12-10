@@ -27,6 +27,17 @@ export const CLOSE_TURN_M = 60;
  * crossing, then back onto the pavement) — which is really "go straight across".
  */
 export const MERGE_TURN_M = 30;
+/**
+ * A bend in the road with no decision on it ("follow the path round to the right"). Daniel
+ * (2026-12-01): a long right-hand bend past several junctions got no cue, so it was a guess
+ * which way to go. The direction in (BEND_ARM_M before) vs out (BEND_ARM_M after) must change
+ * by at least BEND_MIN_DEG, away from any spoken decision and the route's ends.
+ */
+export const BEND_MIN_DEG = 60;
+const BEND_ARM_M = 50;
+const BEND_STEP_M = 10;
+const BEND_CLEAR_OF_DECISION_M = 60;
+const BEND_MIN_GAP_M = 150;
 
 export interface RawRouteInstruction {
   text?: string;
@@ -192,6 +203,46 @@ export function buildSpokenInstructions(raw: RawRouteInstruction[], coords: Arra
     }
     return [{ ...merged, street: last.street, idx: first.idx, interval: [first.idx, last.interval[1]] }];
   });
+
+  // ── Bends with no decision on them ──
+  // Corner angle at m: heading over [m-ARM, m-ARM/2] vs [m+ARM/2, m+ARM], so a gradual
+  // curve still counts. One cue per bend, at its sharpest point.
+  const decisionMetres = deduped.map(d => cum[d.idx]);
+  const nearDecision = (m: number) => decisionMetres.some(dm => Math.abs(dm - m) < BEND_CLEAR_OF_DECISION_M);
+  const streetAt = (idx: number): string | null => {
+    const inst = raw.find(r => Array.isArray(r.interval) && r.interval[0] <= idx && idx <= r.interval[1]);
+    return cleanStreet(inst?.street_name);
+  };
+  const bends: Decision[] = [];
+  let peak: { m: number; net: number } | null = null;
+  const flush = () => {
+    if (!peak) return;
+    const m = peak.m, right = peak.net > 0;
+    const lastBend = bends[bends.length - 1];
+    if (!nearDecision(m) && (!lastBend || m - cum[lastBend.idx] >= BEND_MIN_GAP_M)) {
+      let idx = 0;
+      while (idx < cum.length - 1 && cum[idx + 1] <= m) idx++;
+      const street = streetAt(idx);
+      const side = right ? "right" : "left";
+      bends.push({
+        action: street ? `Follow ${street} round to the ${side}` : `Follow the path round to the ${side}`,
+        street: null, sign: right ? SIGN.KEEP_RIGHT : SIGN.KEEP_LEFT, idx, interval: [idx, idx],
+      });
+    }
+    peak = null;
+  };
+  for (let m = BEND_ARM_M; m <= total - BEND_ARM_M; m += BEND_STEP_M) {
+    const net = normalise180(headingBetween(m + BEND_ARM_M / 2, m + BEND_ARM_M) - headingBetween(m - BEND_ARM_M, m - BEND_ARM_M / 2));
+    if (Math.abs(net) >= BEND_MIN_DEG) {
+      if (peak && Math.sign(peak.net) !== Math.sign(net)) flush();
+      if (!peak || Math.abs(net) > Math.abs(peak.net)) peak = { m, net };
+    } else flush();
+  }
+  flush();
+  if (bends.length > 0) {
+    deduped.push(...bends);
+    deduped.sort((a, b) => a.idx - b.idx);
+  }
 
   // "Go straight across onto King Street" right after turning onto King Street → just "Go straight across".
   deduped.forEach((d, i) => {

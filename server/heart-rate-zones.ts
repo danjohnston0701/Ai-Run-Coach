@@ -1,12 +1,78 @@
 /**
- * Heart Rate Zone Utilities
- * Calculates HR zones based on age and provides zone-specific guidance.
+ * Heart Rate Zone Utilities — the ONE definition of the zone model on the server.
  *
- * Max HR estimation hierarchy (most accurate → least accurate):
- *   1. Observed peak HR from run history (best — derived from actual data)
- *   2. Tanaka formula: 208 - (0.7 × age)  (more accurate than 220 - age for trained runners)
- *   3. Fallback: 220 - age  (kept for backward compatibility)
+ * Zones are % of max HR, anchored on Jack Daniels' running bands (easy 65–79%, threshold
+ * 88–92%), not the generic 50/60/70/80/90 fitness split. Checked against every runner with
+ * HR + DOB on 2026-12-03: their slowest third of runs averaged 67–86% of max (median ~77%),
+ * so the old Zone 2 (60–70%) put nearly every genuinely easy run in Zone 3 and the coach told
+ * runners to slow down when they were already easy (Pizzardini's plan: Z2 101–118 bpm at 56).
+ *
+ * The same boundaries are mirrored, and must change together, in:
+ *   Android  domain/model/HeartRateZone.kt (HeartRateZones.ZONE_BOUNDS) — every app screen uses it
+ *   shared   RunAnalytics.kt
+ *   iOS      HeartRateZoneModel.swift; Apple Watch WatchWorkoutManager.calculateZone
+ *   Garmin   RunView.mc _hrZone;  Wear  RunScreenState.hrZone
+ *
+ * Max HR estimation (most accurate → least accurate):
+ *   1. Observed peaks from run history — can only RAISE the age estimate (up to +25)
+ *   2. Tanaka formula: 208 − 0.7 × age
  */
+
+/** Lower bound of zones 1–5 and the top of zone 5, as fractions of max HR. */
+export const ZONE_BOUNDS = [0.55, 0.68, 0.79, 0.87, 0.93, 1.0] as const;
+
+/** Tanaka max HR for an age, or null when the age is missing or implausible. */
+export function tanakaMaxHR(age: number | null | undefined): number | null {
+  if (age == null || !Number.isFinite(age) || age < 10 || age > 100) return null;
+  return Math.round(208 - 0.7 * age);
+}
+
+/**
+ * Age in whole years from a stored DOB. Reads ISO ("1970-11-21", with or without a time) and
+ * the day-first "19/10/1976" that apps wrote until mid-2026 (19 accounts; `new Date()` reads
+ * that as NaN, or month-first when the day is ≤ 12). Returns null when unreadable/implausible.
+ */
+export function ageFromDob(dob: unknown, at: Date = new Date()): number | null {
+  if (dob == null || dob === "") return null;
+  let y: number, m: number, d: number;
+  const s = dob instanceof Date ? dob.toISOString() : String(dob).trim();
+  let match = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (match) { y = +match[1]; m = +match[2]; d = +match[3]; }
+  else if ((match = s.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/))) { d = +match[1]; m = +match[2]; y = +match[3]; }
+  else {
+    const t = new Date(s);
+    if (isNaN(t.getTime())) return null;
+    y = t.getUTCFullYear(); m = t.getUTCMonth() + 1; d = t.getUTCDate();
+  }
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  let age = at.getUTCFullYear() - y;
+  if (at.getUTCMonth() + 1 < m || (at.getUTCMonth() + 1 === m && at.getUTCDate() < d)) age--;
+  return age >= 5 && age <= 110 ? age : null;
+}
+
+/** Zone 1–5 for a heart rate. Below Zone 1's floor still counts as Zone 1. */
+export function zoneForHR(hr: number, maxHR: number): number {
+  if (!(hr > 0) || !(maxHR > 0)) return 1;
+  const pct = hr / maxHR;
+  for (let z = 5; z >= 2; z--) if (pct >= ZONE_BOUNDS[z - 1]) return z;
+  return 1;
+}
+
+/**
+ * Max HR for zones, used by plan generation, enrichment and session coaching alike (they
+ * used to differ: generation took run AVERAGES as peaks, enrichment run MAXES). Each run's
+ * peak (its average when no peak was recorded) can only raise the age estimate.
+ */
+export function estimateMaxHR(
+  runs: Array<{ maxHeartRate?: number | null; avgHeartRate?: number | null }>,
+  age: number | null | undefined,
+): { maxHR: number; source: "run history" | "Tanaka formula" | "default" } {
+  const peaks = runs.map(r => r.maxHeartRate ?? r.avgHeartRate ?? 0);
+  const tanaka = tanakaMaxHR(age);
+  if (tanaka == null) return { maxHR: 190, source: "default" };
+  const maxHR = HeartRateZones.estimateMaxHRFromHistory(peaks, age as number);
+  return { maxHR, source: maxHR > tanaka ? "run history" : "Tanaka formula" };
+}
 
 export class HeartRateZones {
   /**
@@ -14,7 +80,7 @@ export class HeartRateZones {
    * More accurate than 220-age for trained runners, especially over 40.
    */
   static getMaxHeartRate(age: number): number {
-    return Math.round(208 - 0.7 * age);
+    return tanakaMaxHR(age) ?? 190;
   }
 
   /**
@@ -64,10 +130,10 @@ export class HeartRateZones {
     const validRuns = avgHRsFromRuns.filter(r => r.avgHR > 100 && r.avgPaceSecs > 0);
     if (validRuns.length < 5) return null;
 
-    // Find runs where HR is in the z3-z4 range (70-90% max HR) as threshold zone proxy
+    // Find runs where HR is in the z3-z4 range as threshold zone proxy
     const thresholdRuns = validRuns.filter(r => {
       const hrPct = r.avgHR / maxHR;
-      return hrPct >= 0.70 && hrPct <= 0.92;
+      return hrPct >= ZONE_BOUNDS[2] && hrPct <= ZONE_BOUNDS[4];
     });
 
     if (thresholdRuns.length < 2) return null;
@@ -82,18 +148,10 @@ export class HeartRateZones {
    * Returns { min: number, max: number } in BPM
    */
   static getZoneRange(zoneNumber: number, maxHR: number): { min: number; max: number } {
-    const ranges: Record<number, { min: number; max: number }> = {
-      1: { min: 0.50, max: 0.60 },
-      2: { min: 0.60, max: 0.70 },
-      3: { min: 0.70, max: 0.80 },
-      4: { min: 0.80, max: 0.90 },
-      5: { min: 0.90, max: 1.00 },
-    };
-
-    const range = ranges[zoneNumber] || ranges[2];
+    const z = zoneNumber >= 1 && zoneNumber <= 5 ? zoneNumber : 2;
     return {
-      min: Math.round(maxHR * range.min),
-      max: Math.round(maxHR * range.max),
+      min: Math.round(maxHR * ZONE_BOUNDS[z - 1]),
+      max: Math.round(maxHR * ZONE_BOUNDS[z]),
     };
   }
 
@@ -117,18 +175,18 @@ export class HeartRateZones {
         effortLabel: "Easy - you can comfortably hold a conversation",
       },
       3: {
-        name: "Zone 3: Tempo/Threshold",
-        description: "Challenging but sustainable. Can speak in short sentences.",
+        name: "Zone 3: Steady/Marathon",
+        description: "Steady, purposeful effort. Can speak in short sentences.",
         effortLabel: "Moderate - can speak but feel effort",
       },
       4: {
-        name: "Zone 4: VO2 Max",
-        description: "Hard effort, near race pace. Speaking only in single words.",
-        effortLabel: "Hard - heavy breathing, can only say single words",
+        name: "Zone 4: Threshold",
+        description: "Comfortably hard, tempo/threshold effort. Speaking in short phrases only.",
+        effortLabel: "Comfortably hard - short phrases only",
       },
       5: {
-        name: "Zone 5: Maximum Effort",
-        description: "Maximum intensity, all-out sprint effort.",
+        name: "Zone 5: VO2 Max",
+        description: "Hard interval effort up to maximum.",
         effortLabel: "Maximum - breathing maximal, cannot speak",
       },
     };

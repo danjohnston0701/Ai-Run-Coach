@@ -13,5 +13,5 @@ appId: live.airuncoach.Ai-Run-Coach
 - tapOn: "RUN WITHOUT ROUTE"
 - runFlow: pause.yaml
 - runFlow: pause.yaml
-- tapOn: "Prepare for Watch"
+- tapOn: "Send to Garmin Watch"
 - runFlow: pause.yaml

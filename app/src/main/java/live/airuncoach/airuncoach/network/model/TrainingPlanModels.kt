@@ -27,7 +27,7 @@ data class InjuryRequest(
 
 /** POST /api/training-plans/generate */
 data class GeneratePlanRequest(
-    @SerializedName("goalType") val goalType: String,       // "5k","10k","half_marathon","marathon","custom"
+    @SerializedName("goalType") val goalType: String,       // "5k","10k","half_marathon","marathon","custom", or a no-distance type (WELLBEING_PLAN_TYPES)
     @SerializedName("targetDistance") val targetDistance: Double, // km
     @SerializedName("targetTime") val targetTime: Int?,     // seconds
     @SerializedName("targetDate") val targetDate: String?,  // ISO
@@ -35,6 +35,7 @@ data class GeneratePlanRequest(
     @SerializedName("experienceLevel") val experienceLevel: String, // beginner/intermediate/advanced
     @SerializedName("daysPerWeek") val daysPerWeek: Int = 4,
     @SerializedName("goalId") val goalId: String? = null,   // optionally link to a Goal
+    @SerializedName("planGoal") val planGoal: PlanGoalRequest? = null, // no goal yet: the server saves this one
     @SerializedName("firstSessionStart") val firstSessionStart: String = "flexible", // "today" | "tomorrow" | "flexible"
     @SerializedName("regularSessions") val regularSessions: List<RegularSessionRequest> = emptyList(),
     // User demographics for AI to calculate BMI, fitness level, health metrics
@@ -53,7 +54,62 @@ data class GeneratePlanRequest(
     @SerializedName("activityType") val activityType: String = "run", // "run" or "walk"
     // Build the plan in the background: the server answers at once with a jobId to poll
     // (GET /api/training-plans/jobs/{jobId}) instead of holding the request for 1–3 minutes.
-    @SerializedName("async") val async: Boolean = true
+    @SerializedName("async") val async: Boolean = true,
+    // This build shows a free-trial plan's locked sessions and weeks, so the server may give a
+    // trial user a plan capped to its first sessions (server/plan-trial-cap.ts).
+    @SerializedName("supportsTrialCap") val supportsTrialCap: Boolean = true,
+    // A heart-rate watch is paired (Garmin / Galaxy Watch app seen). Without any heart-rate source
+    // the server gives effort targets only, no HR zones (server/hr-source.ts).
+    @SerializedName("hasHeartRateDevice") val hasHeartRateDevice: Boolean? = null
+)
+
+/**
+ * GET /api/plan-goal-match — the goal a new plan would be built for (server/plan-goal-match.ts).
+ * The server matches the runner's active goal of the same distance even when the plan isn't
+ * started from the goal, and a race-dated goal sets the plan length ([raceWeeks]).
+ */
+data class PlanGoalMatchResponse(
+    @SerializedName("goal") val goal: PlanGoalMatchGoal? = null,
+    @SerializedName("raceWeeks") val raceWeeks: Int? = null,
+    @SerializedName("raceTooFar") val raceTooFar: Boolean = false,
+    /** Weeks to the race however far out it is. */
+    @SerializedName("weeksToRace") val weeksToRace: Int? = null,
+    @SerializedName("maxRaceWeeks") val maxRaceWeeks: Int = 20,
+    /** Weeks to the target date sent in the query (no saved goal yet). */
+    @SerializedName("targetDateWeeks") val targetDateWeeks: Int? = null
+)
+
+data class PlanGoalMatchGoal(
+    @SerializedName("id") val id: String,
+    @SerializedName("title") val title: String,
+    @SerializedName("eventName") val eventName: String? = null,
+    @SerializedName("eventLocation") val eventLocation: String? = null,
+    @SerializedName("distanceTarget") val distanceTarget: String? = null,
+    @SerializedName("timeTargetSeconds") val timeTargetSeconds: Int? = null,
+    /** yyyy-MM-dd, only when the race is still ahead. */
+    @SerializedName("targetDate") val targetDate: String? = null,
+    /** EVENT | DISTANCE_TIME | HEALTH_WELLBEING | CONSISTENCY */
+    @SerializedName("type") val type: String? = null,
+    @SerializedName("healthTarget") val healthTarget: String? = null
+)
+
+/**
+ * The goal the server saves with a plan made without one (POST generate `planGoal`): the
+ * plan screen's answers to the Create Goal questions, minus the title.
+ */
+data class PlanGoalRequest(
+    @SerializedName("type") val type: String,               // EVENT | DISTANCE_TIME | HEALTH_WELLBEING | CONSISTENCY
+    @SerializedName("targetDate") val targetDate: String? = null, // yyyy-MM-dd
+    @SerializedName("healthTarget") val healthTarget: String? = null,
+    @SerializedName("startingWeightKg") val startingWeightKg: Double? = null,
+    @SerializedName("targetWeightKg") val targetWeightKg: Double? = null,
+    @SerializedName("weeklyRunTarget") val weeklyRunTarget: Int? = null,
+    @SerializedName("eventName") val eventName: String? = null,
+    @SerializedName("eventLocation") val eventLocation: String? = null,
+    @SerializedName("injuryBodyPart") val injuryBodyPart: String? = null,
+    @SerializedName("injuryDate") val injuryDate: String? = null,
+    @SerializedName("injurySeverity") val injurySeverity: String? = null,
+    @SerializedName("injuryNotes") val injuryNotes: String? = null
 )
 
 /** Response from generate: planId when built straight away (older servers), jobId when building in the background. */
@@ -95,15 +151,33 @@ data class TrainingPlanSummary(
     @SerializedName("nextBlockAt") val nextBlockAt: String? = null,
     // AI-generated safety disclaimer JSON (present when plan was created with active/recovering injuries)
     // JSON shape: { prerequisiteChecks: string[], stopCriteria: string[], progressionGates: string[], disclaimer: string }
-    @SerializedName("safetyDisclaimer") val safetyDisclaimer: String? = null
+    @SerializedName("safetyDisclaimer") val safetyDisclaimer: String? = null,
+    // Free-trial plan: only this many sessions are unlocked (null = full plan)
+    @SerializedName("trialSessionCap") val trialSessionCap: Int? = null
 )
 
 /** Full plan returned from GET /api/training-plans/details/:planId */
 data class TrainingPlanDetails(
     @SerializedName("plan") val plan: TrainingPlanSummary,
     @SerializedName("weeks") val weeks: List<WeekDetails>,
-    @SerializedName("performanceBaseline") val performanceBaseline: PerformanceBaseline? = null
+    @SerializedName("performanceBaseline") val performanceBaseline: PerformanceBaseline? = null,
+    // Present only while the plan is capped by the free trial
+    @SerializedName("trialCap") val trialCap: TrialCapInfo? = null,
+    // The rest of the plan is being built right now (just upgraded from a free-trial plan, or a
+    // next block running): the plan screen says so and reloads until it's done.
+    @SerializedName("generatingNextBlock") val generatingNextBlock: Boolean = false
 )
+
+/** A free-trial plan's cap: the first [freeSessions] sessions are unlocked, the rest need AI Plans. */
+data class TrialCapInfo(
+    @SerializedName("freeSessions") val freeSessions: Int,
+    @SerializedName("freeSessionsCompleted") val freeSessionsCompleted: Int = 0,
+    @SerializedName("lockedSessions") val lockedSessions: Int = 0,
+    @SerializedName("lockedWeeks") val lockedWeeks: Int = 0,   // weeks not generated yet
+    @SerializedName("message") val message: String? = null
+) {
+    val allFreeSessionsDone: Boolean get() = freeSessionsCompleted >= freeSessions
+}
 
 data class PerformanceBaseline(
     @SerializedName("hasHistory") val hasHistory: Boolean,
@@ -158,8 +232,19 @@ data class WorkoutDetails(
     @SerializedName("hrZoneMinBpm") val hrZoneMinBpm: Int? = null,     // Actual BPM floor for target zone
     @SerializedName("hrZoneMaxBpm") val hrZoneMaxBpm: Int? = null,     // Actual BPM ceiling for target zone
     @SerializedName("hrZoneScenario") val hrZoneScenario: String? = null, // 'device' | 'history' | 'effort'
-    @SerializedName("sessionType") val sessionType: String = "run" // "run" or "walk"
-)
+    @SerializedName("sessionType") val sessionType: String = "run", // "run" or "walk"
+    // Past a free-trial plan's free sessions: shown greyed and blurred, can't be started
+    @SerializedName("locked") val locked: Boolean = false
+) {
+    /**
+     * The pace to show the runner as "target pace". On rep sessions `targetPace` is the server's
+     * whole-session average (warm-up + reps + recoveries + cool-down, used for the duration
+     * estimate), so an interval card read "7:45/km" for reps at 6:40. Mirrors iOS
+     * `WorkoutDetails.displayTargetPace`.
+     */
+    val displayTargetPace: String?
+        get() = intervalTargetPace?.takeIf { it.isNotBlank() } ?: targetPace
+}
 
 /** GET /api/training-plans/:planId/today */
 data class TodayWorkoutResponse(
@@ -208,7 +293,9 @@ data class BlockStatus(
     @SerializedName("isFullyGenerated") val isFullyGenerated: Boolean,
     @SerializedName("nextBlockAt") val nextBlockAt: String?,
     @SerializedName("nextBlockMessage") val nextBlockMessage: String?,
-    @SerializedName("nextBlockReady") val nextBlockReady: Boolean
+    @SerializedName("nextBlockReady") val nextBlockReady: Boolean,
+    // A block is being generated right now (nextBlockAt is the old date then)
+    @SerializedName("generating") val generating: Boolean = false
 )
 
 /** Response from PUT /api/training-plans/workouts/:id/complete */

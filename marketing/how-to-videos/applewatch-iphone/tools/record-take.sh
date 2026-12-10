@@ -76,7 +76,7 @@ main)
     launch_watch
     # The phone only offers "Prepare for Watch" once WatchConnectivity reports the freshly
     # reinstalled watch app; launched too soon it shows the plain "PREPARE RUN" and the take aborts.
-    sleep 30
+    sleep 90
     launch_phone
     sleep 15
     rec $WATCH "$TAKES/watch-main-$STAMP.mp4"; W=$REC_PID

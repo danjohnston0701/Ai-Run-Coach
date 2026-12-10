@@ -1,8 +1,11 @@
 package live.airuncoach.airuncoach.service
 
+import live.airuncoach.airuncoach.domain.model.HeartRateZones
 import live.airuncoach.airuncoach.util.AppAnalytics
 import android.Manifest
 import android.app.Notification
+import android.content.pm.ServiceInfo
+import androidx.core.app.ServiceCompat
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -613,6 +616,9 @@ class RunTrackingService : Service(), SensorEventListener {
     // Real-time grade: current slope % from smoothed altitude (NOT the whole-run average)
     // Used for isOnHill and hill coaching triggers — updated every GPS point
     private var currentSmoothedGrade: Double = 0.0
+    // (totalDistance m, 100 m window grade %) for the last STRUGGLE_HILL_LOOKBACK_M — see struggleGrade().
+    private val recentWindowGrades = ArrayDeque<Pair<Double, Double>>()
+    private val STRUGGLE_HILL_LOOKBACK_M = 200.0
     // True once GPS altitude data has been received — lets coaching payloads signal terrain awareness
     private var hasGpsElevation: Boolean = false
 
@@ -794,6 +800,12 @@ class RunTrackingService : Service(), SensorEventListener {
     // Turn-by-turn navigation state for route-guided runs — see the engine section below.
     // Turn-by-turn navigation — see navigation/RouteNavigator.kt
     private var routeNavigator: RouteNavigator? = null
+    /**
+     * Coach-voice audio for every "turn now" cue, fetched when the route loads, so the cue at the
+     * turn is in the coach's voice with no wait. They used to be device TTS, a different voice
+     * from the advance warning (Daniel 2026-12-01). Text → (base64 audio, format).
+     */
+    private val navTurnAudio = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
     private var navPendingCue: String? = null        // cue deferred by the post-coaching gap
     private val NAV_TTS_TIMEOUT_MS = 2_500L        // coach-voice warning: fall back to device TTS after this
     
@@ -1016,11 +1028,17 @@ class RunTrackingService : Service(), SensorEventListener {
         const val EXTRA_HAS_ROUTE = "EXTRA_HAS_ROUTE"
         const val EXTRA_SESSION_TYPE = "EXTRA_SESSION_TYPE"
         const val EXTRA_AI_COACH_ENABLED = "EXTRA_AI_COACH_ENABLED"
+        /** The run screen's COACH ON/OFF switch, mid-run. */
+        const val ACTION_SET_AI_COACH = "ACTION_SET_AI_COACH"
         const val EXTRA_ACTIVE_RUN = "extra_active_run"
         // Coaching programme context
         const val EXTRA_TRAINING_PLAN_ID = "EXTRA_TRAINING_PLAN_ID"
         const val EXTRA_WORKOUT_ID = "EXTRA_WORKOUT_ID"
         const val EXTRA_WORKOUT_TYPE = "EXTRA_WORKOUT_TYPE"
+        /** Session type picked on the setup screen for a run with no plan workout (SessionTypes key). */
+        const val EXTRA_CHOSEN_WORKOUT_TYPE = "EXTRA_CHOSEN_WORKOUT_TYPE"
+        /** "count" / "leave_open" — the runner's answer to "you have a plan session today". */
+        const val EXTRA_PLAN_SESSION_CHOICE = "EXTRA_PLAN_SESSION_CHOICE"
         const val EXTRA_WORKOUT_INTENSITY = "EXTRA_WORKOUT_INTENSITY"
         const val EXTRA_WORKOUT_DESCRIPTION = "EXTRA_WORKOUT_DESCRIPTION"
         const val EXTRA_PLAN_GOAL_TYPE = "EXTRA_PLAN_GOAL_TYPE"
@@ -1084,6 +1102,26 @@ class RunTrackingService : Service(), SensorEventListener {
         )
         private val _navUiState = MutableStateFlow(NavUiState())
         val navUiState: StateFlow<NavUiState> = _navUiState
+
+        /** Where the runner is in a phased session (warm-up / reps / recoveries / cool-down), for
+         *  the run screen's strip. Null outside a plan with at least two timeline entries. */
+        data class PhaseStripState(
+            val label: String,          // "REP 2 OF 4", "RECOVERY 2 OF 4", "WARM-UP", "SESSION COMPLETE"
+            val isWork: Boolean,
+            val remaining: String,      // "210 m left", "0:45 left"
+            val progress: Float,        // 0..1 through the current entry
+            val next: String?,          // "Recovery 2 · 60 s"
+            val targetPace: String?,    // "4:45–4:55/km" (work entries only)
+            val step: Int,
+            val stepCount: Int,
+            val finished: Boolean,
+            /** Watch form of [label]: "REP 2/4", "REC 2/4", "WARM-UP". */
+            val watchLabel: String = label,
+            val remainingSec: Int? = null,
+            val remainingMeters: Int? = null,
+        )
+        private val _phaseStrip = MutableStateFlow<PhaseStripState?>(null)
+        val phaseStrip: StateFlow<PhaseStripState?> = _phaseStrip
 
         // Talk-to-Coach trigger — set to true when watch taps to request coach conversation.
         // Observed by RunSessionViewModel; reset to false after handled.
@@ -1420,6 +1458,31 @@ class RunTrackingService : Service(), SensorEventListener {
     // Polyline passed via intent for nav simulation
     private var navSimulationPolyline: String? = null
 
+    // Session type the runner picked on the setup screen for a run with no plan workout
+    // (SessionTypes key, e.g. "intervals", "tempo", "race"). null = Free Run / Free Walk.
+    private var chosenWorkoutType: String? = null
+    // "count" / "leave_open" — saved on the run so the server knows whether it completes today's
+    // open plan session (runs.plan_session_choice).
+    private var planSessionChoice: String? = null
+
+    /** workout_type the AI coaching requests see: the plan's, else the runner's pick — but never a
+     *  race-day pick, which must be coached as a race (goal pace, ETA), not a training session. */
+    private val coachingWorkoutType: String?
+        get() = planWorkoutType ?: chosenWorkoutType?.takeUnless { it in SessionTypes.RACE_KEYS }
+
+    /** workout_type saved on the run. */
+    private val savedWorkoutType: String?
+        get() = planWorkoutType ?: chosenWorkoutType
+
+    /**
+     * A rep-style type (intervals, hill repeats, fartlek, walk-run) picked on the setup screen and
+     * run with no coaching plan: the runner manages the reps. Same rules as an AI interval plan,
+     * minus the plan's own cues: no km-split callouts, pace coaching, struggle or progress
+     * check-ins, finish ETA or pace-trend — HR, form/cadence and encouragement stay on.
+     */
+    private val isSelfManagedRepSession: Boolean
+        get() = !isCoachingPlanActive && chosenWorkoutType in SessionTypes.REP_KEYS
+
     // Coaching programme context (null when not a plan workout)
     private var planTrainingPlanId: String? = null
     private var planWorkoutId: String? = null
@@ -1497,6 +1560,15 @@ class RunTrackingService : Service(), SensorEventListener {
     private var dynamicPhaseTimeStartMin: Double = 0.0  // elapsed minutes when current phase began
     private var dynamicPhaseIsWorkInterval: Boolean = true  // false for recovery/walk phases
     private var dynamicPhaseDurationMin: Double = 0.0  // planned duration of current phase (0 = distance-based)
+    private var dynamicPhaseDistanceKm: Double = 0.0   // planned distance of current phase (0 = time-based)
+    private var dynamicCurrentPhase: live.airuncoach.airuncoach.network.model.DynamicCoachingPhase? = null
+    // Position in evaluateDynamicPhase's expanded timeline, and where (elapsed min / km) the
+    // current entry began — each entry's end is measured from here on its own measure.
+    private var dynamicTimelineIdx: Int = 0
+    private var dynamicTimelineAnchorMin: Double = 0.0
+    private var dynamicTimelineAnchorKm: Double = 0.0
+    /** Heart rate when the current timeline entry began: the HR-phase strip's progress starts here. */
+    private var hrAtTimelineEntryStart: Int? = null
 
     // Interval midpoint tracking — fires a live AI midpoint cue once per work rep
     private var lastRepMidpointFiredAtRep: Int = -1
@@ -1769,12 +1841,33 @@ class RunTrackingService : Service(), SensorEventListener {
             // send it BEFORE they update RunConfigHolder, which at that moment still holds the
             // previous (backed-out-of) session's config.
             // RunConfigHolder target/plan recovery runs below, once this intent's plan extras are parsed.
-            hasRoute = intent?.getBooleanExtra(EXTRA_HAS_ROUTE, false) == true
+            // Only from an intent that states it, and never mid-run. The watch-start push
+            // (AiRunCoachMessagingService) and the no-listener bootstrap send a bare
+            // ACTION_START_TRACKING_FROM_WATCH; reading "false" from it switched navigation off on
+            // every watch-started route run (Daniel 2026-12-01: no turn cues, logged as
+            // "Started run without route").
+            if (intent?.hasExtra(EXTRA_HAS_ROUTE) == true && !isTracking) {
+                hasRoute = intent.getBooleanExtra(EXTRA_HAS_ROUTE, false)
+            }
             intent?.getStringExtra(EXTRA_SESSION_TYPE)?.let { requestedType ->
                 currentActivityType = if (requestedType.equals("walk", ignoreCase = true)) "walk" else "run"
                 activityTypeSetFromSessionIntent = true
             }
-            aiCoachEnabledForSession = intent?.getBooleanExtra(EXTRA_AI_COACH_ENABLED, true) ?: true
+            // A full config intent (the ViewModel always sends EXTRA_SESSION_TYPE with one) states
+            // the session type and plan-session choice outright, null included, so a Free Run after
+            // an Intervals run can't inherit it. Bare follow-up intents (watch START) keep them.
+            if (intent?.hasExtra(EXTRA_SESSION_TYPE) == true && !isTracking) {
+                chosenWorkoutType = intent.getStringExtra(EXTRA_CHOSEN_WORKOUT_TYPE)?.takeIf { it.isNotBlank() }
+                planSessionChoice = intent.getStringExtra(EXTRA_PLAN_SESSION_CHOICE)?.takeIf { it.isNotBlank() }
+                if (chosenWorkoutType != null || planSessionChoice != null) {
+                    Log.d("RunTrackingService", "🏷️ Session type=$chosenWorkoutType planSessionChoice=$planSessionChoice")
+                }
+            }
+            // Only from an intent that states it, and not mid-run: a bare watch START (push or
+            // bootstrap) read "true" and switched coaching back on.
+            if (intent?.hasExtra(EXTRA_AI_COACH_ENABLED) == true && !isTracking) {
+                aiCoachEnabledForSession = intent.getBooleanExtra(EXTRA_AI_COACH_ENABLED, true)
+            }
             navSimulationPolyline = intent?.getStringExtra("EXTRA_ROUTE_POLYLINE")
             // Coaching programme context — only overwrite if the intent carries plan extras.
             // ACTION_START_TRACKING_FROM_WATCH and ACTION_START_TRACKING (from ViewModel's
@@ -1815,6 +1908,15 @@ class RunTrackingService : Service(), SensorEventListener {
                     dynamicCoachingPlan = gson.fromJson(dynamicPlanJson, live.airuncoach.airuncoach.network.model.DynamicSessionCoachingPlan::class.java)
                     sessionCoachingPlanComplete = false // Reset so new plan can fire all triggers
                     pendingPhaseAnnounce = null
+                    dynamicTimelineIdx = 0
+                    dynamicTimelineAnchorMin = 0.0
+                    dynamicTimelineAnchorKm = 0.0
+                    hrAtTimelineEntryStart = null
+                    dynamicCurrentPhase = null
+                    _phaseStrip.value = null
+                    recordedPhases.clear()
+                    lastExpandedTimeline = emptyList()
+                    dynamicCurrentPhaseName = null
                     lastPhaseTransitionCueMs = 0L
                     // Reset session memory for fresh run
                     sessionTopicsDiscussed.clear()
@@ -1850,7 +1952,10 @@ class RunTrackingService : Service(), SensorEventListener {
             // saved as an unlinked "free" run (Damion, 2026-10-10, run 6d8ee219).
             if (intent?.action != ACTION_PREPARE_FOR_WATCH) {
                 RunConfigHolder.getConfig()?.let { cfg ->
-                    val isPlanSession = planWorkoutId != null || dynamicCoachingPlan != null
+                    // A self-configured reps plan (SelfConfiguredSessionPlan) is built from the
+                    // free-run config itself, so that config IS this session's.
+                    val isPlanSession = planWorkoutId != null ||
+                        (dynamicCoachingPlan != null && !SelfConfiguredSessionPlan.isSelfConfigured(dynamicCoachingPlan))
                     // Plan context lost (service restart, bare watch START) but the configured
                     // session is a plan workout: adopt its link so the run still completes it.
                     if (planWorkoutId == null && dynamicCoachingPlan != null && cfg.workoutId != null) {
@@ -1891,6 +1996,10 @@ class RunTrackingService : Service(), SensorEventListener {
 
         when (intent?.action) {
             ACTION_START_TRACKING -> startTracking()
+            ACTION_SET_AI_COACH -> {
+                aiCoachEnabledForSession = intent?.getBooleanExtra(EXTRA_AI_COACH_ENABLED, true) ?: true
+                Log.d("RunTrackingService", "AI coach ${if (aiCoachEnabledForSession) "on" else "off (navigation only)"}")
+            }
             ACTION_STOP_TRACKING -> stopTracking(intent?.getStringExtra(EXTRA_COMPANION_RUN_ID))
             ACTION_PAUSE_TRACKING -> pauseTracking()
             ACTION_RESUME_TRACKING -> resumeTracking()
@@ -1995,10 +2104,7 @@ class RunTrackingService : Service(), SensorEventListener {
             return
         }
         try {
-            startForeground(
-                NOTIFICATION_ID,
-                createNotification("Watch Ready", "Press START on your watch to begin")
-            )
+            startForegroundTyped(createNotification("Watch Ready", "Press START on your watch to begin"))
             isInWatchStandby = true
             Log.d("RunTrackingService", "⌚ Service in standby — foreground started, waiting for watch START")
         } catch (e: Exception) {
@@ -2024,6 +2130,10 @@ class RunTrackingService : Service(), SensorEventListener {
         sessionCoachingTone = null
         sessionCoachingIntensity = null
         dynamicCoachingPlan = null
+        chosenWorkoutType = null
+        planSessionChoice = null
+        hasRoute = false
+        aiCoachEnabledForSession = true
     }
 
     private fun startTracking() {
@@ -2078,7 +2188,7 @@ class RunTrackingService : Service(), SensorEventListener {
         // CRITICAL: Call startForeground IMMEDIATELY to avoid ANR
         try {
             val startingLabel = if (currentActivityType == "walk") "Starting walk..." else "Starting run..."
-            startForeground(NOTIFICATION_ID, createNotification(startingLabel, "Initializing GPS"))
+            startForegroundTyped(createNotification(startingLabel, "Initializing GPS"))
             Log.d("RunTrackingService", "Foreground service started successfully")
         } catch (e: Exception) {
             // Most common cause: Android 14+ blocks starting a location-type foreground
@@ -2102,6 +2212,7 @@ class RunTrackingService : Service(), SensorEventListener {
         isInWatchStandby = false
         preCacheSystemAudio()  // Warm the pause/resume audio cache before any pause can happen
         _currentRunSession.value = null  // Clear stale data from previous run
+        _phaseStrip.value = null
         _uploadComplete.value = null
         _isServiceRunning.value = true
         _firstGpsPoint.value = null      // Reset route recognition for new run
@@ -2188,6 +2299,7 @@ class RunTrackingService : Service(), SensorEventListener {
         totalElevationGain = 0.0
         hasGpsElevation = false
         currentSmoothedGrade = 0.0
+        recentWindowGrades.clear()
         steepestWindowInclinePct = 0f
         steepestWindowDeclinePct = 0f
         totalElevationLoss = 0.0
@@ -2548,9 +2660,32 @@ class RunTrackingService : Service(), SensorEventListener {
         }
         routeNavigator = RouteNavigator(points, turns)
         navPendingCue = null
+        prefetchTurnAudio(routeNavigator!!.turnNowTexts())
         Log.d("Navigation", "Loaded ${turns.size} turn instructions, ${points.size} polyline points, route ${routeNavigator?.totalMeters?.toInt()}m")
         turns.forEachIndexed { i, t -> Log.d("Navigation", "  [$i] ${t.text}") }
         publishNavUiState()
+    }
+
+    private fun prefetchTurnAudio(texts: List<String>) {
+        navTurnAudio.clear()
+        if (!::apiService.isInitialized) return
+        val todo = texts.distinct()
+        serviceScope.launch {
+            // Three at a time: the first turns are needed soonest, and the server isn't flooded.
+            todo.chunked(3).forEach { batch ->
+                batch.map { text ->
+                    async {
+                        try {
+                            val tts = apiService.generateTts(GenerateTtsRequest(text = text, coachGender = currentUser?.coachGender, coachAccent = currentUser?.coachAccent))
+                            if (!tts.audio.isNullOrBlank()) navTurnAudio[text] = tts.audio to tts.format
+                        } catch (e: Exception) {
+                            Log.w("Navigation", "Turn audio prefetch failed (device TTS at that turn): ${e.message}")
+                        }
+                    }
+                }.awaitAll()
+            }
+            Log.d("Navigation", "Turn audio ready for ${navTurnAudio.size}/${todo.size} turns")
+        }
     }
 
     private fun currentSpeedMpsForNav(): Double? {
@@ -2573,22 +2708,24 @@ class RunTrackingService : Service(), SensorEventListener {
         navPendingCue?.let { cue ->
             if (!isMuted && canFireCoaching(isNavigation = true)) {
                 navPendingCue = null
-                announceNavigationNow(cue)
+                if (navTurnAudio.containsKey(cue)) announceNavigationNow(cue) else announceNavigationInCoachVoice(cue)
             }
         }
 
         val cues = nav.update(currentLat, currentLng, accuracyM.toDouble(), currentSpeedMpsForNav(), System.currentTimeMillis())
         for (cue in cues) {
             Log.d("Navigation", "${cue.kind}: ${cue.text}")
-            if (cue.kind == RouteNavigator.CueKind.WARNING) announceNavigationInCoachVoice(cue.text)
-            else announceNavigationNow(cue.text)
+            // Only the turn itself can't wait for a round-trip, and its audio is pre-fetched.
+            // Everything else is in the coach's voice too (device TTS only if that fails).
+            if (cue.kind == RouteNavigator.CueKind.TURN_NOW) announceNavigationNow(cue.text)
+            else announceNavigationInCoachVoice(cue.text)
         }
         publishNavUiState()
     }
 
     /**
-     * Time-critical cue (at the turn, off-route, rejoin): device TTS through the PRIORITY queue,
-     * no network round-trip. Deferred — not dropped — if the post-coaching gap blocks it.
+     * The turn itself: the pre-fetched coach-voice audio through the PRIORITY queue, no network
+     * round-trip; device TTS if it isn't there. Deferred — not dropped — if the post-coaching gap blocks it.
      */
     private fun announceNavigationNow(text: String) {
         if (isMuted) { Log.d("Navigation", "Muted — skipping: $text"); return }
@@ -2600,10 +2737,11 @@ class RunTrackingService : Service(), SensorEventListener {
         recordCoachingFired()
         _latestCoachingText.value = text
         coachingHistory.add(AiCoachingNote(time = getActiveRunDuration(), message = "Nav: $text"))
+        val cached = navTurnAudio[text]
         CoachingAudioQueue.enqueueNavigation(
             context = this@RunTrackingService,
-            base64Audio = null,
-            format = null,
+            base64Audio = cached?.first,
+            format = cached?.second,
             fallbackText = text,
             accent = currentUser?.coachAccent,
             gender = currentUser?.coachGender,
@@ -2726,6 +2864,8 @@ class RunTrackingService : Service(), SensorEventListener {
         // generic pace engine to prevent conflicting cues (e.g. "run faster to 5:10" during an aerobic
         // 5:30/km session because the race goal pace is 5:10).
         if (isCoachingPlanActive) return
+        // Self-managed reps: pace swings are the session, not something to correct.
+        if (isSelfManagedRepSession) return
         
         val now = System.currentTimeMillis()
         val tDist = targetDistance ?: inferredTargetDistance ?: return
@@ -3571,8 +3711,27 @@ class RunTrackingService : Service(), SensorEventListener {
     /** Whole-second form of [currentWatchClockMs] for the km-split clock. */
     private fun currentWatchClockSeconds(): Int = (currentWatchClockMs() / 1000L).toInt()
 
+    /**
+     * startForeground as a location service (the manifest's only type). Location is compulsory
+     * before a watch session is sent (PrepareRunOnWatchButton / iOS WatchLocationGate), and a
+     * phone run needs it anyway, so this is always allowed when it runs.
+     */
+    private fun startForegroundTyped(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
     private fun requestLocationUpdates() {
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            // A watch run carries on without phone GPS: the watch is the source and this was only
+            // the fallback for a quiet watch. Stopping here ended the whole run.
+            if (wasRunStartedByWatch || isInWatchStandby) {
+                Log.w("RunTrackingService", "No location permission: no phone GPS fallback, the watch run continues")
+                return
+            }
             Log.e("RunTrackingService", "Location permission not granted - stopping service")
             stopSelf()
             return
@@ -3940,6 +4099,25 @@ class RunTrackingService : Service(), SensorEventListener {
                                 if (idleMs > 0) {
                                     totalPausedMs += idleMs
                                     splitPausedMs += idleMs
+                                    // The phase timeline keeps its own clock anchors: move them back
+                                    // with the run clock, or a timed phase that started during the
+                                    // wait would last the credited time longer (iOS rebases the same).
+                                    // Back to the start if the wait had run through phases.
+                                    val creditMin = idleMs / 60_000.0
+                                    if (dynamicTimelineIdx > 0 && dynamicTimelineAnchorMin < creditMin) {
+                                        dynamicTimelineIdx = 0
+                                        dynamicTimelineAnchorMin = 0.0
+                                        dynamicTimelineAnchorKm = 0.0
+                                        recordedPhases.clear()
+                                    } else {
+                                        dynamicTimelineAnchorMin = (dynamicTimelineAnchorMin - creditMin).coerceAtLeast(0.0)
+                                        val creditSec = (idleMs / 1000L).toInt()
+                                        for (i in recordedPhases.indices) {
+                                            val r = recordedPhases[i]
+                                            recordedPhases[i] = r.copy(startSec = (r.startSec - creditSec).coerceAtLeast(0), endSec = (r.endSec - creditSec).coerceAtLeast(0))
+                                        }
+                                    }
+                                    dynamicPhaseTimeStartMin = (dynamicPhaseTimeStartMin - creditMin).coerceAtLeast(0.0)
                                     Log.d("RunTrackingService", "Auto-credited ${idleMs}ms of start-line idle time before first movement " +
                                         "(confirmed sustained ${windowPaceSecPerKm.toInt()}s/km over $START_IDLE_CONFIRM_SAMPLES samples)")
                                 }
@@ -4045,6 +4223,11 @@ class RunTrackingService : Service(), SensorEventListener {
                         if (-windowGrade > steepestWindowDeclinePct) steepestWindowDeclinePct = (-windowGrade).toFloat()
                         // Track current real-time grade for isOnHill (not the whole-run average)
                         currentSmoothedGrade = windowGrade
+                        recentWindowGrades.addLast(totalDistance to windowGrade)
+                        while (recentWindowGrades.isNotEmpty() &&
+                            totalDistance - recentWindowGrades.first().first > STRUGGLE_HILL_LOOKBACK_M) {
+                            recentWindowGrades.removeFirst()
+                        }
                         updateElevationCoaching(distanceIncrement, windowGrade, smoothedElevChange)
                     }
                 }
@@ -4176,7 +4359,7 @@ class RunTrackingService : Service(), SensorEventListener {
         // pace alerts, and periodic check-ins that provide all the effort guidance the runner
         // needs. A generic struggle prompt ("you seem to be slowing down") conflicts with and
         // duplicates the plan's reactive triggers and gives the runner a confusing second voice.
-        if (isCoachingPlanActive) {
+        if (isCoachingPlanActive || isSelfManagedRepSession) {
             isStruggling = false
             return
         }
@@ -4311,6 +4494,11 @@ class RunTrackingService : Service(), SensorEventListener {
                 Log.d("RunTrackingService", "Skipping km split coaching for interval coached session at ${currentKm}km")
                 return
             }
+            // Same for reps the runner manages themselves (setup screen → Intervals etc., no plan).
+            if (isSelfManagedRepSession) {
+                Log.d("RunTrackingService", "Skipping km split coaching for self-managed $chosenWorkoutType session at ${currentKm}km")
+                return
+            }
 
             // Only trigger AI coaching at the user's chosen interval (1km, 2km, 3km, 5km, 10km)
             // Suppress split coaching in the final 500m — only motivation allowed
@@ -4397,7 +4585,8 @@ class RunTrackingService : Service(), SensorEventListener {
                     coachAccent = currentUser?.coachAccent,
                     runnerName = currentUser?.name,
                     activityType = currentActivityType,
-                    userId = currentUser?.id
+                    userId = currentUser?.id,
+                    workoutType = coachingWorkoutType
                 )
                 val response = apiService.getTargetReachedCoaching(request)
                 coachingHistory.add(AiCoachingNote(
@@ -4485,10 +4674,12 @@ class RunTrackingService : Service(), SensorEventListener {
         // Reset per-tick flag - only one coaching trigger fires per location update
         hasCoachingFiredThisTick = false
 
+        publishPhaseStrip(displayDistanceKm)
+
         // ── 25/50/75% CHECK-INS — on time or not at all (see ProgressMilestones) ──
         // Evaluated before every other cue so a milestone inside its few-second window gets first
         // claim on a free slot. Plans with their own distance_pct triggers handle progress themselves.
-        if ((!isCoachingPlanActive || !isIntervalTypeSession) && !planHasProgressTriggers()) {
+        if ((!isCoachingPlanActive || !isIntervalTypeSession) && !isSelfManagedRepSession && !planHasProgressTriggers()) {
             maybeFireProgressMilestone(displayDistance, duration, avgSpeed)
         }
 
@@ -4501,10 +4692,14 @@ class RunTrackingService : Service(), SensorEventListener {
             // the distance declared in the coaching plan so that "remaining_m" conditions work.
             // Not for time-based plans (no phase has a distance): their totalDistanceKm is the
             // AI's guess (5 km for a 6×(2+3 min) walk-run) and would fake a finish line.
+            // Nor for plans mixing timed and distance phases: their totalDistanceKm leaves out (or
+            // guesses) the timed phases, so a 10 min warm-up + 4 × 400 m inferred a 1.6 km
+            // "finish" the runner had passed during the warm-up — final-stretch mode from there on.
             val isTimeBasedPlan = dynamicCoachingPlan?.phases.orEmpty().let { phases ->
                 phases.isNotEmpty() && phases.none { (it.distanceKm ?: 0.0) > 0.0 }
             }
-            if (targetDistance == null && !isTimeBasedPlan) {
+            val isMixedPlan = dynamicCoachingPlan?.let { planMixesTimeAndDistance(it) } == true
+            if (targetDistance == null && !isTimeBasedPlan && !isMixedPlan) {
                 val planDist = dynamicCoachingPlan?.targetMetrics?.totalDistanceKm
                 if (planDist != null && planDist > 0) {
                     targetDistance = planDist * 1000.0
@@ -4544,9 +4739,9 @@ class RunTrackingService : Service(), SensorEventListener {
             // cues, but the HR timer provides supplemental aerobic zone awareness.
             val allowGenericPrompts = !isCoachingPlanActive || !isIntervalTypeSession
             if (allowGenericPrompts) {
-                checkPhaseChange(phase)
+                if (!isSelfManagedRepSession) checkPhaseChange(phase)
 
-                if (!hasCoachingFiredThisTick) {
+                if (!hasCoachingFiredThisTick && !isSelfManagedRepSession) {
                     val now = System.currentTimeMillis()
                     val isInitial500m = last500mMilestone == 0
                     val timeSinceLastCoaching = now - lastGlobalCoachingTime
@@ -4636,7 +4831,9 @@ class RunTrackingService : Service(), SensorEventListener {
             linkedPlanId = planTrainingPlanId,
             planProgressWeek = planWeekNumber,
             planProgressWeeks = planTotalWeeks,
-            workoutType = planWorkoutType,
+            workoutType = savedWorkoutType,
+            planSessionChoice = planSessionChoice,
+            sessionPhases = sessionPhasesSnapshot(),
             workoutIntensity = planWorkoutIntensity,
             workoutDescription = planWorkoutDescription,
             // Group run link — stamped on the session itself (not just read from the service
@@ -5624,6 +5821,8 @@ class RunTrackingService : Service(), SensorEventListener {
             planProgressWeek = runSession.planProgressWeek,
             planProgressWeeks = runSession.planProgressWeeks,
             workoutType = runSession.workoutType,
+            planSessionChoice = runSession.planSessionChoice ?: planSessionChoice,
+            sessionPhases = sessionPhasesSnapshot() ?: runSession.sessionPhases,
             workoutIntensity = runSession.workoutIntensity,
             workoutDescription = runSession.workoutDescription,
             // Group run context if this run is part of a group
@@ -6067,7 +6266,7 @@ class RunTrackingService : Service(), SensorEventListener {
         withContext(Dispatchers.Main) {
             try {
                 val label = if (isWalk) "Reconnecting to your walk…" else "Reconnecting to your run…"
-                startForeground(NOTIFICATION_ID, createNotification(label, "Syncing with your Garmin watch"))
+                startForegroundTyped(createNotification(label, "Syncing with your Garmin watch"))
             } catch (e: Exception) {
                 Log.e("RunTrackingService", "Failed to start foreground service during reattach", e)
                 com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().recordException(e)
@@ -6622,6 +6821,7 @@ class RunTrackingService : Service(), SensorEventListener {
         // we should leave the state intact for the START_STICKY restart to find it.
         if (!isTracking) {
             _currentRunSession.value = null
+            _phaseStrip.value = null
             Log.d("RunTrackingService", "onDestroy: cleared companion _currentRunSession (was not tracking)")
         }
         // Tell the watch if a run ended without stopTracking(). Not while one is live or paused:
@@ -6677,6 +6877,7 @@ class RunTrackingService : Service(), SensorEventListener {
     }
 
     private fun playCoachingAudio(base64Audio: String?, format: String?, fallbackText: String) {
+        if (!aiCoachEnabledForSession) return
         // Clean the message (normalize pace differences, format time values)
         val cleanedText = cleanCoachingMessage(fallbackText)
         
@@ -6712,6 +6913,8 @@ class RunTrackingService : Service(), SensorEventListener {
      * Returns true if coaching is allowed, false if it should be suppressed.
      */
     private fun canFireCoaching(isNavigation: Boolean = false, bypassDistanceGate: Boolean = false): Boolean {
+        // AI Coach off: navigation only (and pause/resume, which don't come through here).
+        if (!isNavigation && !aiCoachEnabledForSession) return false
         val now = System.currentTimeMillis()
         val minGapMs = if (isNavigation) NAV_COACHING_MIN_GAP_MS else GLOBAL_COACHING_MIN_GAP_MS
         val timeSinceLastCoaching = now - lastGlobalCoachingTime
@@ -6759,11 +6962,13 @@ class RunTrackingService : Service(), SensorEventListener {
         // phase transitions take the bypassDistanceGate path above and are unaffected.
         // (check500mMilestones() itself doesn't come through here, so this can't deadlock it.)
         if (totalDistance < 500.0) return false
-        if (coachingFeaturePrefs.halfKmCheckInEnabled && last500mMilestone == 0) return false
+        // Self-managed reps never get the 500 m check-in (check500mMilestones is skipped for
+        // them), so waiting for it would mute their HR, form and encouragement cues all session.
+        if (coachingFeaturePrefs.halfKmCheckInEnabled && last500mMilestone == 0 && !isSelfManagedRepSession) return false
         // Split-proximity lockout: within the last 150 m before a km-split boundary, leave the
         // slot for the split so it is never queued behind a discretionary cue and announced
         // late (iOS heard "you're at 1 kilometre" at 1.10 km on 17 Sep for exactly this reason).
-        if (coachingFeaturePrefs.kmSplitsEnabled && !isCoachingPlanActive) {
+        if (coachingFeaturePrefs.kmSplitsEnabled && !isCoachingPlanActive && !isSelfManagedRepSession) {
             val intervalM = coachingFeaturePrefs.kmSplitIntervalKm.coerceAtLeast(1) * 1000.0
             val toNextSplit = intervalM - (totalDistance % intervalM)
             if (toNextSplit <= 150.0) return false
@@ -6819,6 +7024,8 @@ class RunTrackingService : Service(), SensorEventListener {
         // A plan workout's length comes from its plan; guessing a race distance would fake a
         // finish line inside a time-based session (see startTracking()'s Dashboard fallback).
         if (planWorkoutId != null || dynamicCoachingPlan != null) return
+        // Self-managed reps have no finish line to guess either.
+        if (isSelfManagedRepSession) return
         // Previously the first inference was permanent. With 1000 m in the candidate list that
         // meant every target-less run inferred "1 km" at 850 m, then — once past 1 km —
         // remaining went negative forever: no final cues, no final-stretch quiet zone, and
@@ -7074,6 +7281,7 @@ class RunTrackingService : Service(), SensorEventListener {
         eventType: String,
         eventPhase: String
     ) {
+        if (!aiCoachEnabledForSession) return
         if (!coachingFeaturePrefs.motivationalCoachingEnabled) return
         hasCoachingFiredThisTick = true
         recordCoachingFired()
@@ -7228,7 +7436,10 @@ class RunTrackingService : Service(), SensorEventListener {
         evaluateDynamicPhase(currentDistanceKm, plan)
 
         val now = System.currentTimeMillis()
-        val currentPhase = plan.phases.getOrNull(dynamicCurrentPhaseIndex)
+        // dynamicCurrentPhaseIndex indexes the expanded (per-rep) timeline, not plan.phases — the
+        // phase itself is tracked separately (indexing plan.phases with it gave rep 2 of a
+        // warm-up + 4 × (work, recovery) + cool-down session the cool-down's targets).
+        val currentPhase = dynamicCurrentPhase
 
         // Resolve per-phase HR / pace targets — fall back to plan-level targets if phase has none
         val phaseHRMax = currentPhase?.targetHRMax ?: plan.targetMetrics.mainEffortHRMax
@@ -7273,6 +7484,10 @@ class RunTrackingService : Service(), SensorEventListener {
                     else if ((trigger.type.contains("session_complete") || trigger.type.contains("session_end")) &&
                         plan.phases.isNotEmpty() && plan.phases.none { (it.distanceKm ?: 0.0) > 0.0 } &&
                         trigger.condition.contains("distance")) false
+                    // A plan mixing timed and distance phases ends when its last phase does
+                    // (evaluateDynamicPhase's safety net): any fixed time or distance here is a guess.
+                    else if ((trigger.type.contains("session_complete") || trigger.type.contains("session_end")) &&
+                        planMixesTimeAndDistance(plan)) false
                     else evaluateConditionExpression(
                         trigger.condition, phaseHRMin, phaseHRMax, phasePaceMin, phasePaceMax, currentDistanceKm, currentPhaseBaseName
                     )
@@ -7429,7 +7644,7 @@ class RunTrackingService : Service(), SensorEventListener {
                     trigger.type.contains("heart_rate_high")
                 var triggerToFire = trigger
                 if (isHrHigh && !dynamicPhaseIsWorkInterval && dynamicCurrentPhaseName != null) {
-                    val recoverySec = (getActiveRunDuration() / 60_000.0 - dynamicPhaseTimeStartMin) * 60.0
+                    val recoverySec = (currentWatchClockMs() / 60_000.0 - dynamicPhaseTimeStartMin) * 60.0
                     if (recoverySec < RECOVERY_HR_HIGH_GRACE_SEC) continue
                     triggerToFire = trigger.copy(
                         message = "Heart rate's still {hr} — keep walking and let it come down before the next one.",
@@ -7539,7 +7754,7 @@ class RunTrackingService : Service(), SensorEventListener {
         val snapshotPaceSecPerKm = parsePaceToSeconds(currentPace).let { if (it > 0) it.toInt() else null }
         val snapshotCadence = currentCadence.takeIf { it > 0 }
         val snapshotDistKm = currentDistanceKm
-        val snapshotElapsedMin = getActiveRunDuration() / 60_000.0
+        val snapshotElapsedMin = currentWatchClockMs() / 60_000.0
         val snapshotGrade = currentSmoothedGrade
         val snapshotElevGain = totalElevationGain
         val snapshotTargetDistKm = targetDistance?.let { it / 1000.0 }
@@ -7602,7 +7817,9 @@ class RunTrackingService : Service(), SensorEventListener {
         // e.g. "warmup (5min easy) → tempo_block (20min threshold 4:50-5:05/km) → cooldown (5min easy)"
         val phasesSummary = plan.phases.joinToString(" → ") { ph ->
             val reps = if ((ph.repetitions ?: 1) > 1) "${ph.repetitions}×" else ""
-            val duration = ph.durationMinutes?.let { "${it.toInt()}min" }
+            val duration = ph.untilHrAtLeast?.let { "until HR ${it}bpm" }
+                ?: ph.untilHrAtMost?.let { "until HR down to ${it}bpm" }
+                ?: ph.durationMinutes?.let { "${it.toInt()}min" }
                 ?: ph.distanceKm?.let { "${it}km" }
                 ?: ""
             val effort = ph.effort.takeIf { it != "moderate" } ?: ""
@@ -7627,6 +7844,12 @@ class RunTrackingService : Service(), SensorEventListener {
             phaseElapsedMin = null
             phaseRemainingMin = null
         }
+        // Distance-based phase (a 400 m rep): its length and what's left, so the coach can say
+        // "200 m to go" instead of guessing.
+        val phaseDistM: Int? = dynamicPhaseDistanceKm.takeIf { it > 0 }?.let { (it * 1000).toInt() }
+        val phaseRemainingM: Int? = phaseDistM?.let { total ->
+            (total - ((snapshotDistKm - dynamicPhaseDistanceStartKm) * 1000).toInt()).coerceIn(0, total)
+        }
 
         serviceScope.launch {
             try {
@@ -7646,6 +7869,8 @@ class RunTrackingService : Service(), SensorEventListener {
                     isWorkPhase = dynamicPhaseIsWorkInterval.takeIf { currentRepNum != null },
                     phaseElapsedMinutes = phaseElapsedMin,
                     phaseRemainingMinutes = phaseRemainingMin,
+                    phaseDistanceMeters = phaseDistM,
+                    phaseRemainingMeters = phaseRemainingM,
                     phasesSummary = phasesSummary,
                     sessionType = plan.sessionType ?: "run",
                     sessionGoal = plan.sessionGoal ?: "",
@@ -7818,7 +8043,7 @@ class RunTrackingService : Service(), SensorEventListener {
                 val td = (targetDistance ?: 0.0) / 1000.0
                 if (td > 0) (currentDistanceKm / td * 100.0) else return false
             }
-            "elapsed_min"    -> getActiveRunDuration() / 60_000.0
+            "elapsed_min"    -> currentWatchClockMs() / 60_000.0
             // Metres remaining to target distance (e.g. "remaining_m < 500" for final 500m cue)
             "remaining_m"    -> {
                 val td = targetDistance ?: inferredTargetDistance ?: return false
@@ -7829,7 +8054,7 @@ class RunTrackingService : Service(), SensorEventListener {
             // Minutes remaining to target duration (e.g. "remaining_min < 5" for final 5-min cue)
             "remaining_min"  -> {
                 val totalDurMs = (dynamicCoachingPlan?.targetMetrics?.totalDurationMinutes ?: return false) * 60_000.0
-                val remainingMs = totalDurMs - getActiveRunDuration()
+                val remainingMs = totalDurMs - currentWatchClockMs()
                 if (remainingMs < 0) return false  // Already past target duration
                 remainingMs / 60_000.0
             }
@@ -7907,6 +8132,347 @@ class RunTrackingService : Service(), SensorEventListener {
         }
     }
 
+    /** One entry of a dynamic plan's per-rep timeline (repeated phases expanded and interleaved). */
+    private data class ExpandedPhase(
+        val phase: live.airuncoach.airuncoach.network.model.DynamicCoachingPhase,
+        val repNumber: Int,          // 1-indexed rep number (1 for non-repeating phases)
+        val totalReps: Int,          // total reps for this phase (1 for non-repeating)
+        val cumulativeMinStart: Double,
+        val cumulativeKmStart: Double,
+        val durationMin: Double,
+        val distKm: Double
+    )
+
+    /**
+     * Repeated phases expanded into individual rep entries. Consecutive phases with
+     * repetitions > 1 form a group and interleave: work ×4 + recovery ×4 →
+     * work 1, recovery 1, work 2, recovery 2, …
+     */
+    private fun expandDynamicTimeline(phases: List<live.airuncoach.airuncoach.network.model.DynamicCoachingPhase>): List<ExpandedPhase> {
+        val expanded = mutableListOf<ExpandedPhase>()
+        var cumMin = 0.0
+        var cumKm = 0.0
+        var i = 0
+        while (i < phases.size) {
+            val phase = phases[i]
+            val reps = (phase.repetitions ?: 1).coerceAtLeast(1)
+            if (reps > 1) {
+                val groupPhases = mutableListOf(phase)
+                var j = i + 1
+                while (j < phases.size && (phases[j].repetitions ?: 1) > 1) {
+                    groupPhases.add(phases[j])
+                    j++
+                }
+                repeat(reps) { repIdx ->
+                    for ((k, gp) in groupPhases.withIndex()) {
+                        // No recovery after the last rep when more follows (the cool-down is the
+                        // recovery): Daniel's 4 × 400 m ended rep 4 → 60 s recovery → cool-down.
+                        if (repIdx == reps - 1 && k > 0 && j < phases.size && isRecoveryPhaseName(gp.name)) continue
+                        val pMin = gp.durationMinutes ?: 0.0
+                        val pKm = gp.distanceKm ?: 0.0
+                        expanded.add(ExpandedPhase(gp, repIdx + 1, reps, cumMin, cumKm, pMin, pKm))
+                        cumMin += pMin
+                        cumKm += pKm
+                    }
+                }
+                i = j
+            } else {
+                val pMin = phase.durationMinutes ?: 0.0
+                val pKm = phase.distanceKm ?: 0.0
+                expanded.add(ExpandedPhase(phase, 1, 1, cumMin, cumKm, pMin, pKm))
+                cumMin += pMin
+                cumKm += pKm
+                i++
+            }
+        }
+        return expanded
+    }
+
+    private fun timelineUsesTime(e: ExpandedPhase, isIntervalPlan: Boolean) =
+        e.durationMin > 0 && (isIntervalPlan || e.distKm <= 0.0)
+
+    /** A heart-rate phase (HR fartlek): ends on live HR, not time or distance. */
+    private fun isHrPhase(e: ExpandedPhase) = e.phase.untilHrAtLeast != null || e.phase.untilHrAtMost != null
+
+    /**
+     * Live HR for HR phases, else null (the phase falls back to time). checkHeartRateStaleness
+     * zeroes currentHeartRate after HR_STALE_MS without a sample; iOS expires it the same way.
+     */
+    private fun liveHrForPhase(): Int? = currentHeartRate.takeIf { it > 0 }
+
+    private fun hrPhaseDone(e: ExpandedPhase, elapsedMinutes: Double): Boolean {
+        val p = e.phase
+        val inSec = (elapsedMinutes - dynamicTimelineAnchorMin) * 60.0
+        if (inSec >= (p.maxSeconds ?: 300)) return true
+        if (inSec < (p.minSeconds ?: 20)) return false
+        val hr = liveHrForPhase() ?: return inSec >= (p.hrFallbackSeconds ?: 90)
+        p.untilHrAtLeast?.let { return hr >= it }
+        p.untilHrAtMost?.let { return hr <= it }
+        return true
+    }
+
+    private fun timelineEntryDone(e: ExpandedPhase, isIntervalPlan: Boolean, currentDistanceKm: Double, elapsedMinutes: Double): Boolean =
+        when {
+            isHrPhase(e) -> hrPhaseDone(e, elapsedMinutes)
+            timelineUsesTime(e, isIntervalPlan) -> elapsedMinutes >= dynamicTimelineAnchorMin + e.durationMin
+            e.distKm > 0 -> currentDistanceKm >= dynamicTimelineAnchorKm + e.distKm
+            else -> true  // zero-length entry — nothing to run
+        }
+
+    /**
+     * Advance through the timeline in order. Each entry ends on its own measure (time or
+     * distance) counted from where the runner actually entered it. Time and distance used to be
+     * summed separately from the start of the run, so in a mixed session the distance phases
+     * ignored everything covered during the timed ones: after a 10 min warm-up (~1.5 km) a
+     * 4 × 400 m set looked already done and the engine went straight from warm-up to recoveries
+     * and cool-down (Wayne, 2026-11-20). Idempotent within a tick: the run-screen strip and the
+     * coaching engine both call it.
+     */
+    private fun advanceDynamicTimeline(expanded: List<ExpandedPhase>, isIntervalPlan: Boolean, currentDistanceKm: Double, elapsedMinutes: Double) {
+        if (expanded.isEmpty()) return
+        lastExpandedTimeline = expanded
+        if (dynamicTimelineIdx > expanded.lastIndex) dynamicTimelineIdx = expanded.lastIndex
+        while (dynamicTimelineIdx < expanded.lastIndex &&
+            timelineEntryDone(expanded[dynamicTimelineIdx], isIntervalPlan, currentDistanceKm, elapsedMinutes)) {
+            val done = expanded[dynamicTimelineIdx]
+            val startMin = dynamicTimelineAnchorMin
+            val startKm = dynamicTimelineAnchorKm
+            // The next entry starts exactly where this one ended on this one's own measure, and at
+            // the current reading on the other (ticks are ~1 s apart).
+            if (timelineUsesTime(done, isIntervalPlan)) {
+                dynamicTimelineAnchorMin += done.durationMin
+                dynamicTimelineAnchorKm = currentDistanceKm
+            } else if (done.distKm > 0) {
+                dynamicTimelineAnchorKm += done.distKm
+                dynamicTimelineAnchorMin = elapsedMinutes
+            } else if (isHrPhase(done)) {
+                // Ended now, on heart rate (or its time limit): the next entry starts here.
+                dynamicTimelineAnchorMin = elapsedMinutes
+                dynamicTimelineAnchorKm = currentDistanceKm
+            }
+            hrAtTimelineEntryStart = liveHrForPhase()
+            recordPhase(done, startMin, startKm, dynamicTimelineAnchorMin, dynamicTimelineAnchorKm)
+            dynamicTimelineIdx++
+        }
+    }
+
+    // ── Phases as run (runs.session_phases) ──────────────────────────────────
+    private val recordedPhases = mutableListOf<live.airuncoach.airuncoach.domain.model.SessionPhaseRecord>()
+    private var lastExpandedTimeline: List<ExpandedPhase> = emptyList()
+
+    private fun phaseRecordKind(e: ExpandedPhase): String {
+        val n = e.phase.name.lowercase()
+        return when {
+            n.contains("warm") -> "warmup"
+            n.contains("cool") -> "cooldown"
+            isRecoveryPhaseName(e.phase.name) -> "recovery"
+            e.totalReps > 1 -> "work"
+            else -> "steady"
+        }
+    }
+
+    private fun phaseRecordLabel(e: ExpandedPhase, kind: String): String = when (kind) {
+        "warmup" -> "Warm-up"
+        "cooldown" -> "Cool-down"
+        "recovery" -> if (e.totalReps > 1) "Recovery ${e.repNumber}" else "Recovery"
+        "work" -> "Rep ${e.repNumber}"
+        else -> e.phase.name.replace('_', ' ').trim().replaceFirstChar { it.uppercase() }
+    }
+
+    private fun recordPhase(e: ExpandedPhase, startMin: Double, startKm: Double, endMin: Double, endKm: Double) {
+        val kind = phaseRecordKind(e)
+        recordedPhases.add(live.airuncoach.airuncoach.domain.model.SessionPhaseRecord(
+            label = phaseRecordLabel(e, kind),
+            kind = kind,
+            rep = if (e.totalReps > 1) e.repNumber else null,
+            startSec = Math.round(startMin * 60).toInt(),
+            endSec = Math.round(endMin * 60).toInt(),
+            startM = Math.round(startKm * 1000).toInt(),
+            endM = Math.round(endKm * 1000).toInt(),
+            targetPaceMinSec = if (kind == "work") e.phase.targetPaceMin else null,
+            targetPaceMaxSec = if (kind == "work") e.phase.targetPaceMax else null,
+        ))
+    }
+
+    /** Finished phases plus the one in progress, cut at the current reading. Null without a phased plan. */
+    private fun sessionPhasesSnapshot(): List<live.airuncoach.airuncoach.domain.model.SessionPhaseRecord>? {
+        val expanded = lastExpandedTimeline
+        if (expanded.size < 2) return null
+        val out = recordedPhases.toMutableList()
+        val idx = dynamicTimelineIdx.coerceIn(0, expanded.lastIndex)
+        if (idx >= recordedPhases.size) {
+            val e = expanded[idx]
+            val kind = phaseRecordKind(e)
+            val nowSec = (currentWatchClockMs() / 1000L).toInt()
+            val startSec = Math.round(dynamicTimelineAnchorMin * 60).toInt()
+            val nowM = Math.round(totalDistance).toInt()
+            val startM = Math.round(dynamicTimelineAnchorKm * 1000).toInt()
+            if (nowSec - startSec >= 5) {
+                // A finished timeline's last entry may run on past its end: cut it where it ended.
+                val endSec = if (timelineUsesTime(e, dynamicCoachingPlan?.cueingStrategy == "interval"))
+                    minOf(nowSec, startSec + Math.round(e.durationMin * 60).toInt()) else nowSec
+                out.add(live.airuncoach.airuncoach.domain.model.SessionPhaseRecord(
+                    label = phaseRecordLabel(e, kind), kind = kind,
+                    rep = if (e.totalReps > 1) e.repNumber else null,
+                    startSec = startSec, endSec = endSec, startM = startM, endM = maxOf(nowM, startM),
+                    targetPaceMinSec = if (kind == "work") e.phase.targetPaceMin else null,
+                    targetPaceMaxSec = if (kind == "work") e.phase.targetPaceMax else null,
+                ))
+            }
+        }
+        return out.takeIf { it.isNotEmpty() }
+    }
+
+    /** Run-screen phase strip label: "REP 2 OF 4", "RECOVERY 2 OF 4", "WARM-UP", "COOL-DOWN". */
+    private fun phaseStripLabel(e: ExpandedPhase, isWork: Boolean): String {
+        val n = e.phase.name.lowercase()
+        val base = when {
+            n.contains("warm") -> "WARM-UP"
+            n.contains("cool") -> "COOL-DOWN"
+            !isWork && n.startsWith("walk") -> "WALK"
+            !isWork -> "RECOVERY"
+            e.totalReps > 1 && (n.startsWith("run") || n.startsWith("jog")) -> "RUN"
+            e.totalReps > 1 -> "REP"
+            else -> e.phase.name.replace('_', ' ').replace(Regex("\\s+"), " ").trim().uppercase()
+        }
+        return if (e.totalReps > 1) "$base ${e.repNumber} OF ${e.totalReps}" else base
+    }
+
+    private fun isRecoveryPhaseName(name: String): Boolean = name.lowercase().let {
+        it.startsWith("recovery") || it.startsWith("walk") || it.startsWith("rest") || it.startsWith("float") ||
+            (it.contains("walk") && (it.contains("warm") || it.contains("cool")))
+    }
+
+    private fun stripMeasure(e: ExpandedPhase, isIntervalPlan: Boolean): String? = when {
+        e.phase.untilHrAtLeast != null -> "to ${e.phase.untilHrAtLeast} bpm"
+        e.phase.untilHrAtMost != null -> "down to ${e.phase.untilHrAtMost} bpm"
+        timelineUsesTime(e, isIntervalPlan) -> {
+            val secs = Math.round(e.durationMin * 60.0).toInt()
+            if (secs < 120) "$secs s" else if (secs % 60 == 0) "${secs / 60} min" else "${secs / 60}:${String.format("%02d", secs % 60)}"
+        }
+        e.distKm > 0 -> if (e.distKm < 1.0) "${Math.round(e.distKm * 1000).toInt()} m" else String.format(java.util.Locale.US, "%.1f km", e.distKm).replace(".0 km", " km")
+        else -> null
+    }
+
+    private fun stripPace(sec: Int?): String? = sec?.takeIf { it > 0 }?.let { "${it / 60}:${String.format("%02d", it % 60)}" }
+
+    /**
+     * Publishes where the runner is in a phased session for the run screen's strip
+     * ("REP 2 OF 4 · 210 m left"). Called every tick, independent of whether a cue may fire, so
+     * the strip keeps moving while the coach is speaking, muted or turned off.
+     */
+    private fun publishPhaseStrip(currentDistanceKm: Double) {
+        val plan = dynamicCoachingPlan
+        if (plan == null) { if (_phaseStrip.value != null) { _phaseStrip.value = null; sendPhaseToWatches(null) }; return }
+        val expanded = expandDynamicTimeline(plan.phases.sortedBy { it.order })
+        if (expanded.size < 2) { if (_phaseStrip.value != null) { _phaseStrip.value = null; sendPhaseToWatches(null) }; return }
+        val isIntervalPlan = plan.cueingStrategy == "interval"
+        val elapsedMinutes = currentWatchClockMs() / 60000.0
+        advanceDynamicTimeline(expanded, isIntervalPlan, currentDistanceKm, elapsedMinutes)
+        val idx = dynamicTimelineIdx.coerceIn(0, expanded.lastIndex)
+        val e = expanded[idx]
+        val finished = idx == expanded.lastIndex && timelineEntryDone(e, isIntervalPlan, currentDistanceKm, elapsedMinutes)
+        val isWork = !isRecoveryPhaseName(e.phase.name) && !e.phase.name.lowercase().let { it.contains("warm") || it.contains("cool") }
+        var remSec: Int? = null
+        var remM: Int? = null
+        val (remaining, progress) = when {
+            isHrPhase(e) -> {
+                // "HR 152 → 165": live heart rate against the target, progress from where it started.
+                val target = e.phase.untilHrAtLeast ?: e.phase.untilHrAtMost ?: 0
+                val hr = liveHrForPhase()
+                if (hrAtTimelineEntryStart == null && hr != null) hrAtTimelineEntryStart = hr
+                val start = hrAtTimelineEntryStart
+                val frac = if (hr != null && start != null && target != start)
+                    ((hr - start).toDouble() / (target - start)).coerceIn(0.0, 1.0) else 0.0
+                (if (hr != null) "HR $hr → $target" else "No heart rate: ends on time") to frac.toFloat()
+            }
+            timelineUsesTime(e, isIntervalPlan) -> {
+                val leftSec = ((e.durationMin - (elapsedMinutes - dynamicTimelineAnchorMin)) * 60.0).coerceAtLeast(0.0)
+                val s = Math.ceil(leftSec).toInt()
+                remSec = s
+                "${s / 60}:${String.format("%02d", s % 60)} left" to
+                    (1.0 - leftSec / (e.durationMin * 60.0)).toFloat().coerceIn(0f, 1f)
+            }
+            e.distKm > 0 -> {
+                val leftM = ((e.distKm - (currentDistanceKm - dynamicTimelineAnchorKm)) * 1000.0).coerceAtLeast(0.0)
+                remM = Math.round(leftM).toInt()
+                val txt = if (leftM >= 1000) String.format(java.util.Locale.US, "%.2f km left", leftM / 1000.0)
+                          else "${(Math.round(leftM / 10.0) * 10).toInt()} m left"
+                txt to (1.0 - leftM / (e.distKm * 1000.0)).toFloat().coerceIn(0f, 1f)
+            }
+            else -> "" to 0f
+        }
+        val nextEntry = expanded.getOrNull(idx + 1)
+        val next = nextEntry?.let { n ->
+            val nWork = !isRecoveryPhaseName(n.phase.name) && !n.phase.name.lowercase().let { it.contains("warm") || it.contains("cool") }
+            val label = phaseStripLabel(n, nWork).lowercase().replaceFirstChar { it.uppercase() }
+                .replace(Regex(" (\\d+) of (\\d+)$"), " $1")
+            listOfNotNull(label, stripMeasure(n, isIntervalPlan)).joinToString(" · ")
+        }
+        val pMin = stripPace(e.phase.targetPaceMin)
+        val pMax = stripPace(e.phase.targetPaceMax)
+        val target = when {
+            !isWork -> null
+            pMin != null && pMax != null && pMin != pMax -> "$pMin–$pMax/km"
+            pMin != null -> "$pMin/km"
+            pMax != null -> "$pMax/km"
+            else -> null
+        }
+        val state = PhaseStripState(
+            label = if (finished) "SESSION COMPLETE" else phaseStripLabel(e, isWork),
+            isWork = isWork && !finished,
+            remaining = if (finished) "" else remaining,
+            progress = if (finished) 1f else progress,
+            next = if (finished) null else next,
+            targetPace = if (finished) null else target,
+            step = idx + 1,
+            stepCount = expanded.size,
+            finished = finished,
+            watchLabel = if (finished) "DONE" else phaseStripLabel(e, isWork)
+                .replace(" OF ", "/").replace("RECOVERY", "REC").replace("COOL-DOWN", "COOL DOWN"),
+            remainingSec = if (finished) null else remSec,
+            remainingMeters = if (finished) null else remM,
+        )
+        if (_phaseStrip.value != state) _phaseStrip.value = state
+        sendPhaseToWatches(state)
+    }
+
+    private var lastWatchPhaseLabel: String? = null
+    private var lastWatchPhaseSentMs = 0L
+
+    /** Rep strip → watch run screens, on each phase change and every 5 s (the watch counts down between). */
+    private fun sendPhaseToWatches(state: PhaseStripState?) {
+        val now = System.currentTimeMillis()
+        val label = state?.watchLabel
+        if (label == lastWatchPhaseLabel && now - lastWatchPhaseSentMs < 5_000L) return
+        if (state == null && lastWatchPhaseLabel == null) return
+        lastWatchPhaseLabel = label
+        lastWatchPhaseSentMs = now
+        try {
+            val garmin = garminWatchManager?.takeIf { it.isWatchConnected.value }
+            val samsung = samsungWatchManager?.takeIf { it.isWatchConnected.value }
+            if (state == null) {
+                garmin?.sendPhaseCleared(); samsung?.sendPhaseCleared(); return
+            }
+            val next = state.next?.replace("Recovery", "Rec")
+            garmin?.sendPhase(state.watchLabel, state.isWork, state.remainingSec, state.remainingMeters, next, state.targetPace, state.finished)
+            samsung?.sendPhase(state.watchLabel, state.isWork, state.remainingSec, state.remainingMeters, next, state.targetPace, state.finished)
+        } catch (e: Exception) {
+            Log.w("RunTrackingService", "Phase → watch failed: ${e.message}")
+        }
+    }
+
+    /**
+     * True when some phases end on time and others on distance (same rule as
+     * evaluateDynamicPhase's usesTime). Such a plan has no fixed total time or distance.
+     */
+    private fun planMixesTimeAndDistance(plan: live.airuncoach.airuncoach.network.model.DynamicSessionCoachingPlan): Boolean {
+        val interval = plan.cueingStrategy == "interval"
+        val timed = plan.phases.count { (it.durationMinutes ?: 0.0) > 0 && (interval || (it.distanceKm ?: 0.0) <= 0.0) }
+        val byDistance = plan.phases.count { (it.distanceKm ?: 0.0) > 0 && !((it.durationMinutes ?: 0.0) > 0 && interval) }
+        return timed > 0 && byDistance > 0
+    }
+
     /**
      * Evaluate which phase the runner is in and fire phase_start / phase_end /
      * rep_start / rep_end / recovery_start triggers when phase boundaries are crossed.
@@ -7927,82 +8493,24 @@ class RunTrackingService : Service(), SensorEventListener {
         val phases = plan.phases.sortedBy { it.order }
         if (phases.isEmpty()) return
 
-        val elapsedMinutes = getActiveRunDuration() / 60000.0
+        val elapsedMinutes = currentWatchClockMs() / 60000.0
         val isIntervalPlan = plan.cueingStrategy == "interval"
 
-        // ── Build the expanded flat timeline ─────────────────────────────────
-        // For phases with repetitions > 1, expand them into individual rep entries.
-        // Consecutive phases with the same repetitions count are "grouped" and interleave.
-        data class ExpandedPhase(
-            val phase: live.airuncoach.airuncoach.network.model.DynamicCoachingPhase,
-            val repNumber: Int,          // 1-indexed rep number (1 for non-repeating phases)
-            val totalReps: Int,          // total reps for this phase (1 for non-repeating)
-            val cumulativeMinStart: Double,
-            val cumulativeKmStart: Double,
-            val durationMin: Double,
-            val distKm: Double
-        )
-
-        val expanded = mutableListOf<ExpandedPhase>()
-        var cumMin = 0.0
-        var cumKm = 0.0
-        var i = 0
-
-        while (i < phases.size) {
-            val phase = phases[i]
-            val reps = (phase.repetitions ?: 1).coerceAtLeast(1)
-
-            if (reps > 1) {
-                // This phase has repetitions — find consecutive sibling phases in the same group
-                // (consecutive phases with non-null repetitions that have the same count)
-                val groupPhases = mutableListOf(phase)
-                var j = i + 1
-                while (j < phases.size && (phases[j].repetitions ?: 1) > 1) {
-                    groupPhases.add(phases[j])
-                    j++
-                }
-
-                // Interleave: for each rep, add all group phases in order
-                repeat(reps) { repIdx ->
-                    for (gp in groupPhases) {
-                        val pMin = gp.durationMinutes ?: 0.0
-                        val pKm = gp.distanceKm ?: 0.0
-                        expanded.add(ExpandedPhase(gp, repIdx + 1, reps, cumMin, cumKm, pMin, pKm))
-                        cumMin += pMin
-                        cumKm += pKm
-                    }
-                }
-                i = j  // skip all processed group phases
-            } else {
-                val pMin = phase.durationMinutes ?: 0.0
-                val pKm = phase.distanceKm ?: 0.0
-                expanded.add(ExpandedPhase(phase, 1, 1, cumMin, cumKm, pMin, pKm))
-                cumMin += pMin
-                cumKm += pKm
-                i++
-            }
-        }
-
+        val expanded = expandDynamicTimeline(phases)
         if (expanded.isEmpty()) return
 
-        // ── Find which expanded entry we're currently in ──────────────────────
-        var resolvedEntryIdx = expanded.size - 1
-
-        for ((idx, entry) in expanded.withIndex()) {
-            val stillInPhase = when {
-                isIntervalPlan && entry.durationMin > 0 ->
-                    elapsedMinutes < entry.cumulativeMinStart + entry.durationMin
-                entry.distKm > 0 ->
-                    currentDistanceKm < entry.cumulativeKmStart + entry.distKm
-                entry.durationMin > 0 ->
-                    elapsedMinutes < entry.cumulativeMinStart + entry.durationMin
-                else -> false
-            }
-            if (stillInPhase) {
-                resolvedEntryIdx = idx
-                break
-            }
-        }
+        // ── Advance through the timeline in order ────────────────────────────
+        // Each entry ends on its own measure (time or distance) counted from where the runner
+        // actually entered it. Time and distance used to be summed separately from the start of
+        // the run, so in a mixed session the distance phases ignored everything covered during
+        // the timed ones: after a 10 min warm-up (~1.5 km) a 4 × 400 m set looked already done and
+        // the engine went straight from warm-up to recoveries and cool-down (Wayne, 2026-11-20).
+        // Pure-time and pure-distance plans resolve exactly as before.
+        fun usesTime(e: ExpandedPhase) = timelineUsesTime(e, isIntervalPlan)
+        fun isDone(idx: Int) = timelineEntryDone(expanded[idx], isIntervalPlan, currentDistanceKm, elapsedMinutes)
+        advanceDynamicTimeline(expanded, isIntervalPlan, currentDistanceKm, elapsedMinutes)
+        val resolvedEntryIdx = dynamicTimelineIdx
+        val timelineFinished = resolvedEntryIdx == expanded.lastIndex && isDone(resolvedEntryIdx)
 
         val entry = expanded[resolvedEntryIdx]
         val resolvedPhase = entry.phase
@@ -8012,15 +8520,19 @@ class RunTrackingService : Service(), SensorEventListener {
         // Resolved phase name includes rep number for repeated phases, e.g. "work_rep_3_of_10"
         val resolvedPhaseName = if (totalReps > 1) "${resolvedPhase.name}_rep_${repNumber}_of_${totalReps}"
                                 else resolvedPhase.name
-        val isNewPhase = resolvedPhaseName != dynamicCurrentPhaseName
+        // A move along the timeline is a new phase even when two neighbours share a name.
+        val isNewPhase = resolvedPhaseName != dynamicCurrentPhaseName || resolvedEntryIdx != dynamicCurrentPhaseIndex
 
         if (isNewPhase) {
             val previousPhaseName = dynamicCurrentPhaseName
             dynamicCurrentPhaseIndex = resolvedEntryIdx
+            dynamicCurrentPhase = resolvedPhase
             dynamicCurrentPhaseName = resolvedPhaseName
-            dynamicPhaseDistanceStartKm = currentDistanceKm
-            dynamicPhaseTimeStartMin = elapsedMinutes
+            dynamicPhaseDistanceStartKm = dynamicTimelineAnchorKm
+            dynamicPhaseTimeStartMin = dynamicTimelineAnchorMin
+            // Time context whenever the phase has a duration (even if it ends on distance).
             dynamicPhaseDurationMin = entry.durationMin
+            dynamicPhaseDistanceKm = if (!usesTime(entry) && entry.distKm > 0) entry.distKm else 0.0
 
             // "walk", "recovery", "rest", and "float" are rest/recovery phases.
             // NOTE: "jog" is intentionally NOT classified as recovery — in walk-run interval
@@ -8166,6 +8678,27 @@ class RunTrackingService : Service(), SensorEventListener {
                     }
                     triggerLastFiredMs[phaseStartTrigger.id] = System.currentTimeMillis()
                     fireDynamicTrigger(rawMsg, phaseStartTrigger.type, resolvedPhaseName)
+                } else if (isIntervalPlan && resolvedEntryIdx > 0) {
+                    // An interval plan's warm-up / cool-down with no cue of its own (AI plans often
+                    // omit one): the live coach announces it from the phase's instructions, so the
+                    // runner hears the reps are over. Not the first phase — the pre-run brief opens.
+                    val msg = "Next: ${resolvedPhase.name.replace('_', ' ')}. ${resolvedPhase.phaseInstructions.orEmpty()}".trim()
+                    hasCoachingFiredThisTick = true
+                    fireLiveTriggerMessage(
+                        trigger = live.airuncoach.airuncoach.network.model.DynamicCoachingTrigger(
+                            id = "phase_start_auto_$resolvedEntryIdx", type = "phase_start", condition = "always",
+                            message = msg, frequency = "once", alternativeMessages = null,
+                            alertType = null, suppressWhenIntensity = null,
+                        ),
+                        phaseName = resolvedPhaseName,
+                        phaseHRMin = resolvedPhase.targetHRMin,
+                        phaseHRMax = resolvedPhase.targetHRMax,
+                        phasePaceMin = resolvedPhase.targetPaceMin,
+                        phasePaceMax = resolvedPhase.targetPaceMax,
+                        currentDistanceKm = currentDistanceKm,
+                        plan = plan,
+                        currentPhase = resolvedPhase,
+                    )
                 }
             }
         }
@@ -8174,28 +8707,40 @@ class RunTrackingService : Service(), SensorEventListener {
         // Fires once per work rep at ~50% of its duration — gives the athlete a brief check-in
         // with seconds remaining, current pace, and whether effort is on target.
         // This is an always-on coaching opportunity that doesn't require a plan trigger.
+        // Timed reps over 20 s and distance reps of 300 m or more (a 200 m rep is over before a
+        // cue could finish).
+        val timedRep = usesTime(entry)
+        val repLongEnough = if (timedRep) entry.durationMin * 60.0 > 20.0 else entry.distKm >= 0.3
         if (!hasCoachingFiredThisTick && isIntervalPlan &&
-            dynamicPhaseIsWorkInterval && entry.totalReps > 1 &&
-            entry.durationMin > 0 && lastRepMidpointFiredAtRep != repNumber) {
+            dynamicPhaseIsWorkInterval && entry.totalReps > 1 && repLongEnough &&
+            lastRepMidpointFiredAtRep != repNumber) {
 
-            val phaseElapsedSec = (elapsedMinutes - dynamicPhaseTimeStartMin) * 60.0
-            val phaseTotalSec = entry.durationMin * 60.0
-            val phaseFraction = if (phaseTotalSec > 0) phaseElapsedSec / phaseTotalSec else 0.0
+            val phaseFraction = if (timedRep) {
+                (elapsedMinutes - dynamicTimelineAnchorMin) / entry.durationMin
+            } else {
+                (currentDistanceKm - dynamicTimelineAnchorKm) / entry.distKm
+            }
 
             // Fire between 45%–60% through the rep (once only per rep, guarded by lastRepMidpointFiredAtRep)
             if (phaseFraction in 0.45..0.60 && canFireCoaching(bypassDistanceGate = true)) {
                 lastRepMidpointFiredAtRep = repNumber
-                val secsRemaining = (phaseTotalSec - phaseElapsedSec).coerceAtLeast(0.0).toInt()
+                val left = if (timedRep) {
+                    val secs = ((entry.durationMin - (elapsedMinutes - dynamicTimelineAnchorMin)) * 60.0).coerceAtLeast(0.0).toInt()
+                    "$secs seconds"
+                } else {
+                    val m = ((entry.distKm - (currentDistanceKm - dynamicTimelineAnchorKm)) * 1000.0).coerceAtLeast(0.0)
+                    "${(Math.round(m / 10.0) * 10).toInt()} metres"
+                }
                 val midpointTrigger = live.airuncoach.airuncoach.network.model.DynamicCoachingTrigger(
                     id = "rep_midpoint_auto",
                     type = "rep_midpoint",
                     condition = "always",
-                    message = "Halfway through rep {repNum} — $secsRemaining seconds to go, hold the effort.",
+                    message = "Halfway through rep {repNum} — $left to go, hold the effort.",
                     frequency = "on_condition",
                     alternativeMessages = listOf(
-                        "Halfway — $secsRemaining seconds left on this rep. Stay strong.",
-                        "Midpoint — $secsRemaining seconds remaining. Keep the pace.",
-                        "$secsRemaining seconds left, rep {repNum} — don't let up now.",
+                        "Halfway — $left left on this rep. Stay strong.",
+                        "Midpoint — $left remaining. Keep the pace.",
+                        "$left left, rep {repNum} — don't let up now.",
                     ),
                     alertType = null,
                     suppressWhenIntensity = null,
@@ -8222,10 +8767,11 @@ class RunTrackingService : Service(), SensorEventListener {
         // session_complete trigger is missing or (as in plans generated before v3.1) keyed to a
         // distance the session never covers — Damion's walk-run ended in silence and he kept
         // going for another 5 minutes (2026-10-10).
-        val timelineEndMin = expanded.last().let { it.cumulativeMinStart + it.durationMin }
-        val planIsTimed = expanded.all { it.distKm <= 0.0 } && timelineEndMin > 0
-        if (planIsTimed && !sessionCoachingPlanComplete && !hasCoachingFiredThisTick &&
-            elapsedMinutes >= timelineEndMin && canFireCoaching(bypassDistanceGate = true)) {
+        // Also any plan mixing timed and distance phases: its end is wherever the runner finishes
+        // the last phase, which no single time or distance condition can know in advance.
+        val planEndsOnTimeline = expanded.any { usesTime(it) }
+        if (planEndsOnTimeline && timelineFinished && !sessionCoachingPlanComplete && !hasCoachingFiredThisTick &&
+            canFireCoaching(bypassDistanceGate = true)) {
             val planComplete = plan.triggers.firstOrNull { it.type.contains("session_complete") || it.type.contains("session_end") }
             val usable = planComplete?.takeIf { !Regex("""distance|km|kilomet""", RegexOption.IGNORE_CASE).containsMatchIn(it.condition + " " + it.message) }
             val completeTrigger = usable ?: live.airuncoach.airuncoach.network.model.DynamicCoachingTrigger(
@@ -8254,17 +8800,13 @@ class RunTrackingService : Service(), SensorEventListener {
         // ── Phase-end warning ────────────────────────────────────────────────
         if (!hasCoachingFiredThisTick) {
             val nearPhaseEnd = when {
-                isIntervalPlan && entry.durationMin > 0 -> {
-                    val secsToEnd = (entry.cumulativeMinStart + entry.durationMin - elapsedMinutes) * 60.0
+                usesTime(entry) -> {
+                    val secsToEnd = (dynamicTimelineAnchorMin + entry.durationMin - elapsedMinutes) * 60.0
                     secsToEnd in 5.0..12.0
                 }
                 entry.distKm > 0 -> {
-                    val distToEnd = entry.cumulativeKmStart + entry.distKm - currentDistanceKm
+                    val distToEnd = dynamicTimelineAnchorKm + entry.distKm - currentDistanceKm
                     distToEnd in 0.05..0.10
-                }
-                entry.durationMin > 0 -> {
-                    val secsToEnd = (entry.cumulativeMinStart + entry.durationMin - elapsedMinutes) * 60.0
-                    secsToEnd in 5.0..12.0
                 }
                 else -> false
             }
@@ -8363,16 +8905,16 @@ class RunTrackingService : Service(), SensorEventListener {
         // This is more accurate than the generic 220-age formula and the previous hardcoded
         // absolute thresholds (which were calibrated to a ~35 year old and wrong for everyone else).
         // Zone boundaries as % of age-adjusted max HR:
-        //   Zone 1: <60%   Zone 2: 60–70%   Zone 3: 70–80%   Zone 4: 80–90%   Zone 5: ≥90%
+        //   Zone bounds: HeartRateZones.ZONE_BOUNDS (the one zone model)
         val userMaxHR = currentUser?.age
             ?.let { age -> (208 - 0.7 * age).toInt().coerceIn(150, 220) }
             ?: 190  // Fallback for unknown age (equivalent to ~25-year-old estimate)
         val hrZone = when {
             currentHeartRate <= 0                          -> "unknown"
-            currentHeartRate < (userMaxHR * 0.60).toInt() -> "1"
-            currentHeartRate < (userMaxHR * 0.70).toInt() -> "2"
-            currentHeartRate < (userMaxHR * 0.80).toInt() -> "3"
-            currentHeartRate < (userMaxHR * 0.90).toInt() -> "4"
+            currentHeartRate < (userMaxHR * HeartRateZones.ZONE_BOUNDS[1]).toInt() -> "1"
+            currentHeartRate < (userMaxHR * HeartRateZones.ZONE_BOUNDS[2]).toInt() -> "2"
+            currentHeartRate < (userMaxHR * HeartRateZones.ZONE_BOUNDS[3]).toInt() -> "3"
+            currentHeartRate < (userMaxHR * HeartRateZones.ZONE_BOUNDS[4]).toInt() -> "4"
             else                                           -> "5"
         }
         val elapsedMin  = (getActiveRunDuration() / 60_000L).toInt()
@@ -8586,6 +9128,7 @@ class RunTrackingService : Service(), SensorEventListener {
         overrideAudio: String? = null,
         overrideAudioFormat: String? = null,
     ) {
+        if (!aiCoachEnabledForSession) return
         if (hasCoachingFiredThisTick) return
         hasCoachingFiredThisTick = true
         recordCoachingFired()
@@ -8771,6 +9314,17 @@ class RunTrackingService : Service(), SensorEventListener {
         lastPhase = newPhase
     }
     
+    /**
+     * Grade to explain a slowdown with. It was the whole run's net average, so a struggle point
+     * halfway up a 13% climb went to the coach as 0.5% and was blamed on wind (Daniel
+     * 2026-12-01, steps and a hill at 1.6 km). Now the live 100 m grade, or the steepest climb
+     * in the last 200 m when the runner has just crested it and is still slow.
+     */
+    private fun struggleGrade(): Double {
+        val recentPeak = recentWindowGrades.maxOfOrNull { it.second } ?: 0.0
+        return if (currentSmoothedGrade < 3.0 && recentPeak >= 3.0) recentPeak else currentSmoothedGrade
+    }
+
     private fun triggerStruggleCoaching(currentPaceSeconds: Float, paceDropPercent: Float) {
         if (!coachingFeaturePrefs.struggleDetectionEnabled) return
         if (!canFireCoaching()) return
@@ -8792,7 +9346,7 @@ class RunTrackingService : Service(), SensorEventListener {
             paceAtStruggle = currentPaceFormatted,
             baselinePace = baselinePaceFormatted,
             paceDropPercent = paceDropPercent.toDouble(),
-            currentGrade = calculateAverageGradient().toDouble(),
+            currentGrade = struggleGrade(),
             heartRate = if (currentHeartRate > 0) currentHeartRate else null,
             location = routePoints.lastOrNull()
         )
@@ -8806,7 +9360,7 @@ class RunTrackingService : Service(), SensorEventListener {
                     currentPace = currentPaceFormatted,
                     baselinePace = baselinePaceFormatted,
                     paceDropPercent = paceDropPercent.toDouble(),
-                    currentGrade = calculateAverageGradient().toDouble(),
+                    currentGrade = struggleGrade(),
                     totalElevationGain = totalElevationGain,
                     wind = currentWindContext(),
                     elevationRangeM = currentElevationRangeM(),
@@ -8827,7 +9381,7 @@ class RunTrackingService : Service(), SensorEventListener {
                     sessionCoachingIntensity = sessionCoachingIntensity,
                     sessionStructure = sessionInstructions?.sessionStructure,
                     expectedMetricsFilters = sessionInstructions?.insightFilters,
-                    workoutType = planWorkoutType,  // Tells AI this is a training session (not a race)
+                    workoutType = coachingWorkoutType,  // Tells AI this is a training session (not a race)
                     activityType = currentActivityType,
                     garminCompanionSessionId = garminWatchManager?.activeCompanionSessionId
                 )
@@ -8941,7 +9495,7 @@ class RunTrackingService : Service(), SensorEventListener {
                     linkedWorkoutId = planWorkoutId,
                     sessionCoachingTone = sessionCoachingTone,
                     currentSessionPhase = null,  // Phase detection can be added later if needed
-                    workoutType = planWorkoutType,  // Tells AI this is a training session (not a race)
+                    workoutType = coachingWorkoutType,  // Tells AI this is a training session (not a race)
                     // ========== Route Memory Engine ==========
                     routeIntelligence = routeIntelligenceContext,
                     lastKmSplitSeconds = (split.time / 1000).toInt(),
@@ -9308,7 +9862,7 @@ class RunTrackingService : Service(), SensorEventListener {
                     runnerName = currentUser?.name,
                     // Plan context so HR coaching can tell runner if they're in target zone
                     workoutIntensity = planWorkoutIntensity,
-                    workoutType = planWorkoutType,
+                    workoutType = coachingWorkoutType,
                     // ========== Session Coaching Context ==========
                     sessionCoachingTone = sessionCoachingTone,
                     linkedWorkoutId = planWorkoutId,
@@ -9592,9 +10146,11 @@ class RunTrackingService : Service(), SensorEventListener {
         // Priority order: target ETA > pace trend > positive reinforcement > technique > elevation.
         // 25/50/75% milestones are not in this chain: they need an exact moment, not a free elite
         // slot, and fire from maybeFireProgressMilestone() instead.
+        // Self-managed reps: no finish ETA or pace trend (pace swings are the session).
+        val paceTopicsAllowed = !isSelfManagedRepSession
         when {
-            shouldTriggerTargetEta(currentKm, distKm, duration) -> fireTargetEtaCoaching(distKm, duration, avgSpeed)
-            shouldTriggerPaceTrend(currentKm) -> firePaceTrendCoaching(distKm, duration, avgSpeed)
+            paceTopicsAllowed && shouldTriggerTargetEta(currentKm, distKm, duration) -> fireTargetEtaCoaching(distKm, duration, avgSpeed)
+            paceTopicsAllowed && shouldTriggerPaceTrend(currentKm) -> firePaceTrendCoaching(distKm, duration, avgSpeed)
             shouldTriggerPositiveReinforcement(currentKm) -> firePositiveReinforcementCoaching(distKm, duration, avgSpeed)
             shouldTriggerTechnique(now) -> fireTechniqueCoaching(distKm, duration, avgSpeed, phase)
             shouldTriggerElevationInsight(now) -> fireElevationInsightCoaching(distKm, duration, avgSpeed)
@@ -10254,7 +10810,7 @@ class RunTrackingService : Service(), SensorEventListener {
             // Coaching programme context — non-null only when this is a plan workout
             trainingPlanId = planTrainingPlanId,
             workoutId = planWorkoutId,
-            workoutType = planWorkoutType,
+            workoutType = coachingWorkoutType,
             workoutDescription = planWorkoutDescription,
             planGoalType = planGoalType,
             planWeekNumber = planWeekNumber,

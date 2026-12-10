@@ -1,8 +1,10 @@
 // Apple Watch + iPhone how-to (16:9). Script: ../../applewatch-iphone/SCRIPT.md. Phone = iPhone 17 Pro
-// simulator, watch = a paired Apple Watch Series 11 simulator (WatchVideoDemoMode). The watch
-// clips come from the 2026-10-03 10:06 take (red heart rate, zone as a number only); the phone
-// clips from the 2026-10-01 19:23 take — same deterministic run, aligned by elapsed time (see the
-// clip notes below).
+// simulator, watch = a paired Apple Watch Series 11 simulator (WatchVideoDemoMode).
+// 2026-12-02 re-film (v2), iOS 1.8.40: "Send to Apple Watch", new Run Summary. Phone and watch run
+// clips come from the same take (14:07), cut at the old clips' elapsed times; phone-start is padded
+// 2.3 s and watch-start 7.6 s (first frame held) so START keeps its old in-points. The setup steps
+// (scene 4) come from a separate phone take (14:49) so the dashboard's "Most recent run" card shows
+// the 5 km run rather than a 0.2 km test run.
 import React from "react";
 import { AbsoluteFill, Img, Sequence, staticFile } from "remotion";
 import { AppleWatch, Caption, Enter, Phone, Tap, ZoomTo, appleWatchBox, phoneWidthFor } from "./components";
@@ -10,29 +12,32 @@ import { CoachCue, Duo, EndCard, Pocket, Push, Scene, SceneTrack, Solo, FPS, sce
 
 const D = "clips/applewatch-iphone/";
 const C = {
-  // phone (19:23 take)
-  devices: D + "phone-devices.mp4", // dashboard → Profile 21.5 → Connected Devices 29.5 → Apple Watch card 36–46
-  start: D + "phone-start.mp4", // Run Without Route 30.5 → Prepare for Watch 34.5 → Waiting → live at 48.6
-  mid: D + "phone-mid.mp4", // elapsed = t + 281; 1 km coach message 48–60
-  end: D + "phone-end.mp4", // elapsed = t + 1561; watch paused 36.4, stop 42.2, Run Saving 44, summary 48
-  summary: D + "phone-summary.mp4", // Run Insights: route map 26–30, km splits 32–36, graphs 44–48
-  aiReview: D + "phone-summary-ai.png", // AI review, Performance Score 85/100
-  // watch (2026-10-03 10:06 take)
-  wStart: D + "watch-start.mp4", // "Prepare on your iPhone" 0–41.4 → COACHED RUN · READY 41.4–53.9 → START 53.9
-  wMid: D + "watch-mid.mp4", // same elapsed as phone-mid at the same t
-  wEnd: D + "watch-end.mp4", // same elapsed as phone-end; PAUSED ~39, STOP 43.2, DONE after
+  // phone
+  devices: D + "phone-devices-v2.mp4", // dashboard → Profile 13.3 → Connected Devices 23.3 → Apple Watch card 27–38
+  prepare: D + "phone-prepare-v2.mp4", // dashboard scroll 16.5 → Run Without Route 21.2 → setup 22.0 → Send to Apple Watch 24.95 → Waiting 25.5
+  start: D + "phone-start-v2.mp4", // Waiting for Watch → live at 48.6
+  mid: D + "phone-mid-v2.mp4", // elapsed = t + 281; 1 km coach message from 47.5
+  end: D + "phone-end-v2.mp4", // elapsed = t + 1561; paused 38.0, Run Saving 42.5, summary 47
+  summary: D + "phone-summary-v2.mp4", // Run Insights: route map 18.2–20.5, km splits ~22–28, graphs ~35–45
+  // AI review, framed from "Areas to improve" down: the opening paragraph said "a minute to spare"
+  // for a 26:40 run on a 26:40 target (fixed in f45795dc, not yet deployed).
+  aiReview: D + "phone-summary-ai-v2.png",
+  // watch
+  wStart: D + "watch-start-v2.mp4", // "Prepare on your iPhone" 0–40.8 → COACHED RUN · READY 40.8–53.9 → START 53.9
+  wMid: D + "watch-mid-v2.mp4", // same elapsed as phone-mid at the same t
+  wEnd: D + "watch-end-v2.mp4", // same elapsed as phone-end; PAUSED 37.9, STOP 43.7, DONE 44.0
 };
 /** Phone taps (px in the 1206×2622 recording); watch taps (px in the 416×496 watch framebuffer). */
 const T = {
   profileTab: { x: 1022, y: 2452 },
   connectedDevices: { x: 600, y: 1747 },
   runWithoutRoute: { x: 603, y: 1253 },
-  prepareForWatch: { x: 603, y: 1694 },
+  prepareForWatch: { x: 603, y: 2073 }, // "Send to Apple Watch"
   watchStart: { x: 208, y: 452 },
   watchStop: { x: 312, y: 390 },
 };
 const CUE =
-  "Grand start, Daniel! You're cruising at a pace of 5 minutes and 21 seconds per kilometer, right at the one-kilometre mark. That cadence of 171 steps per minute is looking mighty solid too!";
+  "Alright, Daniel! You're cruising along at a pace of 5 minutes and 20 seconds per kilometer after 1 kilometre, and your cadence is a solid 171 steps per minute. Stay focused and keep that awesome momentum going!";
 
 const PH = 930;
 const PW = phoneWidthFor(PH);
@@ -84,14 +89,14 @@ const SCENES: Scene[] = [
                 src={C.devices}
                 height={960}
                 segs={[
-                  { from: 19.5, to: 22.5 }, // dashboard → Profile
-                  { from: 26.0, to: 31.0 }, // → Connected Devices
-                  { from: 31.0, to: 36.0, rate: 1.6 }, // scroll to the Apple Watch card
-                  { from: 36.0, to: 46.3 }, // "Connected · Watch app is active and syncing."
+                  { from: 11.3, to: 14.3 }, // dashboard → Profile (13.3)
+                  { from: 18.3, to: 23.8 }, // scroll → Connected Devices (23.3)
+                  { from: 23.8, to: 27.2, rate: 1.6 }, // scroll to the Apple Watch card
+                  { from: 27.2, to: 37.9 }, // Apple Watch · Connected
                 ]}
               >
                 <Tap {...T.profileTab} at={2.0} />
-                <Tap {...T.connectedDevices} at={6.5} />
+                <Tap {...T.connectedDevices} at={8.0} />
               </Phone>
             </ZoomTo>
           </Enter>
@@ -112,26 +117,27 @@ const SCENES: Scene[] = [
     ),
   },
   {
-    dur: 12.6,
+    dur: 19.1,
     vo: "vo/applewatch-iphone/scene-04.mp3",
     el: (
       <Duo
         {...duo}
-        caption={<Caption step="Every run" title="Set up your run, then Prepare for Watch" sub="Distance, target time, or a plan session" size={48} />}
-        watch={<Enter><AppleWatch src={C.wStart} segs={[{ from: 33.8, to: 46.4 }]} height={WCASE} /></Enter>}
+        caption={<Caption step="Every run" title="Set up your run, then Send to Apple Watch" sub="First time: allow location While Using the App" size={48} />}
+        // READY 2.7 s after the Send tap, as recorded (scene 10.55)
+        watch={<Enter><AppleWatch src={C.wStart} segs={[{ from: 30.25, to: 49.35 }]} height={WCASE} /></Enter>}
         phone={
           <Enter delay={0.2}>
             <Phone
-              src={C.start}
+              src={C.prepare}
               height={PH}
               segs={[
-                { from: 26.0, to: 30.8 }, // 5 km · 26:40 → Run Without Route
-                { from: 30.8, to: 35.5 }, // Run Setup → Prepare for Watch
-                { from: 35.5, to: 39.2 }, // Waiting for Watch
+                { from: 16.5, to: 21.4 }, // 5 km · 26:40 → Run Without Route (21.2)
+                { from: 22.0, to: 25.1 }, // Run Setup → Send to Apple Watch (24.95)
+                { from: 25.1, to: 36.2 }, // Waiting for Watch
               ]}
             >
-              <Tap {...T.runWithoutRoute} at={4.5} />
-              <Tap {...T.prepareForWatch} at={8.5} />
+              <Tap {...T.runWithoutRoute} at={4.7} />
+              <Tap {...T.prepareForWatch} at={7.85} />
             </Phone>
           </Enter>
         }
@@ -190,8 +196,9 @@ const SCENES: Scene[] = [
         caption={<Caption step="Finish" title="Pause and stop on the watch" sub="Splits, charts and your coach's review on your phone" size={48} />}
         watch={
           <Enter>
-            <AppleWatch src={C.wEnd} segs={[{ from: 36.0, to: 45.0 }, { from: 45.0, to: 49.2 }]} height={WCASE}>
-              <WatchTap {...T.watchStop} at={7.2} />
+            {/* watch 1.5 s behind the phone clip, so STOP lands just before the phone's Run Saving */}
+            <AppleWatch src={C.wEnd} segs={[{ from: 37.5, to: 46.5 }, { from: 46.5, to: 50.7 }]} height={WCASE}>
+              <WatchTap {...T.watchStop} at={6.2} />
             </AppleWatch>
           </Enter>
         }
@@ -201,8 +208,8 @@ const SCENES: Scene[] = [
               src={C.end}
               height={PH}
               segs={[
-                { from: 35.2, to: 44.8 }, // last seconds live → paused → Run Saving
-                { from: 26.5, to: 28.6, src: C.summary }, // route map
+                { from: 36.0, to: 45.6 }, // last seconds live → paused (38.0) → Run Saving (42.5)
+                { from: 18.3, to: 20.4, src: C.summary }, // route map
               ]}
             >
               <AiReview at={11.7} />

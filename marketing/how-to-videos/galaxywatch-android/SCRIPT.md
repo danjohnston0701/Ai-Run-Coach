@@ -1,4 +1,4 @@
-# Galaxy Watch + Android setup video — script v1 (2026-10-03)
+# Galaxy Watch + Android setup video — script v2 (2026-12-02: Send to Samsung Watch, session types, location line)
 
 One cut: **long (16:9, ~1:40)**, for the in-app "Watch the demo" link on the Samsung / Wear OS
 tile (Android Connected Devices), YouTube, and the Wear OS app's Play Store listing. Voiceover
@@ -16,7 +16,7 @@ top button is the system Home key, so the bottom button pauses and Finish Run is
 | 1 | Your Galaxy Watch tracks the run. Your Android phone coaches you through it. Here's how to get them working together. | Watch + phone, run in progress. |
 | 2 | First, add the free Ai Run Coach app to your watch. In the app, open Profile, then Connected Devices, and tap Get Watch App to install it from Google Play. | Phone: Profile → Connected Devices → Samsung card → Get Watch App → "Install on Galaxy Watch". |
 | 3 | Open Ai Run Coach on the watch while the app is open on your phone, and they link automatically — there's no code to type. The watch then asks you to prepare on your phone. That's what switches on live coaching. | Watch: "Waiting…" → "Prepare on your phone". |
-| 4 | Now set up your run on the phone as you normally would — a distance, a target time, or a session from your training plan. Then tap Prepare for Watch. Your coach gets the session ready and sends it to your wrist. | Phone: 5 km · 26:40 → Run Without Route → Prepare for Watch. Watch: coached session, GPS lock, ready. |
+| 4 | Now set up your run on the phone — a free run, a session like intervals or a tempo run, or one from your training plan. Then tap Send to Samsung Watch. The first time, allow precise location while using the app, so your coach keeps talking with your phone locked. Your session goes straight to your wrist. | Phone: 5 km · 26:40 → Run Without Route → Send to Samsung Watch. Watch: coached session, GPS lock, ready. |
 | 5 | Your phone now waits for the watch. Keep it with you — your coach talks to you through your headphones. | Phone: "Waiting for Watch". |
 | 6 | Once GPS locks, tap Start Run on the watch. Your phone starts at exactly the same moment. | Watch: ready → START. Phone flips to the live run. |
 | 7 | Your watch shows pace, distance and heart rate, and your coach uses that same data to guide you — when to hold steady, when to push, how your splits are looking. | Watch + phone live; coach cue caption. |

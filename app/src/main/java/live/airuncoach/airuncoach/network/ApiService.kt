@@ -483,6 +483,15 @@ interface ApiService {
     @POST("/api/training-plans/generate")
     suspend fun generateTrainingPlan(@Body request: GeneratePlanRequest): GeneratePlanResponse
 
+    @GET("/api/plan-goal-match")
+    suspend fun getPlanGoalMatch(
+        @Query("goalType") goalType: String,
+        @Query("goalId") goalId: String? = null,
+        @Query("firstSessionStart") firstSessionStart: String = "tomorrow",
+        @Query("tz") tz: String = java.util.TimeZone.getDefault().id,
+        @Query("targetDate") targetDate: String? = null
+    ): live.airuncoach.airuncoach.network.model.PlanGoalMatchResponse
+
     @GET("/api/training-plans/jobs/{jobId}")
     suspend fun getPlanJob(@Path("jobId") jobId: String): PlanJobResponse
 
@@ -494,6 +503,24 @@ interface ApiService {
 
     @GET("/api/training-plans/details/{planId}")
     suspend fun getTrainingPlanDetails(@Path("planId") planId: String): TrainingPlanDetails
+
+    // ── One-off AI sessions (server/routes-single-sessions.ts) ──────────────────
+    @POST("/api/single-sessions")
+    suspend fun createSingleSession(@Body body: live.airuncoach.airuncoach.network.model.CreateSingleSessionRequest): live.airuncoach.airuncoach.network.model.CreateSingleSessionResponse
+
+    @GET("/api/single-sessions")
+    suspend fun getSingleSessions(@Query("limit") limit: Int = 30): List<live.airuncoach.airuncoach.network.model.SingleSessionItem>
+
+    @DELETE("/api/single-sessions/{workoutId}")
+    suspend fun deleteSingleSession(@Path("workoutId") workoutId: String): retrofit2.Response<Unit>
+
+    /** Suggested target paces for a setup-screen configured session ("Confirm session"). Free, no allowance. */
+    @POST("/api/sessions/suggest-paces")
+    suspend fun suggestSessionPaces(@Body body: live.airuncoach.airuncoach.network.model.SuggestPacesRequest): live.airuncoach.airuncoach.network.model.SuggestedPacesResponse
+
+    /** The runner's open plan session today (or workout = null) — for the "count it / leave it open" prompt. */
+    @GET("/api/plan-sessions/open-today")
+    suspend fun getOpenPlanSessionToday(@Query("date") date: String? = null): live.airuncoach.airuncoach.network.model.OpenPlanSessionTodayResponse
 
     @GET("/api/training-plans/{planId}/today")
     suspend fun getTodayWorkout(
@@ -813,6 +840,10 @@ interface ApiService {
 
     @POST("/api/strava/import-history")
     suspend fun importStravaHistory(): StravaImportHistoryResponse
+
+    /** One-off run history import from Health Connect (routes-health-import.ts), ≤ 25 per call. */
+    @POST("/api/runs/import-health")
+    suspend fun importHealthRuns(@Body body: HealthImportRequest): HealthImportResponse
 
     /** App-side actions for the user_activity log — see UserActivityReporter. */
     @POST("/api/user-activity")
@@ -1154,6 +1185,44 @@ data class StravaActivityData(
     val completedAt: String,
     val stravaUrl: String,
     val stravaId: String
+)
+
+data class HealthImportTrackPoint(
+    val latitude: Double,
+    val longitude: Double,
+    val altitude: Double?,
+    val timestamp: Long,
+)
+
+data class HealthImportWorkout(
+    val externalId: String,
+    val activityType: String,          // "run" | "walk"
+    val startTime: String,             // ISO 8601
+    val endTime: String,
+    val durationSeconds: Long,
+    val distanceMeters: Double,
+    val avgHeartRate: Int? = null,
+    val maxHeartRate: Int? = null,
+    val calories: Int? = null,
+    val elevationGainMeters: Double? = null,
+    val cadence: Int? = null,
+    val sourceApp: String? = null,
+    val sourceName: String? = null,
+    val gpsTrack: List<HealthImportTrackPoint>? = null,
+)
+
+data class HealthImportRequest(
+    val source: String = "health_connect",
+    val workouts: List<HealthImportWorkout>,
+)
+
+data class HealthImportResponse(
+    val success: Boolean,
+    val imported: Int = 0,
+    val duplicates: Int = 0,
+    val invalid: Int = 0,
+    val error: String? = null,
+    val code: String? = null,
 )
 
 data class StravaImportHistoryResponse(

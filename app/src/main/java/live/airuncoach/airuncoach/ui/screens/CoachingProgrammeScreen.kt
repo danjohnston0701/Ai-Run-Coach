@@ -2,6 +2,7 @@
 
 package live.airuncoach.airuncoach.ui.screens
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,7 +67,10 @@ fun CoachingProgrammeScreen(
     onCreatePlan: () -> Unit,
     onOpenPlan: (String) -> Unit,  // planId
     onNavigateToSubscription: () -> Unit = {},  // For upgrading subscription
-    isActiveDestination: Boolean = true  // true when this route is the current nav destination
+    isActiveDestination: Boolean = true,  // true when this route is the current nav destination
+    // No defaults: the AI Plans tab once omitted these and "Single session" silently did nothing.
+    onDesignSession: () -> Unit,  // one-off AI session (CreateSingleSessionScreen)
+    onOpenSession: (live.airuncoach.airuncoach.network.model.SingleSessionItem) -> Unit,
 ) {
     val trainingPlanViewModel: TrainingPlanViewModel = hiltViewModel()
     val subscriptionViewModel: SubscriptionViewModel = hiltViewModel()
@@ -76,7 +80,14 @@ fun CoachingProgrammeScreen(
     // Free-tier users cannot CREATE new plans, but they MUST still be able to VIEW
     // any plans they created during a trial or paid period.  Only the create action
     // is gated — the list itself is always visible.
-    val isFreeTier = subscriptionTier == "free"
+    // Trial users can build a plan too (the trial includes one since 2026-11-18), so only a
+    // free account whose trial has ended gets the "Paid Feature" upsell here. The create flow
+    // still asks the server, which has the final say on the allowance.
+    val isFreeTier = subscriptionTier == "free" && !subscriptionViewModel.isInActiveTrial()
+    // "Sessions" (one-off AI sessions) is a 4th tab that isn't a plan status, so it's held here
+    // rather than in TrainingPlanViewModel's status tabs. Survives the return-to-Active reset below.
+    var sessionsTabSelected by rememberSaveable { mutableStateOf(false) }
+    var showCreateMenu by remember { mutableStateOf(false) }
 
     // Reload the plans list whenever this screen becomes the active destination.
     // Load for ALL users — free-tier users may have existing plans from a paid/trial period.
@@ -108,8 +119,37 @@ fun CoachingProgrammeScreen(
         floatingActionButton = {
             // Always show the FAB — the onCreatePlan flow checks feature availability and shows
             // an upsell screen if the user has hit their limit or is on the free tier.
-            FloatingActionButton(onClick = onCreatePlan, containerColor = Colors.primary) {
-                Icon(painterResource(R.drawable.icon_plus_vector), "New plan", tint = Colors.buttonText)
+            Box {
+                FloatingActionButton(
+                    onClick = { if (sessionsTabSelected) onDesignSession() else showCreateMenu = true },
+                    containerColor = Colors.primary
+                ) {
+                    Icon(painterResource(R.drawable.icon_plus_vector), "New plan or session", tint = Colors.buttonText)
+                }
+                DropdownMenu(
+                    expanded = showCreateMenu,
+                    onDismissRequest = { showCreateMenu = false },
+                    modifier = Modifier.background(Colors.backgroundSecondary)
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text("Full training plan", style = AppTextStyles.body.copy(fontWeight = FontWeight.SemiBold), color = Colors.textPrimary)
+                                Text("Weeks of sessions toward a goal", style = AppTextStyles.small, color = Colors.textMuted)
+                            }
+                        },
+                        onClick = { showCreateMenu = false; onCreatePlan() }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text("Single session", style = AppTextStyles.body.copy(fontWeight = FontWeight.SemiBold), color = Colors.textPrimary)
+                                Text("One AI-designed session for today", style = AppTextStyles.small, color = Colors.textMuted)
+                            }
+                        },
+                        onClick = { showCreateMenu = false; onDesignSession() }
+                    )
+                }
             }
         },
         containerColor = Colors.backgroundRoot,
@@ -119,18 +159,19 @@ fun CoachingProgrammeScreen(
         // Existing plans (active, completed, cancelled) must always be visible.
         Column(modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())) {
             // Tab Row: Active / Completed / Cancelled
+            val shownTab = if (sessionsTabSelected) 3 else selectedTab
             TabRow(
-                selectedTabIndex = selectedTab,
+                selectedTabIndex = shownTab,
                 containerColor = Colors.backgroundRoot,
                 contentColor = Colors.primary,
                 indicator = { tabPositions ->
-                    if (selectedTab < tabPositions.size) {
+                    if (shownTab < tabPositions.size) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .wrapContentSize(Alignment.BottomStart)
-                                .offset(x = tabPositions[selectedTab].left)
-                                .width(tabPositions[selectedTab].width)
+                                .offset(x = tabPositions[shownTab].left)
+                                .width(tabPositions[shownTab].width)
                                 .padding(horizontal = Spacing.lg)
                                 .height(3.dp)
                                 .background(Colors.primary)
@@ -139,25 +180,35 @@ fun CoachingProgrammeScreen(
                 },
                 divider = { HorizontalDivider(color = Colors.backgroundSecondary, thickness = 1.dp) }
             ) {
-                val tabs = listOf("Active", "Completed", "Cancelled")
+                val tabs = listOf("Active", "Completed", "Cancelled", "Sessions")
                 tabs.forEachIndexed { index, title ->
                     Tab(
-                        selected = selectedTab == index,
-                        onClick = { trainingPlanViewModel.selectTab(index) },
+                        selected = shownTab == index,
+                        onClick = {
+                            if (index == 3) sessionsTabSelected = true
+                            else { sessionsTabSelected = false; trainingPlanViewModel.selectTab(index) }
+                        },
                         selectedContentColor = Colors.primary,
                         unselectedContentColor = Colors.textMuted
                     ) {
                         Text(
                             text = title,
+                            maxLines = 1,
                             style = AppTextStyles.body.copy(
-                                fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal
+                                fontWeight = if (shownTab == index) FontWeight.Bold else FontWeight.Normal
                             )
                         )
                     }
                 }
             }
 
-            Box(modifier = Modifier.fillMaxSize()) {
+            if (sessionsTabSelected) {
+                SingleSessionsTab(
+                    onDesignSession = onDesignSession,
+                    onOpenSession = onOpenSession,
+                    isActive = isActiveDestination,
+                )
+            } else Box(modifier = Modifier.fillMaxSize()) {
                 when (val s = state) {
                     is PlansListState.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center), color = Colors.primary)
 
@@ -428,7 +479,8 @@ fun TrainingPlanDashboardScreen(
     onNavigateBack: () -> Unit,
     onStartWorkout: (WorkoutDetails) -> Unit,
     onViewWorkoutDetail: (WorkoutDetails) -> Unit,
-    onViewAdaptations: (planId: String) -> Unit = {}
+    onViewAdaptations: (planId: String) -> Unit = {},
+    onNavigateToSubscription: () -> Unit = {}  // free-trial plan: unlock the rest
 ) {
     val viewModel: TrainingPlanViewModel = hiltViewModel()
     val state by viewModel.planDetailState.collectAsState()
@@ -460,6 +512,19 @@ fun TrainingPlanDashboardScreen(
     LaunchedEffect(lifecycleOwner, planId) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             viewModel.loadPlanDetail(planId)
+        }
+    }
+
+    // The rest of the plan is being built (e.g. just after upgrading from a free-trial plan):
+    // reload quietly every few seconds until the new weeks are there.
+    val generatingNextBlock = (state as? PlanDetailState.Success)?.details?.generatingNextBlock == true
+    LaunchedEffect(lifecycleOwner, planId, generatingNextBlock) {
+        if (!generatingNextBlock) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                kotlinx.coroutines.delay(5_000)
+                viewModel.loadPlanDetail(planId, silent = true)
+            }
         }
     }
 
@@ -544,7 +609,8 @@ fun TrainingPlanDashboardScreen(
                 viewModel = viewModel,
                 blockStatus = blockStatus,
                 onTriggerNextBlock = { viewModel.triggerNextBlock(planId) },
-                nextBlockTriggering = nextBlockTriggering
+                nextBlockTriggering = nextBlockTriggering,
+                onUpgrade = onNavigateToSubscription
             )
             }
         }
@@ -742,7 +808,8 @@ fun PlanDashboardContent(
     viewModel: TrainingPlanViewModel? = null,
     blockStatus: live.airuncoach.airuncoach.network.model.BlockStatus? = null,
     onTriggerNextBlock: () -> Unit = {},
-    nextBlockTriggering: Boolean = false
+    nextBlockTriggering: Boolean = false,
+    onUpgrade: () -> Unit = {}
 ) {
     // Helpers that stamp plan context into WorkoutHolder before delegating to nav callbacks.
     // This allows WorkoutDetailScreen → run_session to build a plan-aware RunSetupConfig.
@@ -754,7 +821,9 @@ fun PlanDashboardContent(
         details.weeks.firstOrNull { week -> week.workouts.any { it.id == workoutId } }?.weekNumber
             ?: progress.currentWeek
 
-    val startWithContext: (WorkoutDetails) -> Unit = { w ->
+    // A session locked by the free-trial cap never opens: every tap goes to the upgrade screen.
+    val startWithContext: (WorkoutDetails) -> Unit = start@{ w ->
+        if (w.locked) { onUpgrade(); return@start }
         WorkoutHolder.planContext = WorkoutPlanContext(
             planId = details.plan.id,
             goalType = details.plan.goalType,
@@ -763,7 +832,8 @@ fun PlanDashboardContent(
         )
         onStartWorkout(w)
     }
-    val viewWithContext: (WorkoutDetails) -> Unit = { w ->
+    val viewWithContext: (WorkoutDetails) -> Unit = view@{ w ->
+        if (w.locked) { onUpgrade(); return@view }
         WorkoutHolder.planContext = WorkoutPlanContext(
             planId = details.plan.id,
             goalType = details.plan.goalType,
@@ -786,6 +856,22 @@ fun PlanDashboardContent(
         item {
             AiPlanSummary(details = details)
             Spacer(modifier = Modifier.height(Spacing.lg))
+        }
+
+        // ── The rest of the plan is being built (e.g. just upgraded) ──────────
+        if (details.generatingNextBlock) {
+            item {
+                BuildingRestOfPlanCard(generatedWeeks = details.plan.generatedThroughWeek ?: details.weeks.size, totalWeeks = details.plan.totalWeeks)
+                Spacer(modifier = Modifier.height(Spacing.lg))
+            }
+        }
+
+        // ── Free-trial plan: what's included and how to unlock the rest ───────
+        details.trialCap?.let { cap ->
+            item {
+                live.airuncoach.airuncoach.ui.components.TrialPlanBanner(cap = cap, totalWeeks = details.plan.totalWeeks, onUpgrade = onUpgrade)
+                Spacer(modifier = Modifier.height(Spacing.lg))
+            }
         }
 
         // ── Overall progress card ─────────────────────────────────────────────
@@ -861,6 +947,13 @@ fun PlanDashboardContent(
         val isActuallyToday = todayWorkout?.isToday == true
         val isOverdue = todayWorkout?.isOverdue == true
         when {
+            // ── Today's (or overdue) session is past a free-trial plan's free ones ─
+            workout != null && workout.locked && !workout.isCompleted -> {
+                item {
+                    live.airuncoach.airuncoach.ui.components.LockedTodayCard(onUpgrade = onUpgrade)
+                    Spacer(modifier = Modifier.height(Spacing.lg))
+                }
+            }
             // ── Today's scheduled workout, not yet done ────────────────────────
             workout != null && isActuallyToday && !workout.isCompleted -> {
                 item {
@@ -905,16 +998,21 @@ fun PlanDashboardContent(
             }
             // ── Rest day — nothing scheduled today, nothing overdue ────────────
             else -> {
+                // Before the first session there's nothing to recover from (2026-11-23; iOS mirrors this).
+                val started = details.weeks.any { w -> w.workouts.any { it.isCompleted } }
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Colors.backgroundSecondary), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(Spacing.lg)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(painterResource(R.drawable.icon_calendar_vector), null, tint = Colors.primary, modifier = Modifier.size(24.dp))
                                 Spacer(modifier = Modifier.width(Spacing.md))
-                                Text("Rest Day", style = AppTextStyles.body.copy(fontWeight = FontWeight.Bold), color = Colors.textPrimary)
+                                Text(if (started) "Rest Day" else "No session today", style = AppTextStyles.body.copy(fontWeight = FontWeight.Bold), color = Colors.textPrimary)
                             }
                             Spacer(modifier = Modifier.height(Spacing.sm))
-                            Text("No session scheduled today. Take time to recover!", style = AppTextStyles.small, color = Colors.textSecondary)
+                            Text(
+                                if (started) "No session scheduled today. Take time to recover!" else "Your plan starts with the first session below.",
+                                style = AppTextStyles.small, color = Colors.textSecondary
+                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(Spacing.lg))
@@ -969,10 +1067,21 @@ fun PlanDashboardContent(
             Spacer(modifier = Modifier.height(Spacing.sm))
         }
 
+        // ── Free-trial plan: the weeks not generated yet, greyed and locked ────
+        if (details.trialCap != null) {
+            val firstLockedWeek = (details.weeks.maxOfOrNull { it.weekNumber } ?: 0) + 1
+            items((firstLockedWeek..details.plan.totalWeeks).toList()) { weekNumber ->
+                live.airuncoach.airuncoach.ui.components.LockedWeekPlaceholder(weekNumber = weekNumber, onUpgrade = onUpgrade)
+                Spacer(modifier = Modifier.height(Spacing.sm))
+            }
+        }
+
         // ── Rolling block banner — shown after the last generated week ────────
         // Position here so the runner finishes reading the plan, then sees
         // the "next block coming" message right at the end of the generated weeks.
-        if (blockStatus != null) {
+        // Not on a free-trial plan: its next block waits for AI Plans, not a date. Not while the
+        // block is being built either: its date is the old one then (the card at the top says so).
+        if (blockStatus != null && details.trialCap == null && !details.generatingNextBlock && !blockStatus.generating) {
             item {
                 Spacer(modifier = Modifier.height(Spacing.sm))
                 RollingBlockBanner(
@@ -1079,6 +1188,12 @@ fun WeekCard(week: WeekDetails, onWorkoutTap: (WorkoutDetails) -> Unit) {
 
 @Composable
 fun WorkoutRow(workout: WorkoutDetails, onClick: () -> Unit) {
+    if (workout.locked) {
+        live.airuncoach.airuncoach.ui.components.LockedSessionRow(onUpgrade = onClick) {
+            WorkoutRow(workout = workout.copy(locked = false), onClick = {})
+        }
+        return
+    }
     val dayName = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").getOrElse(((workout.dayOfWeek % 7) + 7) % 7) { "Day" }
     Row(
         modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 4.dp),
@@ -1099,7 +1214,7 @@ fun WorkoutRow(workout: WorkoutDetails, onClick: () -> Unit) {
             // Duration/distance + pace instructions below the description
             if ((isTimeBasedWorkout(workout) && workout.duration != null) || 
                 (!isTimeBasedWorkout(workout) && workout.distance != null) || 
-                workout.targetPace != null) {
+                workout.displayTargetPace != null) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -1116,7 +1231,7 @@ fun WorkoutRow(workout: WorkoutDetails, onClick: () -> Unit) {
                             Text("${it}km", style = AppTextStyles.small, color = Colors.textMuted)
                         }
                     }
-                    workout.targetPace?.let { raw ->
+                    workout.displayTargetPace?.let { raw ->
                         val paceValue = raw.replace("/km", "").trim()
                         Text("$paceValue/km", style = AppTextStyles.small.copy(fontSize = 10.sp), color = Colors.textMuted)
                     }
@@ -1354,6 +1469,13 @@ fun ExpandedWeekWorkoutRow(
     onComplete: () -> Unit,
     onSkip: () -> Unit
 ) {
+    // Free-trial plan: shown greyed and blurred; the tap goes to the upgrade screen (onClick).
+    if (workout.locked) {
+        live.airuncoach.airuncoach.ui.components.LockedSessionRow(onUpgrade = onClick) {
+            ExpandedWeekWorkoutRow(workout = workout.copy(locked = false), onClick = {}, onComplete = {}, onSkip = {})
+        }
+        return
+    }
     val dayName = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").getOrElse(((workout.dayOfWeek % 7) + 7) % 7) { "Day" }
     
     // Determine status: scheduled, completed, missed, or skipped
@@ -1447,7 +1569,7 @@ fun ExpandedWeekWorkoutRow(
                     workout.distance?.let {
                         Text("${it}km", style = AppTextStyles.small, color = Colors.textMuted)
                     }
-                    workout.targetPace?.let { raw ->
+                    workout.displayTargetPace?.let { raw ->
                         val paceValue = raw.replace("/km", "").trim()
                         Text("$paceValue/km", style = AppTextStyles.small, color = Colors.textMuted)
                     }
@@ -1477,10 +1599,23 @@ fun formatGoalType(goalType: String): String = when (goalType) {
     "half_marathon" -> "Half Marathon Plan"
     "marathon" -> "Marathon Plan"
     "ultra" -> "Ultra Marathon Plan"
+    "lose_weight" -> "Weight Loss Plan"
+    "general_fitness" -> "Fitness Plan"
+    "build_endurance" -> "Endurance Plan"
+    "injury_comeback" -> "Injury Recovery Plan"
+    "consistency" -> "Consistency Plan"
     else -> "${goalType.replace("_", " ").replaceFirstChar { it.uppercase() }} Plan"
 }
 
 fun formatGoalWithTime(goalType: String, targetDistance: Double?, targetTimeSeconds: Int?): String {
+    // Health / consistency plans have no distance or time (server/plan-wellbeing.ts).
+    when (goalType) {
+        "lose_weight" -> return "Goal: lose weight"
+        "general_fitness" -> return "Goal: improve fitness"
+        "build_endurance" -> return "Goal: improve endurance"
+        "injury_comeback" -> return "Goal: return safely from injury"
+        "consistency" -> return "Goal: run consistently"
+    }
     val distance = when (goalType) {
         "5k" -> "5km"
         "10k" -> "10km"
@@ -1608,6 +1743,10 @@ fun AiPlanSummary(details: TrainingPlanDetails) {
             Text("Your Focus", style = AppTextStyles.h4.copy(fontWeight = FontWeight.Bold), color = Colors.textPrimary)
             Spacer(modifier = Modifier.height(Spacing.sm))
             Text(
+                if (details.plan.goalType in live.airuncoach.airuncoach.viewmodel.WELLBEING_PLAN_TYPES)
+                    "This plan builds your fitness step by step with mostly easy, comfortable sessions, " +
+                    "so moving regularly becomes a habit you can keep."
+                else
                 "This plan will build your aerobic base through consistent Zone 2 running, " +
                 "develop your speed and power with targeted intensity sessions, " +
                 "and prepare you to achieve your ${formatGoalType(details.plan.goalType).lowercase()} goal.",
@@ -1890,5 +2029,33 @@ fun calculateActualCurrentWeek(planCreatedAtString: String?): Int {
         return maxOf(1, weeksDiff + 1)
     } catch (e: Exception) {
         return 1
+    }
+}
+
+/**
+ * The rest of the plan is being built right now: just after upgrading from a free-trial plan
+ * (server/plan-trial-cap.ts lifts the cap and generates the next block), or a next block that's
+ * running. The screen reloads quietly until the new weeks arrive.
+ */
+@Composable
+fun BuildingRestOfPlanCard(generatedWeeks: Int, totalWeeks: Int) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Colors.primary.copy(alpha = 0.10f)),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Colors.primary.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(modifier = Modifier.padding(Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(color = Colors.primary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+            Spacer(modifier = Modifier.width(Spacing.md))
+            Column {
+                Text("Building the rest of your plan", style = AppTextStyles.body.copy(fontWeight = FontWeight.Bold), color = Colors.textPrimary)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Weeks 1–$generatedWeeks are ready. Your coach is writing the next weeks of your $totalWeeks-week plan now; they'll appear here in a minute or two.",
+                    style = AppTextStyles.small, color = Colors.textSecondary
+                )
+            }
+        }
     }
 }

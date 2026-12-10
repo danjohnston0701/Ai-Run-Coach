@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { HeartRateZones, ageFromDob, tanakaMaxHR } from "./heart-rate-zones";
 import { runDistanceKm } from './utils/run-units';
 import { db } from "./db";
 import { sessionInstructions, plannedWorkouts, weeklyPlans, trainingPlans, users, runs } from "../shared/schema";
@@ -611,7 +612,7 @@ export async function getOrGenerateSessionCoaching(
   // v3.1:  finalizeTimedAndEffortLedPlan(): timed sessions end on elapsed time (no invented
   //         "5 km"), walk-runs get the prescribed warm-up/cool-down walks, effort-led cues and
   //         brief carry no pace/BPM targets, HR band = safety ceiling only.
-  const CURRENT_PLAN_VERSION = "3.1";
+  const CURRENT_PLAN_VERSION = "3.2"; // 3.2 (2026-12-03): new HR zone model (heart-rate-zones.ts ZONE_BOUNDS)
 
   // Semver-aware comparison: parse "major.minor" strings to numeric values for correct ordering.
   // String comparison fails for versions like "2.10" vs "2.4" ("2.10" < "2.4" lexicographically).
@@ -710,24 +711,15 @@ export async function getOrGenerateSessionCoaching(
   // 5a. Infer HR zone targets from workout type + user age when the workout has no explicit BPM values.
   //     This ensures the AI always has concrete targets to put in trigger conditions and messages.
   function inferHRZone(workoutType: string | null | undefined, age: number): { zoneNum: number; min: number; max: number } {
-    // Tanaka formula: maxHR = 208 - (0.7 × age) — more accurate than 220-age, especially for
-    // runners over 40 where 220-age overcorrects. Validated against large-scale studies.
-    const estimatedMaxHR = Math.round(208 - 0.7 * age);
-    // HR zone boundaries as % of max HR (standard 5-zone model)
-    const zones: Record<number, [number, number]> = {
-      1: [0.50, 0.60],
-      2: [0.60, 0.70],
-      3: [0.70, 0.80],
-      4: [0.80, 0.90],
-      5: [0.90, 1.00],
-    };
+    // Same max HR and zone model as plan generation and enrichment (heart-rate-zones.ts).
+    const estimatedMaxHR = tanakaMaxHR(age) ?? 190;
     const typeToZone: Record<string, number> = {
       easy:       2,
       recovery:   1,
       long_run:   2,
       aerobic:    2,
       walk_run:   2,
-      tempo:      3,
+      tempo:      4, // tempo/threshold is Zone 4 (plan-quality normaliseIntensity)
       threshold:  4,
       interval:   4,
       speed:      5,
@@ -735,22 +727,18 @@ export async function getOrGenerateSessionCoaching(
       race:       4,
     };
     const zoneNum = typeToZone[workoutType?.toLowerCase() ?? ""] ?? 2;
-    const [minPct, maxPct] = zones[zoneNum];
-    return {
-      zoneNum,
-      min: Math.round(estimatedMaxHR * minPct),
-      max: Math.round(estimatedMaxHR * maxPct),
-    };
+    return { zoneNum, ...HeartRateZones.getZoneRange(zoneNum, estimatedMaxHR) };
   }
 
-  const userAge = (user as any).age ?? 35;
+  // users has no `age` column: this read 35 for every runner until 2026-12-03.
+  const userAge = ageFromDob((user as any).dob) ?? 35;
   const hrZoneInferred = inferHRZone(workout.workoutType, userAge);
   const resolvedTargetHRMin = workout.hrZoneMinBpm ?? hrZoneInferred.min;
   const resolvedTargetHRMax = workout.hrZoneMaxBpm ?? hrZoneInferred.max;
 
   console.log(
     `[getOrGenerateSessionCoaching] HR targets: explicit=${workout.hrZoneMinBpm}–${workout.hrZoneMaxBpm}`,
-    `inferred zone ${hrZoneInferred.zoneNum} (age ${userAge}, maxHR ${220 - userAge}) = ${hrZoneInferred.min}–${hrZoneInferred.max}`,
+    `inferred zone ${hrZoneInferred.zoneNum} (age ${userAge}, maxHR ${tanakaMaxHR(userAge) ?? 190}) = ${hrZoneInferred.min}–${hrZoneInferred.max}`,
     `→ using ${resolvedTargetHRMin}–${resolvedTargetHRMax}`,
   );
 

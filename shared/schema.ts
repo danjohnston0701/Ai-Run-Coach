@@ -38,8 +38,8 @@ export const users = pgTable("users", {
   deviceAppVersion: text("device_app_version"),    // app version that last signed in
   deviceLastSeenAt: timestamp("device_last_seen_at"),
   isAdmin: boolean("is_admin").default(false),
-  coachGender: text("coach_gender").default("male"),
-  coachAccent: text("coach_accent").default("british"),
+  coachGender: text("coach_gender").default("female"),   // new runners: American female (Daniel, 2026-12-01)
+  coachAccent: text("coach_accent").default("American"),
   coachTone: text("coach_tone").default("energetic"),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
@@ -123,6 +123,9 @@ export const users = pgTable("users", {
   garminWatchAppFirstSeenAt: timestamp("garmin_watch_app_first_seen_at"),   // When they first authenticated from the watch
   garminWatchAppLastSeenAt: timestamp("garmin_watch_app_last_seen_at"),     // Most recent companion auth
   garminWatchAppVersion: text("garmin_watch_app_version"),                   // Last-reported IQ app version
+  // Last time an app said this runner has a heart-rate watch paired (plan-generation request,
+  // server/hr-source.ts). Without any heart-rate source plans get effort targets, not HR zones.
+  heartRateDeviceReportedAt: timestamp("heart_rate_device_reported_at"),
 
   // Session type preference
   defaultSessionType: text("default_session_type").default("run"), // "run" | "walk" | "interval" — user's preferred activity type
@@ -302,7 +305,10 @@ export const runs = pgTable("runs", {
   estSweatLoss: real("est_sweat_loss"), // liters
   
   // Route Memory Engine — matched known route at run start
-  knownRouteId: varchar("known_route_id"),        // FK to known_routes.id (set after route recognition)
+  knownRouteId: varchar("known_route_id"),
+  // Phased sessions: the timeline as run [{label, kind, rep, startSec, endSec, startM, endM, targetPaceMinSec?, targetPaceMaxSec?}]
+  // (Android SessionPhaseRecord / iOS SessionPhaseRecord). Drives the summary's session chart.
+  sessionPhases: jsonb("session_phases"),        // FK to known_routes.id (set after route recognition)
   routeConfidence: real("route_confidence"),       // 0.0–1.0 confidence score at run start
 
   // Training plan context (if this run is part of a coached plan)
@@ -454,6 +460,12 @@ export const runs = pgTable("runs", {
   // runner accepts the Run Summary suggestion (original is restored verbatim by Undo), or
   // { status: "dismissed" } once they choose to keep the run as recorded.
   endTrim: jsonb("end_trim"),
+
+  // The runner's answer to "You have a plan session today — should this count?" (asked when
+  // they start a one-off AI session or a typed free run on a day with an open plan session).
+  // "count" = also complete today's plan session; "leave_open" = never auto-match this run to
+  // a plan session (server/plan-run-sync.ts). null = not asked, normal same-day matching.
+  planSessionChoice: text("plan_session_choice"),
 
   // Where the session was recorded: "phone" | "apple_watch" | "garmin_watch" | "wear_os_watch" |
   // "phone_apple_watch" | "phone_garmin_watch" | "phone_wear_os_watch" | "strava_import".
@@ -1483,6 +1495,9 @@ export const trainingPlans = pgTable("training_plans", {
   // enrichedThroughWeek: how many weeks have been enriched with real pace/HR targets.
   // null = legacy plan (no enrichment architecture); 2 = weeks 1-2 enriched; etc.
   enrichedThroughWeek: integer("enriched_through_week"),
+  // Free-trial plan: only the first N non-rest sessions are unlocked and later blocks aren't
+  // generated until the runner has AI Plans (server/plan-trial-cap.ts). NULL = no cap.
+  trialSessionCap: integer("trial_session_cap"),
   // Injury/safety — populated by AI when active injuries are present at plan creation time.
   // Stored as a JSON string: { medicalClearanceRequired, prerequisiteChecks, stopCriteria, progressionGates, disclaimer }
   safetyDisclaimer: text("safety_disclaimer"),
@@ -2108,6 +2123,8 @@ export const monthlyUsage = pgTable("monthly_usage", {
   trainingPlansGenerated: integer("training_plans_generated").notNull().default(0),
   routesGenerated: integer("routes_generated").notNull().default(0),
   postRunAnalyses: integer("post_run_analyses").notNull().default(0),
+  // One-off AI-designed sessions (server/routes-single-sessions.ts)
+  singleSessionsGenerated: integer("single_sessions_generated").notNull().default(0),
   // Features for which the "approaching your monthly limit" email has already gone out
   // this month (values are TierLimits keys) — sent at most once per feature per month.
   // See usage-service.ts maybeSendUsageAlert().

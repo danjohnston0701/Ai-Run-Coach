@@ -14,15 +14,16 @@ appId: live.airuncoach.airuncoach
     element: "Samsung / Wear OS Watch App"
     speed: 25
 - scrollUntilVisible:
-    element: "Install the Ai Run Coach companion app on your Galaxy Watch4.*"
+    element: "Included with Ai Run Coach"
     centerElement: true
     speed: 25
 - runFlow: pause.yaml
-# Only the Samsung card's button is on screen once its description is centred.
+- runFlow: pause.yaml
+# Only the Samsung card's Get Watch App is on screen after this swipe (the Garmin card has one too).
 - swipe:
-    start: 50%, 75%
-    end: 50%, 40%
-    duration: 1200
+    start: 50%, 80%
+    end: 50%, 35%
+    duration: 1400
 - runFlow: pause.yaml
 - tapOn: "Get Watch App"
 - runFlow: pause.yaml

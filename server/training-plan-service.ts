@@ -5,17 +5,22 @@
  * Plans are tailored to user's fitness level, goals, and current training load.
  */
 
+import { alignBpmInText } from "./plan-text-sync";
+import { userHasHeartRateSource } from "./hr-source";
+import { weeksToRace } from "./plan-goal-match";
+import { trialWeeksToGenerate, isPlanCapped } from "./plan-trial-cap";
 import { parseWeightKg } from "./utils/run-derivation";
 import { firstNameOf } from "./utils/first-name";
 import { db } from "./db";
 import { trainingPlans, weeklyPlans, plannedWorkouts, users, runs, goals, connectedDevices, planAdaptations, sessionInstructions, coachingSessionEvents } from "@shared/schema";
-import { eq, and, desc, gte } from "drizzle-orm";
+import { eq, and, desc, gte, isNotNull, sql } from "drizzle-orm";
 import { getCurrentFitness } from "./fitness-service";
-import { HeartRateZones } from "./heart-rate-zones"; // Assuming we create this utility
+import { HeartRateZones, ageFromDob, estimateMaxHR } from "./heart-rate-zones";
 import { generateSessionInstructions } from "./session-coaching-service";
 import { getRunnerProfile, runnerProfileBlock } from "./runner-profile-service";
 import { generateOrientationCoachingPrompt } from "./orientation-session-service";
-import { enrichWorkoutBlock, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek } from "./session-enrichment-service";
+import { ensureOrientationFirst } from "./plan-orientation";
+import { enrichWorkoutBlock, enrichmentSucceeded, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek } from "./session-enrichment-service";
 import { jsonrepair } from "jsonrepair";
 import {
   levelBaseline, derivePaceAnchor, describeAnchor, anchorRunKm, anchorRunSecs, fmtDuration,
@@ -24,6 +29,7 @@ import {
 } from "./plan-quality";
 import { planChat } from "./plan-ai";
 import { reviewPlanText } from "./plan-review";
+import { isWellbeingPlanType, buildWellbeingGoalContext, describeWellbeingGoal, type WellbeingPlanType } from "./plan-wellbeing";
 
 // ==================== TRAINING PLAN TEMPLATES ====================
 
@@ -414,6 +420,21 @@ function safeDurationSeconds(value: unknown): number | null {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
 }
 
+/**
+ * A session's duration, or — when the AI left it out — the length of its rep/rest pattern.
+ * OpenAI omitted "duration" on every walk-run of a newcomer's weight-loss plan (2026-11-30, even
+ * the orientation, whose prompt gives 1200), so the apps showed "1.5 km" for time-on-feet sessions.
+ */
+function workoutDurationSeconds(workout: any): number | null {
+  const given = safeDurationSeconds(workout?.duration);
+  if (given != null) return given;
+  const reps = Number(workout?.intervalCount);
+  const work = Number(workout?.intervalDurationSeconds);
+  const rest = Number(workout?.restDurationSeconds) || 0;
+  if (!(reps > 0 && work > 0)) return null;
+  return Math.round(reps * (work + rest));
+}
+
 /** Coerce AI week/workout fields to the types the DB insert expects. */
 function coercePlanWeeks(weeks: any[]): any[] {
   return weeks.map((week: any) => ({
@@ -526,7 +547,8 @@ export async function generateTrainingPlan(
   overrideGender: string | null = null,
   overrideHeight: number | null = null,  // cm
   overrideWeight: number | null = null,  // kg
-  isPreEventPlan: boolean = false  // true = experienced runner doing a pre-race sharpening block
+  isPreEventPlan: boolean = false,  // true = experienced runner doing a pre-race sharpening block
+  trialSessionCap: number | null = null  // free trial: only this many sessions unlocked, no later blocks (plan-trial-cap.ts)
 ): Promise<string> {
   try {
     // Get user profile
@@ -582,10 +604,13 @@ export async function generateTrainingPlan(
     const hasHRHistory = runsWithHRData.length >= 3; // At least 3 runs with HR data
 
     // Determine which HR zone scenario applies
+    // No heart-rate source at all (no watch, no run with HR): effort targets only, no zones or
+    // BPM on any session (server/hr-source.ts). A Strava link alone used to count as a "device".
+    const hasHeartRateSource = await userHasHeartRateSource(userId);
     let hrZoneScenario: 'device' | 'history' | 'effort' = 'effort'; // Default to effort-based
-    if (hasConnectedDevice) {
+    if (hasHeartRateSource && hasConnectedDevice && connectedDevice[0]?.deviceType !== 'strava') {
       hrZoneScenario = 'device';
-    } else if (hasHRHistory) {
+    } else if (hasHeartRateSource && hasHRHistory) {
       hrZoneScenario = 'history';
     }
 
@@ -662,7 +687,9 @@ export async function generateTrainingPlan(
     // runs.distance is km (legacy rows > 200 are metres); runs.duration is seconds (legacy rows may be ms)
     const runKm = (r: any): number | null => r.distance ? (r.distance > 200 ? r.distance / 1000 : r.distance) : null;
     const runSecs = (r: any): number | null => r.duration ? (r.duration > 100000 ? r.duration / 1000 : r.duration) : null;
-    const similarDistanceRuns = recentRuns.filter(r => {
+    // Health / consistency plans (plan-wellbeing.ts) have no goal distance.
+    const wellbeingPlan = isWellbeingPlanType(goalType);
+    const similarDistanceRuns = wellbeingPlan ? [] : recentRuns.filter(r => {
       const km = runKm(r);
       return km != null && Math.abs(km - targetDistance) <= distanceTolerance;
     });
@@ -714,14 +741,18 @@ export async function generateTrainingPlan(
     let goalNotes: string | null = null;
     let goalEventName: string | null = null;
     let goalEventLocation: string | null = null;
+    let goalRaceDate: Date | null = null;
+    let linkedGoalRecord: typeof goals.$inferSelect | null = null;
     if (goalId) {
       try {
         const goalRecord = await db.select().from(goals).where(eq(goals.id, goalId)).limit(1);
         if (goalRecord[0]) {
+          linkedGoalRecord = goalRecord[0];
           goalDescription = goalRecord[0].description || null;
           goalNotes = goalRecord[0].notes || null;
           goalEventName = goalRecord[0].eventName || null;
           goalEventLocation = goalRecord[0].eventLocation || null;
+          goalRaceDate = goalRecord[0].targetDate ? new Date(goalRecord[0].targetDate) : null;
         }
       } catch (goalErr) {
         console.warn(`[Training Plan] Could not fetch goal ${goalId} for prompt:`, goalErr);
@@ -759,7 +790,9 @@ export async function generateTrainingPlan(
     if (durationWeeks && durationWeeks > 0) {
       weeksUntilTarget = durationWeeks;
     } else if (targetDate && targetDate instanceof Date && !isNaN(targetDate.getTime())) {
-      const calculatedWeeks = Math.ceil((targetDate.getTime() - Date.now()) / (7 * 24 * 60 * 60 * 1000));
+      // Counted from week 1's Monday so the race falls in the plan's last week (plan-goal-match.ts).
+      const calculatedWeeks = weeksToRace(targetDate, userTimezone, firstSessionStart)
+        ?? Math.ceil((targetDate.getTime() - Date.now()) / (7 * 24 * 60 * 60 * 1000));
       // Ensure result is a valid positive number, fallback to default if calculation failed
       weeksUntilTarget = (calculatedWeeks && calculatedWeeks > 0) ? calculatedWeeks : getPlanDuration(goalType, experienceLevel);
     } else {
@@ -770,12 +803,27 @@ export async function generateTrainingPlan(
     if (!Number.isInteger(weeksUntilTarget) || weeksUntilTarget <= 0) {
       weeksUntilTarget = getPlanDuration(goalType, experienceLevel);
     }
+
+    // ── A race well beyond this plan is a long-term goal, not the plan's target ──
+    // Runners keep a plan for 6–10 weeks, so a race months out (Karen: Great North Run 42 weeks
+    // away, 2026-11-23) doesn't set the length or the peak (plan-goal-match.ts MAX_RACE_PLAN_WEEKS).
+    // The plan names it as the motivation and sets a realistic goal for the end of its own weeks.
+    const goalRaceWeeksAway = !targetDate && goalRaceDate && !isNaN(goalRaceDate.getTime())
+      ? weeksToRace(goalRaceDate, userTimezone, firstSessionStart)
+      : null;
+    const isLongTermGoal = goalRaceWeeksAway != null && goalRaceWeeksAway > weeksUntilTarget;
+    const longTermGoalNote = isLongTermGoal && !wellbeingPlan
+      ? `LONG-TERM GOAL, NOT THIS PLAN'S TARGET: ${goalEventName || "the race"} is on ${goalRaceDate!.toDateString()}, ${goalRaceWeeksAway} weeks away, well beyond this ${weeksUntilTarget}-week plan. Mention it as the runner's motivation, but do NOT design this plan around the race: no race-specific peaking, no taper, no race-week sessions, and the plan does not need to reach ${targetDistance} km. Set the goal for the end of these ${weeksUntilTarget} weeks to what is realistic and safe from where the runner starts today (for a beginner, e.g. running 20–30 minutes without stopping), as the first step towards the race, and state that end-of-plan goal in coachingProgrammeSummary.`
+      : "";
     
     // Rolling block: generate only a block of weeks now, rest generated later as the athlete progresses.
     // weeksUntilTarget is the FULL plan duration (stored in totalWeeks).
     // weeksToGenerate is how many weeks we actually ask OpenAI to produce in this call.
     const blockSize = getBlockSize(daysPerWeek);
-    const weeksToGenerate = Math.min(blockSize, weeksUntilTarget);
+    // Free trial: just enough weeks to hold the free sessions (the rest wait for AI Plans).
+    const weeksToGenerate = trialSessionCap != null
+      ? Math.min(blockSize, weeksUntilTarget, trialWeeksToGenerate(trialSessionCap, daysPerWeek))
+      : Math.min(blockSize, weeksUntilTarget);
     const isRollingPlan = weeksUntilTarget > weeksToGenerate;
 
     console.log(`[Training Plan] Duration: durationWeeks=${durationWeeks}, targetDate=${targetDate}, calculated weeksUntilTarget=${weeksUntilTarget}, blockSize=${blockSize}, weeksToGenerate=${weeksToGenerate}`);
@@ -785,13 +833,8 @@ export async function generateTrainingPlan(
     // Math.floor(NaN) = NaN which propagates into maxHR → hrZoneMinBpm/hrZoneMaxBpm → Postgres
     // throws "invalid input syntax for type integer: NaN".
     const userAge = (() => {
-      if (user[0]?.dob) {
-        const ms = new Date(user[0].dob).getTime();
-        if (!isNaN(ms)) {
-          const calculated = Math.floor((Date.now() - ms) / 31557600000);
-          if (calculated > 0 && calculated < 120) return calculated;
-        }
-      }
+      const fromDob = ageFromDob(user[0]?.dob);
+      if (fromDob != null) return fromDob;
       // Fall back to client-sent age, then safe default
       const fallback = overrideAge && !isNaN(overrideAge) && overrideAge > 0 ? overrideAge : 30;
       return fallback;
@@ -801,14 +844,8 @@ export async function generateTrainingPlan(
     // orientation session. (A separate deterministic orientation insert used to live here —
     // it omitted the NOT NULL trainingPlanId, so it always failed after creating an empty
     // duplicate "Week 1" row, and it prescribed a Zone 3-4 tempo effort for brand-new runners.)
-    // ── Max HR: use history-derived estimate when enough data exists, else Tanaka formula ──
-    // Collect peak HR from recent runs (stored as heartRate field which represents avg HR;
-    // we use the top-end values as a peak-HR proxy until dedicated maxHR fields are added)
-    const peakHRsFromHistory = recentRuns
-      .map(r => r.avgHeartRate ?? 0)
-      .filter(hr => hr > 0);
-    const maxHR = HeartRateZones.estimateMaxHRFromHistory(peakHRsFromHistory, userAge);
-    const maxHRSource = peakHRsFromHistory.length >= 3 ? 'run-history' : 'tanaka-formula';
+    // ── Max HR: the same estimator as enrichment and session coaching (heart-rate-zones.ts) ──
+    const { maxHR, source: maxHRSource } = estimateMaxHR(recentRuns as any[], userAge);
     console.log(`[Training Plan] maxHR=${maxHR} (source: ${maxHRSource}, age=${userAge})`);
 
     // ── LTHR estimation for enhanced zone targeting ──
@@ -875,8 +912,8 @@ export async function generateTrainingPlan(
       },
       preferences: {
         daysPerWeek,
-        includeSpeedWork: true,
-        includeHillWork: true,
+        includeSpeedWork: !wellbeingPlan,
+        includeHillWork: !wellbeingPlan,
         includeLongRuns: true,
       },
       regularSessions: regularSessions.length > 0 ? regularSessions.map(s => {
@@ -941,7 +978,7 @@ Runner Profile (Personal Details):
 - Training days per week: ${daysPerWeek}
 - Current fitness (CTL): ${fitness?.ctl || 'N/A'}
 - Training status: ${fitness?.status || 'N/A'}
-- Estimated max HR: ${maxHR} bpm (${maxHRSource === 'run-history' ? 'derived from run history — use this for zone calculations' : 'Tanaka formula estimate — use run history data when available'})
+- Estimated max HR: ${maxHR} bpm (${maxHRSource === 'run history' ? 'derived from run history — use this for zone calculations' : 'Tanaka formula estimate — use run history data when available'})
 ${estimatedLTHR ? `- Estimated lactate threshold HR: ~${estimatedLTHR} bpm (derived from run history — use as anchor for Zone 3/4 boundary)` : ''}
 
 ${hasRunHistory ? `Recent Running History Summary:
@@ -967,7 +1004,9 @@ DO NOT treat the absence of run data as evidence of low fitness. Instead:
 
   if (isLongDistanceGoal) {
     return `IMPORTANT: This runner has NO previous run data recorded in this app — they are NEW to this app only.
-Build the OPTIMAL plan for this ${targetDistance}km goal. Session distances and weekly volume must build to genuinely achieve the ${targetDistance}km goal within ${weeksUntilTarget} weeks — but they START from where the athlete is today and progress within the STARTING POINT & LOAD RULES below.
+${isLongTermGoal
+  ? `Build the OPTIMAL first ${weeksUntilTarget} weeks towards this ${targetDistance}km goal, whose race is ${goalRaceWeeksAway} weeks away. These weeks do not need to reach ${targetDistance}km: they START from where the athlete is today and progress as far as is safe within the STARTING POINT & LOAD RULES below.`
+  : `Build the OPTIMAL plan for this ${targetDistance}km goal. Session distances and weekly volume must build to genuinely achieve the ${targetDistance}km goal within ${weeksUntilTarget} weeks — but they START from where the athlete is today and progress within the STARTING POINT & LOAD RULES below.`}
 - ${weeklyMileageBase > 0 ? `Start at ~${Math.round(weeklyMileageBase)}km/week and build to meet the event requirements` : `This athlete is not currently running (0 km/week) — start from walk-run and build gradually (see the PROGRESSION RULES below)`}
 - Paces will be set after their first session using real performance data — focus on session structure, not numeric targets
 
@@ -982,7 +1021,7 @@ Set the FIRST workout's workoutType to "orientation". This is a calibration run 
 ${weeklyMileageBase > 0
   ? `Use their stated fitness level (${experienceLevel}) and the ${weeklyMileageBase.toFixed(0)}km/week baseline to set appropriate starting volume.`
   : `Their stated fitness level is ${experienceLevel} and they are not currently running (0 km/week, no previous runs). Start from walk-run — do NOT assume any existing running volume.`}
-Build progressively toward the ${targetDistance}km goal.
+${wellbeingPlan ? "Build progressively toward the runner's goal described under PLAN TYPE." : `Build progressively toward the ${targetDistance}km goal.`}
 
 ${(isNovice || hasActiveInjuries) ? walkRunOrientationRule : `🔑 ORIENTATION SESSION RULE (new users only):
 Set the FIRST workout's workoutType to "orientation". This is a calibration run.
@@ -1009,6 +1048,29 @@ Apply your expert coaching knowledge for pre-race preparation at this distance:
 - Taper begins in the final 1-2 weeks: volume reduces but intensity quality sessions continue
 - "Taper" means reducing FROM a high volume — long runs in week 1 must reflect a trained ${targetDistance}km athlete, not a beginner. A certified coach reviewing this plan should find the long runs and weekly volumes appropriate for ${targetDistance}km race preparation.
 - Focus: race-pace confidence, lactate threshold sharpening, neuromuscular activation, and arriving at the start line fresh`;
+      }
+
+      // ── Health & wellbeing / consistency: no race (plan-wellbeing.ts) ─────────
+      if (wellbeingPlan) {
+        return buildWellbeingGoalContext({
+          planType: goalType as WellbeingPlanType,
+          goal: linkedGoalRecord,
+          weeks: weeksUntilTarget,
+          experienceLevel,
+          isNovice,
+          age: userAge,
+          weightKg: userWeight,
+          bmi,
+          daysPerWeek,
+          goalDateInPlan: targetDate ?? null,
+          goalDateBeyondPlan: isLongTermGoal ? goalRaceDate : null,
+        });
+      }
+
+      // ── Race months beyond this plan: the first phase towards it ───────────────
+      if (isLongTermGoal) {
+        return `🧭 FIRST PHASE TOWARDS A ${targetDistance}km RACE ${goalRaceWeeksAway} WEEKS AWAY — ${weeksUntilTarget}-WEEK PLAN
+This plan is the first ${weeksUntilTarget} weeks of a long road to ${goalEventName || `a ${targetDistance}km race`}. It is not race preparation: build the aerobic base, running habit and confidence this runner needs to train for ${targetDistance}km later. Progress from where they are today within the load rules; no race-pace work, peaking or taper. End the plan at a clear, achievable milestone for a ${experienceLevel} runner, and say what it is.`;
       }
 
       // ── Ultra / extreme distance ───────────────────────────────────────────────
@@ -1099,6 +1161,28 @@ Apply your coaching expertise to design the best plan for this athlete's stated 
     })();
 
     // Generate plan with OpenAI
+    // ── First session day ──────────────────────────────────────────────────
+    // Tomorrow unless the runner chose "today" (2026-11-23, Daniel): a plan made late in the day
+    // used to open with a session that same evening (Jade's 7 km long run at 17:07). "flexible"
+    // lets the AI pick, but never today. Week-1 sessions before this day are dropped at save, so
+    // on a Sunday with "tomorrow" week 1 is empty and the plan starts on Monday's week 2.
+    const startsToday = String(firstSessionStart).toLowerCase() === "today";
+    const userToday = userTimezone
+      ? new Date(new Date().toLocaleDateString('en-CA', { timeZone: userTimezone }) + 'T00:00:00')
+      : (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; })();
+    const todayDayIdx = userToday.getDay() === 0 ? 6 : userToday.getDay() - 1; // Mon=0 … Sun=6
+    // On a Sunday with "tomorrow" nothing is left this week, so week 1 is next week (Mon–Sun):
+    // weekShiftDays moves every date on a week, and plan details report that Monday as the
+    // plan's start (routes.ts planWeekOneAnchor) so the apps count weeks from it too.
+    const weekShiftDays = todayDayIdx + (startsToday ? 0 : 1) >= 7 ? 7 : 0;
+    const firstAllowedDayIdx = weekShiftDays ? 0 : todayDayIdx + (startsToday ? 0 : 1);
+    const firstSessionDate = new Date(userToday);
+    firstSessionDate.setDate(userToday.getDate() + (startsToday ? 0 : 1));
+    const fmtDay = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+    const firstSessionRule = weekShiftDays
+      ? `Week 1 starts tomorrow, ${fmtDay(firstSessionDate)}, and is a normal full week (Monday to Sunday). Every week's dayOfWeek values refer to that week.`
+      : `The first workout must be on or after ${fmtDay(firstSessionDate)}${startsToday ? " (today — the runner chose to start today)" : " (tomorrow)"}. Week-1 days before that are unavailable: omit them, so week 1 may have fewer sessions than usual.${String(firstSessionStart).toLowerCase() === "flexible" ? " Within that, pick the best start day for this runner's schedule." : ""}`;
+
     const prompt = `═══════════════════════════════════════════════════════════════
 COACHING COMMISSION — ${weeksUntilTarget}-WEEK PERSONALISED TRAINING PLAN
 ${isRollingPlan ? `BLOCK 1 OF ${Math.ceil(weeksUntilTarget / weeksToGenerate)} — WEEKS 1–${weeksToGenerate}` : ''}
@@ -1115,14 +1199,17 @@ ${goalContext}
 ━━━ THE ATHLETE ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 ${runnerProfileSection}
-
+${hasHeartRateSource ? '' : `
+Heart rate: this athlete has no heart-rate monitor. Never mention heart rate, BPM or HR zones in any description or instruction; describe effort instead (conversational, able to chat, RPE).
+`}
 ━━━ THE GOAL ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Event: ${goalType.toUpperCase()} — ${targetDistance}km
+${wellbeingPlan ? `Goal: ${describeWellbeingGoal(goalType as WellbeingPlanType, linkedGoalRecord)}` : `Event: ${goalType.toUpperCase()} — ${targetDistance}km`}
 ${goalEventName ? `Event name: ${goalEventName}${goalEventLocation ? ` in ${goalEventLocation}` : ''}` : ''}
 ${goalDescription ? `Runner's description: ${goalDescription}` : ''}
 ${goalNotes ? `Runner's own notes: "${goalNotes}" — weave this context into your coaching language throughout the plan` : ''}
-${targetDate ? `Race date: ${targetDate.toDateString()} (${weeksUntilTarget} weeks away)` : `Timeline: ${weeksUntilTarget} weeks`}
+${targetDate ? `${wellbeingPlan ? "Target date" : "Race date"}: ${targetDate.toDateString()} (${weeksUntilTarget} weeks away)` : `Timeline: ${weeksUntilTarget} weeks`}
+${longTermGoalNote}
 ${targetTime ? (() => {
   const goalPaceSecs = Math.round(targetTime / targetDistance);
   const goalPaceStr = `${Math.floor(goalPaceSecs / 60)}:${String(goalPaceSecs % 60).padStart(2, "0")}/km`;
@@ -1165,23 +1252,19 @@ ${(() => {
 ${paceTrend ? `- Pace trend: ${paceTrend}` : ''}
 ${fitness?.ctl ? `- Chronic Training Load (CTL): ${fitness.ctl}` : ''}
 ${fitness?.status ? `- Training status: ${fitness.status}` : ''}
-${similarDistanceRuns.length > 0 ? `
+${wellbeingPlan ? '' : similarDistanceRuns.length > 0 ? `
 Performance at goal distance (${targetDistance}km — ${similarDistanceRuns.length} sessions found):
 ${avgTimeAtGoalDistanceStr ? `- Average completion time: ${avgTimeAtGoalDistanceStr}` : ''}
 ${bestTimeAtGoalStr ? `- Personal best: ${bestTimeAtGoalStr}` : ''}` : `
 No recorded sessions at exactly ${targetDistance}km — extrapolate from average pace and weekly volume.`}
-${paceAnchor ? `- ${describeAnchor(paceAnchor)}` : ''}` : isPreEventPlan ? `NEW TO THIS APP — no run history in this system. The athlete has confirmed this is a pre-event block; they are already race-capable. Do NOT interpret missing data as low fitness.` : `NEW TO THIS APP — no run history yet. Design a plan appropriate for a ${experienceLevel} runner targeting ${targetDistance}km. The adaptive coaching system will refine future plan adaptations as real performance data accumulates.`}
-${targetDate ? `- Race date: ${targetDate.toDateString()}` : ''}
+${paceAnchor ? `- ${describeAnchor(paceAnchor)}` : ''}` : isPreEventPlan ? `NEW TO THIS APP — no run history in this system. The athlete has confirmed this is a pre-event block; they are already race-capable. Do NOT interpret missing data as low fitness.` : `NEW TO THIS APP — no run history yet. Design a plan appropriate for a ${experienceLevel} runner ${wellbeingPlan ? "working towards the goal described under PLAN TYPE" : `targeting ${targetDistance}km`}. The adaptive coaching system will refine future plan adaptations as real performance data accumulates.`}
+${targetDate ? `- ${wellbeingPlan ? "Target date" : "Race date"}: ${targetDate.toDateString()}` : ''}
 
 ━━━ SCHEDULE & LIFESTYLE ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 Training sessions per week: ${daysPerWeek}
-Today: ${new Date().toLocaleDateString("en-GB", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
-First session: ${
-  firstSessionStart === "today" ? `TODAY — first workout must be on or after today. Any sessions earlier in week 1 that fall before today should be omitted; week 1 may have fewer sessions than usual.` :
-  firstSessionStart === "tomorrow" ? `TOMORROW — first workout on or after tomorrow. Omit any week-1 sessions that fall before tomorrow.` :
-  "Flexible — schedule from the current calendar week, omitting any slots that have already passed."
-}
+Today: ${fmtDay(userToday)} ${userToday.getFullYear()}
+First session: ${firstSessionRule}
 ${regularSessions.length > 0 ? `
 Fixed Sessions Already in This Athlete's Schedule:
 ${regularSessions.map(s => {
@@ -1333,14 +1416,18 @@ Every week MUST be distinct. No two weeks should have identical sessions, distan
 
 Your plan must demonstrate clear progressive overload and phase structure. Specifically:
 - Weekly volume (totalDistance) must increase progressively across the plan — each phase should build, with a scheduled deload week (volume drops ~20-30%) at a strategically appropriate point
-- Session types must evolve — early weeks establish aerobic base with easier sessions; middle weeks introduce and develop quality work; late weeks sharpen race-specific fitness
+${wellbeingPlan
+  ? "- Sessions must evolve — longer jog intervals, longer sessions and more total minutes as the weeks go on, within the load rules; there is no race-specific phase"
+  : "- Session types must evolve — early weeks establish aerobic base with easier sessions; middle weeks introduce and develop quality work; late weeks sharpen race-specific fitness"}
 - Target paces within each session type should tighten progressively as the athlete's fitness improves
 - Intensity distribution must shift across the plan — do not run the same mix of easy/tempo/interval sessions every week
 ${isRollingPlan
-  ? `- This is Block 1 (weeks 1–${weeksToGenerate} of the full ${weeksUntilTarget}-week plan). End the block at a sensible phase transition point (e.g. end of base phase). Do NOT include a taper in this block — taper weeks will appear in the final block.`
+  ? `- This is Block 1 (weeks 1–${weeksToGenerate} of the full ${weeksUntilTarget}-week plan). End the block at a sensible phase transition point (e.g. end of base phase).${wellbeingPlan ? "" : " Do NOT include a taper in this block — taper weeks will appear in the final block."}`
   : isPreEventPlan
     ? `- PRE-EVENT BLOCK: apply the sharpening/taper structure your coaching expertise prescribes for a trained ${targetDistance}km athlete ${weeksUntilTarget} weeks from race day (detailed in the Plan Type section above)`
-    : `- Final 1-2 weeks MUST taper — reduced volume and intensity to arrive at the event fresh`}
+    : wellbeingPlan
+      ? `- No taper: the final week reaches the plan's milestone (see PLAN TYPE)`
+      : `- Final 1-2 weeks MUST taper — reduced volume and intensity to arrive at the event fresh`}
 
 NON-NEGOTIABLE STRUCTURAL CONSTRAINTS:
 - Generate EXACTLY ${weeksToGenerate} weeks — every single week must be fully listed, no skipping or summarising
@@ -1439,6 +1526,7 @@ Return your complete coaching plan as JSON with this structure:
 }
 
 OUTPUT NOTES:
+- duration (seconds): required on every time-based session (walks, walk-runs, timed runs) and is the WHOLE session, warm-up and cool-down walking included — the app shows it as the session's length.
 - workoutType: use any appropriate label — "easy", "walk_run", "tempo", "intervals", "long_run", "fartlek", "strides", "progression_run", "hill_repeats", "race_pace", "recovery", "time_trial", "back_to_back_long", "rehab_strength", or any coaching concept you choose. Use "rest" for rest days only. Novel session types are fully supported.
 - effortLabel: REQUIRED on every non-rest session. Use any descriptive coaching label that captures the physiological intent — "easy_aerobic", "threshold", "race_pace", "hill_power", "neuromuscular_strides", "temperval", "fartlek_surges", or anything that fits. This is stored and used to assign precise numeric targets based on this runner's actual data.
 - targetPace: always null — do NOT output specific pace values. Numeric targets are assigned after generation using the runner's real performance data. Guessing paces without real data produces unreliable results.
@@ -1585,12 +1673,27 @@ App capabilities available in every session: real-time GPS pace/distance, live a
       recomputeWeekTotals(planData.weeks, guardPaceMinPerKm * 60);
     }
     await reviewPlanText(planData.weeks, {
-      goal: `${goalType} (${targetDistance} km)${targetTime ? `, target ${fmtDuration(targetTime)}` : ", no target time"}${targetDate ? ` on ${targetDate.toDateString()}` : ""}`,
+      goal: wellbeingPlan
+        ? `${describeWellbeingGoal(goalType as WellbeingPlanType, linkedGoalRecord)}${targetDate ? `, by ${targetDate.toDateString()}` : ""}`
+        : `${goalType} (${targetDistance} km)${targetTime ? `, target ${fmtDuration(targetTime)}` : ", no target time"}${targetDate ? ` on ${targetDate.toDateString()}` : ""}`,
       fitnessLevel: experienceLevel,
       easyPaceSecs: needsProgressionGuard ? guardPaceMinPerKm * 60 : easyPaceSecs,
       regularSessions: regularSessions.map(r => `${r.name} (${["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][r.dayOfWeek] ?? "?"})`),
     }, 'Training Plan');
     explainLongerThanGoal(planData.weeks, targetDistance, easyPaceSecs);
+
+    // New runners: the first session they'll actually see is the orientation run (plan-orientation.ts).
+    // Week-1 days already past are dropped at save time below, which used to drop the orientation too.
+    if (!hasRunHistory && !isPreEventPlan) {
+      const changed = ensureOrientationFirst(planData.weeks, {
+        walkRun: needsProgressionGuard,
+        isDropped: (weekNumber, dayOfWeek) => weekNumber === 1 && ((Number(dayOfWeek) || 1) + 6) % 7 < firstAllowedDayIdx,
+      });
+      if (changed) {
+        console.warn(`[Training Plan] Orientation: ${changed}`);
+        recomputeWeekTotals(planData.weeks, needsProgressionGuard ? guardPaceMinPerKm * 60 : easyPaceSecs);
+      }
+    }
 
     // Sanitise numeric fields before DB insert — Postgres rejects NaN for integer/real columns
     const safeTargetTime   = (targetTime != null && !isNaN(targetTime) && targetTime > 0) ? Math.round(targetTime) : null;
@@ -1639,7 +1742,7 @@ App capabilities available in every session: real-time GPS pace/distance, live a
       .values({
         userId,
         goalType,
-        targetDistance,
+        targetDistance: wellbeingPlan ? null : targetDistance,
         targetTime: safeTargetTime,
         targetDate,
         totalWeeks: weeksUntilTarget,  // full plan duration
@@ -1652,6 +1755,7 @@ App capabilities available in every session: real-time GPS pace/distance, live a
         status: "active",
         aiGenerated: true,
         generatedThroughWeek: weeksToGenerate,  // how many weeks are actually in the DB now
+        trialSessionCap,                         // free-trial cap (null = full plan)
         nextBlockAt,                             // when to generate the next block (null if full plan already generated)
         safetyDisclaimer: safetyDisclaimerJson,  // AI-generated safety/medical disclaimer for injured athletes
         injuriesAtCreation: injuries.length > 0 ? JSON.stringify(injuries) : null,  // Store injuries used at plan creation
@@ -1728,19 +1832,19 @@ App capabilities available in every session: real-time GPS pace/distance, live a
 
         const scheduledDate = new Date(weekStart);
         scheduledDate.setDate(
-          weekStart.getDate() + ((week.weekNumber - 1) * 7) + dayOffsetFromMonday
+          weekStart.getDate() + weekShiftDays + ((week.weekNumber - 1) * 7) + dayOffsetFromMonday
         );
 
-        // Skip week-1 workouts that fall before today — the user already
-        // passed those days, so we just start from today onwards.
-        if (week.weekNumber === 1 && scheduledDate < today) {
+        // Skip week-1 workouts before the first allowed day: days already past, and today too
+        // unless the runner chose to start today (firstAllowedDayIdx, set with the prompt).
+        if (week.weekNumber === 1 && dayOffsetFromMonday < firstAllowedDayIdx) {
           continue;
         }
 
         // ── Parse HR zone from intensity field (z1-z5) and populate HR metadata ──
         const intensityStr = workout.intensity || '';
         const hrZoneMatch = intensityStr.match(/z(\d)/i);
-        const hrZoneNumber = hrZoneMatch ? parseInt(hrZoneMatch[1], 10) : null;
+        const hrZoneNumber = hasHeartRateSource && hrZoneMatch ? parseInt(hrZoneMatch[1], 10) : null;
 
         let hrZoneMinBpm: number | null = null;
         let hrZoneMaxBpm: number | null = null;
@@ -1784,7 +1888,7 @@ App capabilities available in every session: real-time GPS pace/distance, live a
             scheduledDate,
             workoutType: workout.workoutType,
             distance: safeDistance,
-            duration: safeDurationSeconds(workout.duration),
+            duration: workoutDurationSeconds(workout),
             targetPace: null, // Always null at generation — enrichment service fills this in
             intensity: workout.intensity,
             hrZoneNumber,
@@ -1794,8 +1898,9 @@ App capabilities available in every session: real-time GPS pace/distance, live a
             effortDescription: workout.effortLabel ?? effortDescription, // Store GPT's effort intent
             effortLabel: workout.effortLabel ?? null,
             isEnrichmentPending,
-            description: workout.description,
-            instructions: workout.instructions,
+            // The AI's own bpm figures in the text become the stored zone (plan-text-sync.ts)
+            description: alignBpmInText(workout.description, hrZoneMinBpm, hrZoneMaxBpm, hasHeartRateSource),
+            instructions: alignBpmInText(workout.instructions, hrZoneMinBpm, hrZoneMaxBpm, hasHeartRateSource),
             isCompleted: false,
             // Interval/rep structure — set by GPT at generation time
             intervalCount:          workout.intervalCount ?? null,
@@ -1845,9 +1950,11 @@ App capabilities available in every session: real-time GPS pace/distance, live a
         console.log(`[Plan] Enriching weeks 1-2 synchronously for returning user ${userId} (HR data: ${hasHRHistory ? 'yes' : 'no — pace-only estimate'})`);
         const workoutIdsToEnrich = await getWorkoutIdsForPlanWeeks(planId, [1, 2]);
         if (workoutIdsToEnrich.length > 0) {
-          await enrichWorkoutBlock(userId, workoutIdsToEnrich);
-          await markPlanEnrichedThroughWeek(planId, 2);
-          console.log(`[Plan] ✅ Weeks 1-2 enriched (synchronous) for plan ${planId}`);
+          const result = await enrichWorkoutBlock(userId, workoutIdsToEnrich);
+          // On failure mark 0, not nothing: the daily job only picks up marked plans, and
+          // retries weeks 1-2 from week 0 (two days after the first session).
+          await markPlanEnrichedThroughWeek(planId, enrichmentSucceeded(result) ? 2 : 0);
+          console.log(`[Plan] ${enrichmentSucceeded(result) ? "✅ Weeks 1-2 enriched" : "⚠️ Weeks 1-2 enrichment failed, left for the daily job"} (synchronous) for plan ${planId}`);
         }
       } else {
         // New user — mark plan as using enrichment architecture with week 0 (nothing enriched yet)
@@ -1893,11 +2000,88 @@ App capabilities available in every session: real-time GPS pace/distance, live a
  * Uses the athlete's actual run data since block 1 was generated, plus a
  * summary of the previous block, so each new block genuinely adapts to growth.
  */
-export async function generateNextBlock(planId: string, userId: string): Promise<void> {
+// Plans with a next block being generated on this instance: a cheap first check before the
+// database claim below.
+const nextBlockInFlight = new Set<string>();
+
+// A claim older than this is from a generation that died (instance restarted mid-block).
+const NEXT_BLOCK_CLAIM_STALE_MINUTES = 10;
+
+/**
+ * Whether a next block is being generated for this plan right now, on any instance. The plan
+ * screen shows "building the rest of your plan" and reloads until it's done.
+ */
+export async function isNextBlockGenerating(planId: string): Promise<boolean> {
+  const result = await db.execute(sql`
+    SELECT 1 FROM training_plans
+    WHERE id = ${planId}
+      AND next_block_generating_at > NOW() - make_interval(mins => ${NEXT_BLOCK_CLAIM_STALE_MINUTES})
+  `);
+  return result.rows.length > 0;
+}
+
+/**
+ * @param opts.onlyIfDue only generate if nextBlockAt has passed. The app-start check passes it:
+ *   it read the plan before calling, so without this a block another instance has just
+ *   finished would be followed straight away by the one after it.
+ */
+export async function generateNextBlock(planId: string, userId: string, opts: { onlyIfDue?: boolean } = {}): Promise<void> {
+  if (nextBlockInFlight.has(planId)) {
+    console.log(`[NextBlock] Plan ${planId} already has a block being generated — skipping`);
+    return;
+  }
+  nextBlockInFlight.add(planId);
+  try {
+    // Atomic claim across instances: lifting a trial cap, the app-start check and the manual
+    // trigger can all ask for the same block at once, on different autoscale instances.
+    const claim = await db.execute(sql`
+      UPDATE training_plans SET next_block_generating_at = NOW()
+      WHERE id = ${planId}
+        AND (next_block_generating_at IS NULL
+             OR next_block_generating_at <= NOW() - make_interval(mins => ${NEXT_BLOCK_CLAIM_STALE_MINUTES}))
+        AND (${opts.onlyIfDue === true} = FALSE OR (next_block_at IS NOT NULL AND next_block_at <= NOW()))
+      RETURNING id
+    `);
+    if (claim.rows.length === 0) {
+      console.log(`[NextBlock] Plan ${planId}: block already being generated elsewhere, or not due — skipping`);
+      return;
+    }
+    try {
+      await generateNextBlockInner(planId, userId);
+    } finally {
+      await db.execute(sql`UPDATE training_plans SET next_block_generating_at = NULL WHERE id = ${planId}`)
+        .catch((err) => console.error(`[NextBlock] Could not release the claim on plan ${planId}:`, err));
+    }
+  } finally {
+    nextBlockInFlight.delete(planId);
+  }
+}
+
+async function generateNextBlockInner(planId: string, userId: string): Promise<void> {
   // ── 1. Load plan + existing weeks ──────────────────────────────────────────
   const [plan] = await db.select().from(trainingPlans).where(eq(trainingPlans.id, planId));
   if (!plan) throw new Error(`Plan ${planId} not found`);
   if (plan.status !== 'active') throw new Error(`Plan ${planId} is not active`);
+  // Free-trial plan: the rest is generated only once the runner has AI Plans. nextBlockAt is
+  // left as it is, so the normal triggers pick it up straight after they upgrade.
+  if (plan.trialSessionCap != null) {
+    if (await isPlanCapped(plan)) {
+      console.log(`[NextBlock] Plan ${planId} is a free-trial plan (first ${plan.trialSessionCap} sessions) — next block waits for AI Plans`);
+      return;
+    }
+    // Upgraded since: lift the cap (activePlanCap claims it atomically). If another request
+    // lifted it first, that request is generating this block.
+    const claimed = await db
+      .update(trainingPlans)
+      .set({ trialSessionCap: null })
+      .where(and(eq(trainingPlans.id, planId), isNotNull(trainingPlans.trialSessionCap)))
+      .returning({ id: trainingPlans.id });
+    if (claimed.length === 0) {
+      console.log(`[NextBlock] Plan ${planId}'s trial cap was lifted by another request — it generates the block`);
+      return;
+    }
+    console.log(`[NextBlock] Plan ${planId}: runner has AI Plans now, trial cap lifted`);
+  }
   if (plan.generatedThroughWeek == null) {
     console.log(`[NextBlock] Plan ${planId} is a legacy plan (all weeks already generated) — skipping`);
     return;
@@ -1948,6 +2132,29 @@ export async function generateNextBlock(planId: string, userId: string): Promise
   const [blockUser] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
 
   const isNovice = isNoviceFitnessLevel(plan.experienceLevel) || isNoviceFitnessLevel(blockUser?.fitnessLevel);
+  // Health / consistency plan: the goal it was built for still sets what the block is for (plan-wellbeing.ts).
+  const wellbeingPlan = isWellbeingPlanType(plan.goalType);
+  const [blockGoal] = wellbeingPlan
+    ? await db.select().from(goals).where(eq(goals.linkedTrainingPlanId, planId)).limit(1)
+    : [];
+  const wellbeingContext = wellbeingPlan ? (() => {
+    const age = ageFromDob(blockUser?.dob) ?? 30;
+    const heightCm = Number(blockUser?.height) || 170;
+    const weightKg = Number(blockUser?.weight) || 70;
+    return buildWellbeingGoalContext({
+      planType: plan.goalType as WellbeingPlanType,
+      goal: blockGoal ?? null,
+      weeks: totalWeeks,
+      experienceLevel: plan.experienceLevel,
+      isNovice,
+      age: age > 0 && age < 120 ? age : 30,
+      weightKg,
+      bmi: weightKg / ((heightCm / 100) ** 2),
+      daysPerWeek,
+      goalDateInPlan: plan.targetDate ? new Date(plan.targetDate) : null,
+      goalDateBeyondPlan: null,
+    });
+  })() : "";
   const planInjuries: InjuryInput[] = (() => {
     try { return plan.injuriesAtCreation ? JSON.parse(plan.injuriesAtCreation) : []; } catch { return []; }
   })();
@@ -2020,11 +2227,18 @@ ${progressionGates.length > 0 ? `Progression gates the athlete must pass before 
 
 ━━━ PLAN CONTEXT ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Full plan: ${plan.goalType.toUpperCase()} — ${plan.targetDistance}km over ${totalWeeks} weeks
-${plan.targetDate ? `Race date: ${new Date(plan.targetDate).toDateString()}` : ''}
+${wellbeingPlan
+  ? `Full plan: ${describeWellbeingGoal(plan.goalType as WellbeingPlanType, blockGoal ?? null)}, over ${totalWeeks} weeks
+${plan.targetDate ? `Target date: ${new Date(plan.targetDate).toDateString()}` : ''}
+
+${wellbeingContext}`
+  : `Full plan: ${plan.goalType.toUpperCase()} — ${plan.targetDistance}km over ${totalWeeks} weeks
+${plan.targetDate ? `Race date: ${new Date(plan.targetDate).toDateString()}` : ''}`}
 Sessions per week: ${daysPerWeek}
 This is Block ${blockNumber} of ${totalBlocks} — covering weeks ${nextBlockStart} to ${nextBlockEnd}.
-${isLastBlock ? `⚡ FINAL BLOCK: Include a taper in the last 1-2 weeks — reduce volume and intensity to arrive at the event fresh and race-ready.` : `Weeks remaining after this block: ${weeksRemainingAfter}. End at a sensible phase transition (do NOT taper yet).`}
+${isLastBlock
+  ? (wellbeingPlan ? `⚡ FINAL BLOCK: no taper. The last week reaches the plan's milestone; end with a session that celebrates it.` : `⚡ FINAL BLOCK: Include a taper in the last 1-2 weeks — reduce volume and intensity to arrive at the event fresh and race-ready.`)
+  : `Weeks remaining after this block: ${weeksRemainingAfter}. End at a sensible phase transition${wellbeingPlan ? '' : ' (do NOT taper yet)'}.`}
 
 ━━━ WEEK-BY-WEEK PROGRESSION ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -2059,6 +2273,19 @@ Return valid JSON only:
           "intensity": "z4",
           "description": "Personalised session name",
           "instructions": "2-3 sentences: session purpose, physiological intent, why it matters at this point in the plan"
+        },
+        {
+          "dayOfWeek": 3,
+          "workoutType": "walk_run",
+          "distance": null,
+          "duration": 2100,
+          "intervalCount": 6,
+          "intervalDurationSeconds": 180,
+          "restDurationSeconds": 120,
+          "effortLabel": "aerobic_walk_run",
+          "intensity": "z2",
+          "description": "Personalised session name",
+          "instructions": "2-3 sentences, including the warm-up and cool-down walking"
         }
       ]
     }
@@ -2067,6 +2294,7 @@ Return valid JSON only:
 
 STRUCTURAL CONSTRAINTS:
 - Generate EXACTLY ${weeksToGenerate} weeks (${nextBlockStart} to ${nextBlockEnd})
+- Every time-based session (walks, walk-runs, timed runs) has "duration": the WHOLE session in seconds, warm-up and cool-down included (5 min walk + 6 × (3 min jog + 2 min walk) + 5 min walk = 2100). Walk-runs also give intervalCount, intervalDurationSeconds and restDurationSeconds.
 - Each week must have EXACTLY ${daysPerWeek} workouts
 - weekNumber values must be ${nextBlockStart} through ${nextBlockEnd} (not 1 through ${weeksToGenerate})
 - Do not include a coachingProgrammeSummary — just the weeks array`;
@@ -2132,7 +2360,7 @@ STRUCTURAL CONSTRAINTS:
     recomputeWeekTotals(blockData.weeks, guardPaceMinPerKm * 60);
   }
   await reviewPlanText(blockData.weeks, {
-    goal: `${plan.goalType} (${plan.targetDistance} km)${plan.targetTime ? `, target ${fmtDuration(plan.targetTime)}` : ", no target time"}${plan.targetDate ? ` on ${new Date(plan.targetDate).toDateString()}` : ""}, weeks ${nextBlockStart}–${nextBlockEnd} of ${totalWeeks}`,
+    goal: wellbeingPlan ? describeWellbeingGoal(plan.goalType as WellbeingPlanType, blockGoal ?? null) + `, weeks ${nextBlockStart}–${nextBlockEnd} of ${totalWeeks}` : `${plan.goalType} (${plan.targetDistance} km)${plan.targetTime ? `, target ${fmtDuration(plan.targetTime)}` : ", no target time"}${plan.targetDate ? ` on ${new Date(plan.targetDate).toDateString()}` : ""}, weeks ${nextBlockStart}–${nextBlockEnd} of ${totalWeeks}`,
     fitnessLevel: plan.experienceLevel || blockUser?.fitnessLevel || "regular",
     easyPaceSecs: needsProgressionGuard ? guardPaceMinPerKm * 60 : blockEasyPaceSecs,
   }, 'NextBlock');
@@ -2212,7 +2440,7 @@ STRUCTURAL CONSTRAINTS:
         scheduledDate,
         workoutType,
         distance: parseFloat(String(workout.distance ?? 0).replace(/[^\d.]/g, '')) || 0,
-        duration: safeDurationSeconds(workout.duration),
+        duration: workoutDurationSeconds(workout),
         targetPace: null, // Always null at generation — enrichment service fills this in
         effortLabel: workout.effortLabel ?? null,
         effortDescription: workout.effortLabel ?? null, // Mirror to effortDescription for display
@@ -2265,9 +2493,13 @@ STRUCTURAL CONSTRAINTS:
     for (let w = nextBlockStart; w <= nextBlockEnd; w++) weekNumbers.push(w);
     const workoutIds = await getWorkoutIdsForPlanWeeks(planId, weekNumbers);
     if (workoutIds.length > 0) {
-      await enrichWorkoutBlock(userId, workoutIds);
-      await markPlanEnrichedThroughWeek(planId, nextBlockEnd);
-      console.log(`[NextBlock] ✅ Enriched weeks ${nextBlockStart}–${nextBlockEnd} (synchronous) for plan ${planId}`);
+      const result = await enrichWorkoutBlock(userId, workoutIds);
+      if (enrichmentSucceeded(result)) {
+        await markPlanEnrichedThroughWeek(planId, nextBlockEnd);
+        console.log(`[NextBlock] ✅ Enriched weeks ${nextBlockStart}–${nextBlockEnd} (synchronous) for plan ${planId}`);
+      } else {
+        console.warn(`[NextBlock] Enrichment of weeks ${nextBlockStart}–${nextBlockEnd} failed for plan ${planId}; the daily job will retry`);
+      }
     }
   } catch (err) {
     console.error(`[NextBlock] Enrichment failed for weeks ${nextBlockStart}–${nextBlockEnd}:`, err);
@@ -2299,7 +2531,7 @@ export async function checkAndGeneratePendingBlocks(userId: string): Promise<voi
   for (const plan of activePlans) {
     if (plan.nextBlockAt && plan.nextBlockAt <= now && plan.generatedThroughWeek != null) {
       console.log(`[NextBlock] Auto-triggering next block for plan ${plan.id} (nextBlockAt=${plan.nextBlockAt.toDateString()})`);
-      generateNextBlock(plan.id, userId).catch(err =>
+      generateNextBlock(plan.id, userId, { onlyIfDue: true }).catch(err =>
         console.error(`[NextBlock] Auto-generation failed for plan ${plan.id}:`, err)
       );
     }
@@ -2893,7 +3125,7 @@ TRAINING PLAN DETAILS:
 - Target Date: ${plan.targetDate || 'Flexible'}
 
 RUNNER PROFILE:
-- Age: ${userProfile?.dob ? Math.floor((Date.now() - new Date(userProfile.dob).getTime()) / (365.25 * 24 * 60 * 60 * 1000)) : 'Unknown'}
+- Age: ${ageFromDob(userProfile?.dob) ?? 'Unknown'}
 - Fitness Level: ${userProfile?.fitnessLevel || 'Not specified'}
 - Current CTL (Fitness): ${fitness?.ctl || 'N/A'}
 - Training Status: ${fitness?.status || 'N/A'}

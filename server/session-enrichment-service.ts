@@ -32,6 +32,8 @@
  *   preceding weeks — genuinely adaptive, not guessed at day one.
  */
 
+import { alignBpmInText } from "./plan-text-sync";
+import { userHasHeartRateSource } from "./hr-source";
 import { planChat } from "./plan-ai";
 import { db } from "./db";
 import {
@@ -41,9 +43,9 @@ import {
   runs,
   users,
 } from "@shared/schema";
-import { eq, and, inArray, desc, isNotNull } from "drizzle-orm";
+import { eq, and, inArray, desc, asc, ne, isNotNull, gte } from "drizzle-orm";
 import { getOrGenerateSessionCoaching } from "./session-coaching-service";
-import { HeartRateZones } from "./heart-rate-zones";
+import { HeartRateZones, ageFromDob, tanakaMaxHR, estimateMaxHR as sharedEstimateMaxHR } from "./heart-rate-zones";
 import { derivePaceAnchor, describeAnchor, classifySession, fmtPace, type PaceBand } from "./plan-quality";
 
 
@@ -137,23 +139,8 @@ function estimateMaxHR(
   runsData: Array<{ maxHeartRate: number | null; avgHeartRate: number | null }>,
   age: number
 ): { maxHR: number; source: string } {
-  const tanakaMax = Math.round(208 - 0.7 * age);
-
-  const peaks = runsData
-    .map(r => r.maxHeartRate ?? r.avgHeartRate ?? 0)
-    .filter(hr => hr > 100 && hr < 230);
-
-  if (peaks.length >= 3) {
-    const sorted = [...peaks].sort((a, b) => b - a);
-    const p95Index = Math.max(0, Math.floor(sorted.length * 0.05));
-    const observed = sorted[p95Index];
-    // Peaks only raise the estimate (up to +25 above Tanaka): an easy-only runner's peak says
-    // nothing about a lower max — see HeartRateZones.estimateMaxHRFromHistory.
-    const clamped = Math.max(tanakaMax, Math.min(tanakaMax + 25, observed));
-    return { maxHR: Math.round(clamped), source: "run history" };
-  }
-
-  return { maxHR: tanakaMax, source: "Tanaka formula" };
+  // One estimator for generation, enrichment and coaching (heart-rate-zones.ts).
+  return sharedEstimateMaxHR(runsData, age);
 }
 
 // ─── Main enrichment function ──────────────────────────────────────────────
@@ -180,6 +167,8 @@ export async function enrichWorkoutBlock(
   // Load user
   const user = await db.select().from(users).where(eq(users.id, userId)).then(r => r[0]);
   if (!user) throw new Error(`[Enrichment] User not found: ${userId}`);
+  // No heart-rate source (no watch, no run with HR): pace/effort targets only, never zones or BPM.
+  const hasHeartRateSource = await userHasHeartRateSource(userId);
 
   // Load recent runs — include ALL sources (Garmin, Strava, native) for enrichment
   // enrichment needs the best possible data, not just AI Run Coach runs
@@ -202,9 +191,7 @@ export async function enrichWorkoutBlock(
   // NOTE: The schema column is `dob` (not `dateOfBirth`). Must read the correct field.
   const dobValue = (user as any).dob ?? (user as any).dateOfBirth ?? null;
   const hasDOB = !!dobValue;
-  const userAge = hasDOB
-    ? Math.floor((Date.now() - new Date(dobValue as string).getTime()) / (365.25 * 24 * 60 * 60 * 1000))
-    : (user as any).age ?? 35;
+  const userAge = ageFromDob(dobValue) ?? 35;
 
   const { maxHR, source: maxHRSource } = estimateMaxHR(recentRuns, userAge);
   const zonePaceData = buildZonePaceCorrelation(recentRuns, maxHR);
@@ -217,7 +204,7 @@ export async function enrichWorkoutBlock(
   type HRTier = 1 | 2 | 3;
   // Age is valid if it falls within 14–90 — guards against Unix timestamp / parse errors
   const ageIsValid = userAge >= 14 && userAge <= 90;
-  const hrTier: HRTier = zonePaceData.hasRealData ? 1 : (hasDOB && ageIsValid) ? 2 : 3;
+  const hrTier: HRTier = zonePaceData.hasRealData ? 1 : (hasDOB && ageFromDob(dobValue) != null && ageIsValid) ? 2 : 3;
 
   // For Tier 2 — pre-compute all zone BPM ranges from Tanaka formula server-side.
   // These are passed explicitly to GPT so it doesn't guess. GPT decides WHICH zone
@@ -248,6 +235,9 @@ export async function enrichWorkoutBlock(
   Zone 5: ${tanakaZoneRanges![5].min}–${tanakaZoneRanges![5].max} bpm  (max effort / sprint)
 The BPM values above will be applied server-side — your job is to assign the correct hrZoneNumber for each session and appropriate pace targets for a ${fitnessLevel} runner running in that zone.`
       : `⚠️ TIER 3 — No HR data and no date of birth available. Estimate all targets from fitness level (${fitnessLevel}) only. Be appropriately conservative — err toward slower paces and lower HR ranges.`;
+  const hrSourceNote = hasHeartRateSource
+    ? ""
+    : "\n⚠️ This runner has no heart-rate monitor. Heart-rate zones and BPM are not shown to them: never mention heart rate, BPM or zones in any text; describe effort (conversational, RPE) instead.";
 
   // Load workouts to enrich — skip rest days
   const workouts = await db
@@ -325,7 +315,7 @@ The BPM values above will be applied server-side — your job is to assign the c
 RUNNER DATA:
 - Fitness level: ${fitnessLevel}
 - Age: ${userAge}${zone2PaceHint}
-- ${hrContextBlock}
+- ${hrContextBlock}${hrSourceNote}
 
 WORKOUTS TO ENRICH:
 ${workoutSummaries}
@@ -333,11 +323,11 @@ ${workoutSummaries}
 ENRICHMENT RULES:
 1. Match pace to zone using THIS runner's actual data, not general coaching averages
 2. easy/aerobic/recovery/long_run sessions → GENUINE Zone 1-2. Zone 2 is conversational — "could hold a full conversation". For most runners this is 90–210 seconds/km SLOWER than their average training pace
-3. tempo/threshold sessions → Zone 4 (threshold — comfortably hard, 80–90% max HR)
+3. tempo/threshold sessions → Zone 4 (threshold — comfortably hard, short phrases only)
 4. Interval work phases → Zone 4-5 pace. Recovery phases → Zone 1 (easy enough to actually recover, not Zone 2)
 5. ALL assigned paces must be faster than 3:00/km and slower than 15:00/km
 6. HR ranges must be consistent with the pace assigned — if you assign Zone 2, the BPMs must be Zone 2 BPMs (lower range), NOT Zone 3 or 4 BPMs
-7. CRITICAL: Zone 2 ≠ moderate effort. Zone 2 = easy aerobic, 60–70% of max HR, fully conversational. If you are assigning Zone 2, the pace MUST feel easy, not tempo
+7. CRITICAL: Zone 2 ≠ moderate effort. Zone 2 = easy aerobic, fully conversational (use the server's Zone 2 BPMs above). If you are assigning Zone 2, the pace MUST feel easy, not tempo
 8. For any novel session type: read the intent, apply appropriate physiology
 
 Return ONLY valid JSON matching this exact format:
@@ -378,10 +368,20 @@ Apply your exercise physiology knowledge to ANY session type, including novel on
         { role: "user", content: userPrompt },
       ],
       temperature: 0.2, // Low temperature — numeric precision matters here
-      maxTokens: 3000,
+      // ~280 output tokens per session with Claude: a flat 3000 cut every block of 11+ sessions
+      // off mid-array (all 3-week next blocks), so the reply never parsed and nothing was enriched.
+      maxTokens: enrichmentMaxTokens(enrichableWorkouts.length),
     });
 
-    const parsed = JSON.parse(response.choices[0].message.content ?? "{}");
+    const content = response.choices[0].message.content ?? "{}";
+    let parsed: any;
+    try {
+      parsed = JSON.parse(content);
+    } catch (parseErr) {
+      const at = Number(/position (\d+)/.exec(String(parseErr))?.[1] ?? content.length);
+      console.error(`[Enrichment] Unreadable reply (${response.provider}, finish=${response.choices[0].finish_reason}, ${content.length} chars). Around ${at}: ${JSON.stringify(content.slice(Math.max(0, at - 300), at + 100))}`);
+      throw parseErr;
+    }
     const enrichedWorkouts: Array<{
       id: string;
       targetPace?: string | null;
@@ -489,26 +489,55 @@ Apply your exercise physiology knowledge to ANY session type, including novel on
         const safeHRMin = finalHRMin;
         const safeHRMax = finalHRMax;
 
-        // Compute corrected duration in seconds from distance × pace (fixes the "45 min for 35 min run" bug)
+        // Duration from distance × pace — only for sessions run at one pace (fixes the "45 min
+        // for 35 min run" bug). A tempo, fartlek or interval session's targetPace is its work
+        // pace (clamped to the tempo/interval band), while its warm-up, cool-down and recoveries
+        // are easy, so distance × that pace cut Ravi's 44-minute fartlek to 37.6 min
+        // (2026-12-01). Those keep the generated duration, which is the whole session.
+        const steadyPace = category === "easy" || category === "long" || category === "recovery";
         const effectivePaceSecs = parsePaceToSecs(safePace ?? workoutRecord.targetPace);
+        const hasGeneratedDuration = Number(workoutRecord.duration) > 0;
+        // A quality session the generator gave no duration: its warm-up, cool-down and
+        // recoveries are easy, so estimate on the midpoint of its work pace and easy pace
+        // (Ravi's 5.5 km fartlek came out at 31 min on the tempo pace alone; ~35 min really).
+        const easyMidSecs = paceAnchor ? (paceAnchor.easy.min + paceAnchor.easy.max) / 2 : null;
+        const qualityEstimateSecs = !steadyPace && effectivePaceSecs && easyMidSecs
+          ? (effectivePaceSecs + easyMidSecs) / 2 : effectivePaceSecs;
         const correctedDurationSecs =
-          workoutRecord.distance && effectivePaceSecs
+          steadyPace && workoutRecord.distance && effectivePaceSecs
             ? Math.round(workoutRecord.distance * effectivePaceSecs)
+            : !hasGeneratedDuration && workoutRecord.distance && qualityEstimateSecs
+            ? Math.round(workoutRecord.distance * qualityEstimateSecs)
             : workoutRecord.duration ?? null;
+
+        // The text's bpm figures follow the zone stored here (plan-text-sync.ts)
+        const textMin = hasHeartRateSource ? (safeHRMin ?? workoutRecord.hrZoneMinBpm) : null;
+        const textMax = hasHeartRateSource ? (safeHRMax ?? workoutRecord.hrZoneMaxBpm) : null;
+        const alignedInstructions = alignBpmInText(workoutRecord.instructions, textMin, textMax, hasHeartRateSource);
+        const alignedDescription = alignBpmInText(workoutRecord.description, textMin, textMax, hasHeartRateSource);
 
         await db
           .update(plannedWorkouts)
           .set({
             targetPace: safePace ?? workoutRecord.targetPace,
             duration: correctedDurationSecs ?? workoutRecord.duration,
-            hrZoneNumber: enrichment.hrZoneNumber ?? workoutRecord.hrZoneNumber,
-            hrZoneMinBpm: safeHRMin ?? workoutRecord.hrZoneMinBpm,
-            hrZoneMaxBpm: safeHRMax ?? workoutRecord.hrZoneMaxBpm,
             intervalTargetPace: safeIntervalPace ?? workoutRecord.intervalTargetPace,
             restTargetPace: safeRestPace ?? workoutRecord.restTargetPace,
-            intervalHeartRateMin: enrichment.intervalHRMin ?? workoutRecord.intervalHeartRateMin,
-            intervalHeartRateMax: enrichment.intervalHRMax ?? workoutRecord.intervalHeartRateMax,
-            restHeartRateMax: enrichment.restHRMax ?? workoutRecord.restHeartRateMax,
+            ...(hasHeartRateSource
+              ? {
+                  hrZoneNumber: enrichment.hrZoneNumber ?? workoutRecord.hrZoneNumber,
+                  hrZoneMinBpm: safeHRMin ?? workoutRecord.hrZoneMinBpm,
+                  hrZoneMaxBpm: safeHRMax ?? workoutRecord.hrZoneMaxBpm,
+                  intervalHeartRateMin: enrichment.intervalHRMin ?? workoutRecord.intervalHeartRateMin,
+                  intervalHeartRateMax: enrichment.intervalHRMax ?? workoutRecord.intervalHeartRateMax,
+                  restHeartRateMax: enrichment.restHRMax ?? workoutRecord.restHeartRateMax,
+                }
+              : {
+                  hrZoneNumber: null, hrZoneMinBpm: null, hrZoneMaxBpm: null, hrZoneScenario: null,
+                  intervalHeartRateMin: null, intervalHeartRateMax: null, restHeartRateMax: null,
+                }),
+            instructions: alignedInstructions,
+            description: alignedDescription,
             isEnrichmentPending: false, // Mark as enriched — app can show real targets now
           } as any)
           .where(eq(plannedWorkouts.id, enrichment.id));
@@ -558,6 +587,20 @@ Apply your exercise physiology knowledge to ANY session type, including novel on
 }
 
 // ─── Helpers for the scheduler and plan generation ─────────────────────────
+
+/** Output budget for an enrichment reply: room for every session's targets and note. */
+export function enrichmentMaxTokens(sessions: number): number {
+  return Math.min(16000, Math.max(3000, 1000 + 400 * sessions));
+}
+
+/**
+ * Whether a block's enrichment worked well enough to mark those weeks enriched. A failed call
+ * (every session failed) must leave the mark where it was, so the daily job tries again —
+ * marking it anyway left those weeks on placeholder targets for good.
+ */
+export function enrichmentSucceeded(result: { enriched: number; failed: number }): boolean {
+  return result.enriched > 0 || result.failed === 0;
+}
 
 /**
  * Get workout IDs for specific week numbers in a training plan.
@@ -643,8 +686,18 @@ export async function findPlansNeedingEnrichment(): Promise<
         .where(and(eq(plannedWorkouts.trainingPlanId, plan.id), eq(plannedWorkouts.workoutType, "orientation")))
         .limit(1)
         .then(r => r[0]);
-      if (!orientation?.scheduledDate) continue;
-      const due = new Date(orientation.scheduledDate);
+      // No orientation session at all (plans saved before plan-orientation.ts): count from the
+      // plan's first session instead, so these plans don't stay on placeholders forever.
+      const firstSession = orientation?.scheduledDate ? null : await db
+        .select({ scheduledDate: plannedWorkouts.scheduledDate })
+        .from(plannedWorkouts)
+        .where(and(eq(plannedWorkouts.trainingPlanId, plan.id), ne(plannedWorkouts.workoutType, "rest")))
+        .orderBy(asc(plannedWorkouts.scheduledDate))
+        .limit(1)
+        .then(r => r[0]);
+      const anchorDate = orientation?.scheduledDate ?? firstSession?.scheduledDate;
+      if (!anchorDate) continue;
+      const due = new Date(anchorDate);
       due.setHours(0, 0, 0, 0);
       due.setDate(due.getDate() + 2);
       if (today >= due) {
@@ -722,7 +775,7 @@ export async function markPlanEnrichedThroughWeek(
  * Only corrects workouts where:
  *  - A hrZoneNumber is set (we know what zone it should be)
  *  - The user's DOB is known (we can compute the correct range)
- *  - The stored BPMs deviate by more than 15 bpm from the Tanaka range
+ *  - The stored BPMs are more than 2 bpm off the current zone model (heart-rate-zones.ts)
  */
 export async function correctImplausibleHRZoneBPMs(): Promise<{ corrected: number }> {
   let corrected = 0;
@@ -737,13 +790,18 @@ export async function correctImplausibleHRZoneBPMs(): Promise<{ corrected: numbe
       hrZoneMaxBpm: plannedWorkouts.hrZoneMaxBpm,
     })
     .from(plannedWorkouts)
+    .innerJoin(trainingPlans, eq(trainingPlans.id, plannedWorkouts.trainingPlanId))
     .where(
       and(
         eq(plannedWorkouts.isCompleted, false),
         isNotNull(plannedWorkouts.hrZoneNumber),
+        // Only sessions a runner can still run: 475 incomplete zoned rows on 2026-12-03,
+        // mostly in cancelled plans, were about to push active ones past the limit.
+        eq(trainingPlans.status, "active"),
+        gte(plannedWorkouts.scheduledDate, new Date(Date.now() - 2 * 86400000)),
       )
     )
-    .limit(500);
+    .limit(2000);
 
   if (workoutsToCheck.length === 0) return { corrected: 0 };
 
@@ -763,18 +821,26 @@ export async function correctImplausibleHRZoneBPMs(): Promise<{ corrected: numbe
   const userMap = new Map(usersData.map((u: any) => [u.id, u]));
   const planUserMap = new Map(planUsers.map(p => [p.id, p.userId]));
 
+  // Max HR per runner from the same estimator plan generation and enrichment use (age, raised
+  // by their own run peaks). This pass used Tanaka alone, so it pulled history-raised zones
+  // back down (Ravi: max 194 from his runs vs 178 by age).
+  const maxHrByUser = new Map<string, number>();
+  for (const u of usersData as any[]) {
+    const age = ageFromDob(u.dob);
+    if (age == null || age < 14 || age > 90) continue;
+    const userRuns = await db
+      .select({ maxHeartRate: runs.maxHeartRate, avgHeartRate: runs.avgHeartRate })
+      .from(runs).where(eq(runs.userId, u.id)).orderBy(desc(runs.completedAt)).limit(60);
+    maxHrByUser.set(u.id, sharedEstimateMaxHR(userRuns, age).maxHR);
+  }
+
   const updates: Array<{ id: string; minBpm: number; maxBpm: number }> = [];
 
   for (const workout of workoutsToCheck) {
     const userId = planUserMap.get(workout.trainingPlanId);
     const user = userId ? userMap.get(userId) : null;
-    if (!user?.dob) continue; // No DOB → can't compute Tanaka
-
-    const dobValue = user.dob as string;
-    const age = Math.floor((Date.now() - new Date(dobValue).getTime()) / (365.25 * 24 * 60 * 60 * 1000));
-    if (age < 14 || age > 90) continue; // Implausible age → skip
-
-    const maxHR = Math.round(208 - 0.7 * age);
+    const maxHR = user ? maxHrByUser.get(user.id) : undefined;
+    if (!maxHR) continue; // No readable, plausible DOB → no estimate
     const zoneNum = workout.hrZoneNumber!;
     if (zoneNum < 1 || zoneNum > 5) continue;
 
@@ -784,12 +850,15 @@ export async function correctImplausibleHRZoneBPMs(): Promise<{ corrected: numbe
 
     const storedMin = workout.hrZoneMinBpm;
     const storedMax = workout.hrZoneMaxBpm;
+    // No stored BPM is deliberate (no heart-rate source: hr-source.ts) — never add one here.
+    if (storedMin == null && storedMax == null) continue;
 
-    // Only correct if stored values deviate by more than 15 bpm from the correct range
+    // Correct anything more than rounding away from the current zone model (was 15 bpm,
+    // which left whole-model changes like 2026-12-03's half applied)
     const minDeviation = storedMin !== null ? Math.abs(storedMin - correctMin) : 999;
     const maxDeviation = storedMax !== null ? Math.abs(storedMax - correctMax) : 999;
 
-    if (minDeviation > 15 || maxDeviation > 15) {
+    if (minDeviation > 2 || maxDeviation > 2) {
       updates.push({ id: workout.id, minBpm: correctMin, maxBpm: correctMax });
     }
   }

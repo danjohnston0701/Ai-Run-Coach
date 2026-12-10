@@ -76,7 +76,7 @@ const SCENES: Scene[] = [
     el: (
       <Push dur={9.2} from={1.0} to={1.07}>
         <Duo
-          watch={<Enter delay={0.1}><Watch src={C.watchRun1} segs={[{ from: 78.3, to: 88.3 }]} height={WH} /></Enter>}
+          watch={<Enter delay={0.1}><Watch src={C.watchRun1} segs={[{ from: 82.3, to: 92.3 }]} height={WH} /></Enter>}
           phone={<Enter delay={0.3}><Phone src={C.phoneMid} segs={[{ from: 76.3, to: 86.3 }]} height={PH} /></Enter>}
         />
       </Push>
@@ -98,20 +98,20 @@ const SCENES: Scene[] = [
         }
         phone={
           <Enter>
-            <ZoomTo at={9.1} x={0.5} y={0.3} scale={1.16}>
+            <ZoomTo at={9.6} x={0.5} y={0.44} scale={1.16}>
               <Phone
                 src={C.phonePair}
                 height={960}
                 segs={[
-                  { from: 20.4, to: 22.4 }, // dashboard → Profile
-                  { from: 28.4, to: 30.4 }, // → Connected Devices
-                  { from: 30.4, to: 46.4, rate: 3.2 }, // scroll to the Garmin card
-                  { from: 48.6, to: 51.4 }, // Get Watch App
+                  { from: 11.0, to: 13.0 }, // dashboard → Profile (tap 12.5)
+                  { from: 21.5, to: 23.5 }, // → Connected Devices (tap 22.5)
+                  { from: 23.5, to: 41.0, rate: 3.2 }, // scroll to the Garmin card
+                  { from: 44.0, to: 46.3 }, // Get Watch App / Pair Garmin Device
                 ]}
               >
-                <Tap {...T.profileTab} at={0.7} />
-                <Tap {...T.connectedDevices} at={3.3} />
-                <Tap {...T.getWatchApp} at={10.4} />
+                <Tap {...T.profileTab} at={1.5} />
+                <Tap {...T.connectedDevices} at={3.0} />
+                <Tap {...T.getWatchApp} at={10.8} />
               </Phone>
             </ZoomTo>
           </Enter>
@@ -126,48 +126,49 @@ const SCENES: Scene[] = [
     el: (
       <Duo
         caption={<Caption step="Step 2 · Once" title="Pair with the code on your watch" sub="Pair Garmin Device → Enter Code From Watch" size={48} />}
-        watch={<Enter><Watch src={C.watchStart} segs={[{ from: 0.5, to: 16.5 }]} height={WH} /></Enter>}
+        watch={<Enter><Watch src={C.watchStart} segs={[{ from: 0.5, to: 15.0 }]} height={WH} /></Enter>}
         phone={
           <Enter delay={0.2}>
             <Phone
               src={C.phonePair}
               height={PH}
               segs={[
-                { from: 51.2, to: 53.2 }, // tap Pair Garmin Device
-                { from: 53.2, to: 62.8, rate: 2.4 }, // sheet → Enter Code From Watch Instead
-                { from: 63.0, to: 64.0 }, // code sheet
-                { from: 96.2, to: 114.8, rate: 2.6 }, // type 482913 → Link → linked
+                { from: 47.0, to: 49.0 }, // tap Pair Garmin Device (48)
+                { from: 49.0, to: 58.5, rate: 2.4 }, // sheet → Enter Code From Watch Instead (57.5)
+                { from: 59.0, to: 60.0 }, // code sheet
+                { from: 70.0, to: 90.0, rate: 2.6 }, // type 482913 → Link (87) → linked (88)
               ]}
             >
-              <Tap {...T.pairGarmin} at={1.1} />
-              <Tap {...T.enterCode} at={5.4} />
-              <Tap {...T.linkWatch} at={12.3} />
+              <Tap {...T.pairGarmin} at={1.0} />
+              <Tap {...T.enterCode} at={5.5} />
+              <Tap {...T.linkWatch} at={13.5} />
             </Phone>
           </Enter>
         }
       />
     ),
   },
-  // 4 — set up the run, Prepare for Watch; the watch receives the session.
+  // 4 — set up the run, Send to Garmin Watch (+ the one-time location line); the watch receives the session.
   {
-    dur: 13.4,
+    dur: 18.2,
     vo: "vo/long/scene-04.mp3",
     el: (
       <Duo
-        caption={<Caption step="Every run" title="Set up your run, then Prepare for Watch" sub="Distance, target time, or a plan session" size={48} />}
-        watch={<Enter><Watch src={C.watchStart} segs={[{ from: 21.0, to: 34.4 }]} height={WH} /></Enter>}
+        caption={<Caption step="Every run" title="Set up your run, then Send to Garmin Watch" sub="First time: allow location While Using the App" size={48} />}
+        watch={<Enter><Watch src={C.watchStart} segs={[{ from: 15.5, to: 33.7 }]} height={WH} /></Enter>}
         phone={
           <Enter delay={0.2}>
             <Phone
               src={C.phoneStart}
               height={PH}
               segs={[
-                { from: 35.5, to: 44.2, rate: 1.5 }, // 5 km · 26:40 → Run Without Route
-                { from: 44.2, to: 50.8 }, // Run Setup → Prepare for Watch → Waiting for Watch
+                { from: 26.7, to: 35.0 }, // 5 km · 26:40 → Run Without Route (tap 34.7)
+                { from: 35.0, to: 39.5, rate: 0.75 }, // Run Setup (session type) → Send to Garmin Watch (tap 39.0)
+                { from: 39.5, to: 43.2 }, // Waiting for Watch
               ]}
             >
-              <Tap {...T.runWithoutRoute} at={5.6} />
-              <Tap {...T.prepareForWatch} at={10.3} />
+              <Tap {...T.runWithoutRoute} at={8.0} />
+              <Tap {...T.prepareForWatch} at={13.6} />
             </Phone>
           </Enter>
         }
@@ -189,7 +190,7 @@ const SCENES: Scene[] = [
         caption={<Caption step="Start" title="Press START on the watch" sub="Your phone starts at the same moment" size={48} />}
         watch={
           <Enter>
-            <Watch src={C.watchStart} segs={[{ from: 36.0, to: 41.0, rate: 2.5 }, { from: 43.5, to: 55.7 }]} height={WH}>
+            <Watch src={C.watchStart} segs={[{ from: 29.0, to: 34.0, rate: 2.5 }, { from: 39.5, to: 51.7 }]} height={WH}>
               <WatchPress at={5.9} height={WH} />
             </Watch>
           </Enter>
@@ -206,7 +207,7 @@ const SCENES: Scene[] = [
       <Push dur={10.4} from={1.0} to={1.04}>
         <Duo
           caption={<CoachCue />}
-          watch={<Watch src={C.watchRun1} segs={[{ from: 103.6, to: 115.6 }]} height={WH} />}
+          watch={<Watch src={C.watchRun1} segs={[{ from: 107.0, to: 119.0 }]} height={WH} />}
           phone={<Phone src={C.phoneMid} height={PH} segs={[{ from: 101.0, to: 113 }]} />}
         />
       </Push>
@@ -226,12 +227,12 @@ const SCENES: Scene[] = [
               src={C.phoneSummary}
               height={PH}
               segs={[
-                { from: 51.4, to: 55.9, src: C.phoneEnd }, // last seconds live, 26:35 → 26:39 (switches after the watch finishes)
-                { from: 0.4, to: 2.0 }, // Run Complete — 5.00 km · 26:40 · 5:19
-                { from: 28.5, to: 30.5 }, // Summary: route map (loaded by 28.5)
-                { from: 31.8, to: 33.4 }, // km splits
-                { from: 45.2, to: 46.5 }, // Graphs
-                { from: 0.6, to: 2.8, src: C.phoneSummaryAi }, // AI review — score 85/100
+                { from: 50.4, to: 54.9, src: C.phoneEnd }, // last seconds live, 26:35 → 26:39 (switches after the watch finishes)
+                { from: 0.4, to: 1.6 }, // Run Complete — 5.00 km · 26:40 · 5:19
+                { from: 11.6, to: 13.4 }, // Summary: route map + stats
+                { from: 17.5, to: 19.3 }, // km split bars
+                { from: 16.8, to: 18.8, src: C.phoneSummaryAi }, // AI review — recovery, comparison, warm-up, next session (the top paragraph has the pre-f45795dc "full minute" error)
+                { from: 22.5, to: 24.0, src: C.phoneSummaryAi }, // effort trace
               ]}
             />
           </Enter>
@@ -268,7 +269,7 @@ function PocketScene() {
       caption={<Caption step="Then" title="Lock it and pop it in your pocket" sub="Your coach keeps talking through your headphones" />}
       phone={
         <div style={{ transform: `translateY(${drop * 1100}px) rotate(${drop * 8}deg)` }}>
-          <Phone src={C.phoneStart} height={960} segs={[{ from: 50.0, to: 53.8 }]} dim={dim} />
+          <Phone src={C.phoneStart} height={960} segs={[{ from: 43.0, to: 46.8 }]} dim={dim} />
         </div>
       }
     />

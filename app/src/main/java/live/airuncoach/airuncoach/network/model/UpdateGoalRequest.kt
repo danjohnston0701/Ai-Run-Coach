@@ -18,6 +18,14 @@ data class UpdateGoalRequest(
     val healthTarget: String? = null,
     val targetWeightKg: Double? = null,
     val startingWeightKg: Double? = null,
+
+    // Injury Recovery fields. The server clears any it isn't sent, so Edit Goal must send them
+    // (it didn't, and editing an Injury Recovery goal wiped the injury).
+    val injuryBodyPart: String? = null,
+    val injuryDate: String? = null,
+    val injurySeverity: String? = null,
+    val injuryNotes: String? = null,
+    val injurySide: String? = null,
     
     // Consistency fields
     val weeklyRunTarget: Int? = null,

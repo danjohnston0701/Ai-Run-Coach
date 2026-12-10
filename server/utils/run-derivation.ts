@@ -20,11 +20,12 @@ export type RecordingSource =
   | "phone_apple_watch"
   | "phone_garmin_watch"
   | "phone_wear_os_watch"
-  | "strava_import";
+  | "strava_import"
+  | "health_import"; // Apple Health / Health Connect history import (routes-health-import.ts)
 
 export const RECORDING_SOURCES: ReadonlySet<string> = new Set<RecordingSource>([
   "phone", "apple_watch", "garmin_watch", "wear_os_watch",
-  "phone_apple_watch", "phone_garmin_watch", "phone_wear_os_watch", "strava_import",
+  "phone_apple_watch", "phone_garmin_watch", "phone_wear_os_watch", "strava_import", "health_import",
 ]);
 
 /** workout_type values that mean "not a coaching-plan session" — never plan context for the AI. */
@@ -340,7 +341,8 @@ export function inferRecordingSource(run: Record<string, any>, pts: TrackPoint[]
   const phoneGps = pts.some((p) => p.source === "phone_gps");
   const phoneInvolved = phoneGps || notes.length > 0;
 
-  if (ext === "strava") return "strava_import";
+  if (ext === "strava" || ext === "strava_archive") return "strava_import";
+  if (ext === "apple_health" || ext === "health_connect") return "health_import";
   if (ext === "garmin") return "garmin_watch"; // Garmin Connect import
   if (ext === "wearos_companion") return phoneInvolved ? "phone_wear_os_watch" : "wear_os_watch";
   if (ext === "garmin_companion") return phoneInvolved ? "phone_garmin_watch" : "garmin_watch";
@@ -381,15 +383,18 @@ const PLAN_WORKOUT_NAMES: Record<string, string> = {
   long_run: "Long Run",
   back_to_back_long: "Back-to-Back Long Run",
   walk_run: "Walk/Run",
-  interval: "Intervals",
-  intervals: "Intervals",
-  short_interval: "Intervals",
+  interval: "Interval Session",
+  intervals: "Interval Session",
+  short_interval: "Interval Session",
   park_run: "parkrun",
   pre_race_shakeout: "Pre-Race Shakeout",
+  // Setup-screen race-day picks (Android SessionTypes / iOS SessionTypes.swift).
+  race: "Race Day",
+  walk_race: "Walk Race Day",
 };
 
 /** Words that already make a name read as a session; anything else gets " Run" appended. */
-const SESSION_NOUNS = /\b(run|race|intervals|repeats|strides|fartlek|shakeout|walk|parkrun)$/i;
+const SESSION_NOUNS = /\b(run|race|intervals|session|repeats|strides|fartlek|shakeout|walk|parkrun)$/i;
 
 /** "tempo" → "Tempo Run", "hill_repeats" → "Hill Repeats", "parkrun_progression" → "parkrun Progression Run". */
 export function planWorkoutName(workoutType: string | null | undefined): string | null {
@@ -426,6 +431,21 @@ export function defaultRunName(opts: {
   const hour = parseInt(String(opts.runTime ?? "").split(":")[0], 10);
   if (!Number.isFinite(hour) || hour < 0 || hour > 23) return null;
   return `${timeOfDayLabel(hour)} ${isWalk ? "Walk" : "Run"}`;
+}
+
+/** A name defaultRunName gives a run with no session type ("Lunch Run", "Morning Walk"). */
+const TIME_OF_DAY_NAME = /^(Morning|Lunch|Afternoon|Evening|Night) (Run|Walk)$/;
+
+/**
+ * The session name for a run that still has its time-of-day default, once its session type is
+ * known; null when nothing should change (the runner named it, or there's no session type).
+ * A watch-started run is named when the watch's session ends, before the phone's upload adds
+ * the workout type, so Daniel's interval session stayed "Lunch Run" (2026-11-22).
+ */
+export function upgradedSessionName(currentName: string | null | undefined, sessionType: string | null | undefined, workoutType: string | null | undefined): string | null {
+  if (currentName && !TIME_OF_DAY_NAME.test(currentName.trim())) return null;
+  if (!planWorkoutName(workoutType)) return null;
+  return defaultRunName({ sessionType, workoutType, runTime: "12:00" });
 }
 
 // ── Main entry point ──────────────────────────────────────────────────────────

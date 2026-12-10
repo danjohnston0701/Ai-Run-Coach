@@ -11,7 +11,7 @@ import { reconcileGooglePlaySubscriptions } from './google-play-billing';
 import { backfillRunWeather, backfillRunStartPoints } from './run-weather';
 import { backfillRunDerivedFields } from './run-derived-fields';
 import { shiftStalledPlans } from './plan-stall';
-import { findPlansNeedingEnrichment, enrichWorkoutBlock, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek, correctImplausibleHRZoneBPMs } from './session-enrichment-service';
+import { findPlansNeedingEnrichment, enrichWorkoutBlock, enrichmentSucceeded, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek, correctImplausibleHRZoneBPMs } from './session-enrichment-service';
 
 // Track which users have already received a reminder today (user_id -> timestamp of last send)
 // Stores the reminder send timestamp so we don't send twice in the same calendar day for a user
@@ -294,6 +294,14 @@ async function sendCoachingPlanReminders(): Promise<void> {
 }
 
 export function startScheduler(): void {
+  // CRON_ENABLED=false turns every scheduled job off on this host. Used while two hosts
+  // (Replit and Railway) serve traffic during the migration, so only one of them runs the
+  // sweeps, emails and reconciles. Unset or any other value = jobs run, as before.
+  if (process.env.CRON_ENABLED === 'false') {
+    console.log('[Scheduler] CRON_ENABLED=false — background jobs are OFF on this host');
+    return;
+  }
+
   console.log('[Scheduler] Starting background scheduler (Garmin sync every 6 hours)');
   
   // Garmin wellness data sync — DISABLED (Garmin API no longer available)
@@ -304,6 +312,13 @@ export function startScheduler(): void {
   console.log('[Scheduler] Garmin wellness sync DISABLED (Garmin API unavailable)');
   
   // Coaching plan reminders (⚡ Optimized: hourly → once daily at 8 AM UTC, respects user timezone)
+  // Team sponsorships past their end date go back to the player's previous subscription (teams.ts).
+  cron.schedule('20 12 * * *', () => {
+    import('./teams').then(m => m.expireTeamSponsorships())
+      .catch(err => console.error('[Scheduler] Team sponsorship expiry error:', err));
+  });
+  console.log('[Scheduler] Team sponsorship expiry scheduled (daily at 12:20 UTC)');
+
   cron.schedule('0 8 * * *', () => {
     sendCoachingPlanReminders().catch(error => {
       console.error('[Scheduler] Coaching plan reminder error:', error);
@@ -353,7 +368,8 @@ export function startScheduler(): void {
           // extra OpenAI call here to keep that cache correct.
           const { enriched, failed } = await enrichWorkoutBlock(userId, workoutIds, true);
           const throughWeek = Math.max(...nextWeeksToEnrich);
-          await markPlanEnrichedThroughWeek(planId, throughWeek);
+          // A failed call leaves the mark, so tomorrow's run tries these weeks again.
+          if (enrichmentSucceeded({ enriched, failed })) await markPlanEnrichedThroughWeek(planId, throughWeek);
 
           console.log(
             `[Scheduler] Enrichment: plan ${planId} — weeks ${nextWeeksToEnrich.join(",")} ` +

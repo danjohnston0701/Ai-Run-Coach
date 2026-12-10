@@ -674,7 +674,7 @@ class RunSessionViewModel @Inject constructor(
                     }
                     putExtra(RunTrackingService.EXTRA_HAS_ROUTE, cfg.route != null)
                     putExtra(RunTrackingService.EXTRA_SESSION_TYPE, cfg.activityType.name.lowercase())
-                    putExtra(RunTrackingService.EXTRA_AI_COACH_ENABLED, cfg.aiCoachEnabled)
+                    putExtra(RunTrackingService.EXTRA_AI_COACH_ENABLED, _runState.value.isCoachEnabled)
                     cfg.trainingPlanId?.let { id -> putExtra(RunTrackingService.EXTRA_TRAINING_PLAN_ID, id) }
                     cfg.workoutId?.let      { id -> putExtra(RunTrackingService.EXTRA_WORKOUT_ID, id) }
                     cfg.workoutType?.let    { t  -> putExtra(RunTrackingService.EXTRA_WORKOUT_TYPE, t) }
@@ -683,6 +683,7 @@ class RunSessionViewModel @Inject constructor(
                     cfg.planGoalType?.let   { g  -> putExtra(RunTrackingService.EXTRA_PLAN_GOAL_TYPE, g) }
                     cfg.planWeekNumber?.let { w  -> putExtra(RunTrackingService.EXTRA_PLAN_WEEK_NUMBER, w) }
                     cfg.planTotalWeeks?.let { total -> putExtra(RunTrackingService.EXTRA_PLAN_TOTAL_WEEKS, total) }
+                    putSessionTypeExtras(this, cfg)
                 }
                 // Group run context — a watch-started run never goes through startRun() (the
                 // watch's "start" reaches the service directly), so this is the only chance to
@@ -690,7 +691,7 @@ class RunSessionViewModel @Inject constructor(
                 // participant never appeared in the group results.
                 groupRunId?.let { grId -> putExtra(RunTrackingService.EXTRA_GROUP_RUN_ID, grId) }
                 // Legacy session-instructions JSON not passed (retired) — only the rich dynamic plan is used.
-                activeSessionCoachingPlan?.let { plan ->
+                (activeSessionCoachingPlan ?: runConfig?.let { selfConfiguredPlanFor(it) })?.let { plan ->
                     try {
                         putExtra(RunTrackingService.EXTRA_DYNAMIC_COACHING_PLAN_JSON, gson.toJson(plan))
                     } catch (e: Exception) {
@@ -1294,9 +1295,15 @@ class RunSessionViewModel @Inject constructor(
                         planGoalType = runConfig?.planGoalType,
                         planWeekNumber = runConfig?.planWeekNumber,
                         planTotalWeeks = runConfig?.planTotalWeeks,
-                        workoutType = runConfig?.workoutType,
+                        // A setup-screen session (intervals, tempo…) has no plan workout: send its
+                        // type and reps so the brief leads with the session, not a distance.
+                        workoutType = runConfig?.workoutType ?: runConfig?.chosenWorkoutType,
                         workoutIntensity = runConfig?.workoutIntensity,
-                        workoutDescription = runConfig?.workoutDescription
+                        workoutDescription = runConfig?.workoutDescription ?: runConfig?.let { cfg ->
+                            val type = live.airuncoach.airuncoach.domain.model.SessionTypes.byKey(cfg.chosenWorkoutType)
+                            listOfNotNull(type?.label, cfg.manualStructure?.takeIf { it.isValid() }?.summary())
+                                .joinToString(": ").ifEmpty { null }
+                        }
                     )
                     
                     // Use the correct endpoint based on activity type (run vs. walk)
@@ -1430,10 +1437,87 @@ class RunSessionViewModel @Inject constructor(
         }
     }
 
+    /**
+     * The runner's open plan session today, for the "count it / leave it open" prompt. Returns
+     * null on any failure or after 4 s — the run must never be blocked by this check.
+     */
+    suspend fun fetchOpenPlanSessionToday(): live.airuncoach.airuncoach.network.model.OpenPlanSessionTodayResponse? =
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                apiService.getOpenPlanSessionToday(java.time.LocalDate.now().toString())
+            }
+        } catch (e: Exception) {
+            Log.w("RunSessionViewModel", "Open plan session check failed (non-fatal): ${e.message}")
+            null
+        }
+
+    /**
+     * Suggested paces for a configured rep session (Confirm session screen). Null on any failure
+     * or after 6 s — the screen then offers effort-only coaching and manual paces.
+     */
+    suspend fun suggestSessionPaces(typeKey: String?, s: ManualSessionStructure): live.airuncoach.airuncoach.network.model.SuggestedPacesResponse? =
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                apiService.suggestSessionPaces(
+                    live.airuncoach.airuncoach.network.model.SuggestPacesRequest(
+                        sessionType = typeKey ?: "intervals", reps = s.reps,
+                        workSeconds = s.workSeconds, workMeters = s.workMeters,
+                        restSeconds = s.restSeconds, restMeters = s.restMeters,
+                        warmupMinutes = s.warmupMinutes, cooldownMinutes = s.cooldownMinutes,
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Log.w("RunSessionViewModel", "Pace suggestion failed (non-fatal): ${e.message}")
+            null
+        }
+
+    private val sessionPacePrefs by lazy { context.getSharedPreferences("confirmed_session_paces", Context.MODE_PRIVATE) }
+
+    /** The paces the runner last confirmed for this rep shape: [workMin, workMax, easyMin, easyMax] (0 = none). */
+    fun rememberedSessionPaces(key: String): IntArray? =
+        sessionPacePrefs.getString(key, null)?.split(",")?.mapNotNull { it.toIntOrNull() }
+            ?.takeIf { it.size == 4 }?.toIntArray()
+
+    fun forgetSessionPaces(key: String) {
+        sessionPacePrefs.edit().remove(key).apply()
+    }
+
+    fun rememberSessionPaces(key: String, s: ManualSessionStructure) {
+        sessionPacePrefs.edit().putString(key, listOf(
+            s.workPaceMinSec ?: 0, s.workPaceMaxSec ?: 0, s.easyPaceMinSec ?: 0, s.easyPaceMaxSec ?: 0,
+        ).joinToString(",")).apply()
+    }
+
+    /**
+     * Setup-screen session type + plan-session choice for the service. The chosen type only
+     * applies to a run with no plan workout — a plan / one-off session carries its own type.
+     */
+    private fun putSessionTypeExtras(intent: Intent, cfg: RunSetupConfig) {
+        if (cfg.workoutId == null) {
+            cfg.chosenWorkoutType?.let { intent.putExtra(RunTrackingService.EXTRA_CHOSEN_WORKOUT_TYPE, it) }
+        }
+        cfg.planSessionChoice?.let { intent.putExtra(RunTrackingService.EXTRA_PLAN_SESSION_CHOICE, it) }
+    }
+
+    /** "Configure session" reps → a local coaching plan the phase engine runs (free runs only). */
+    private fun selfConfiguredPlanFor(cfg: RunSetupConfig): live.airuncoach.airuncoach.network.model.DynamicSessionCoachingPlan? {
+        if (cfg.workoutId != null) return null
+        val structure = cfg.manualStructure?.takeIf { it.isValid() } ?: return null
+        val type = SessionTypes.byKey(cfg.chosenWorkoutType)?.takeIf { it.kind == SessionKind.REPS } ?: return null
+        if (user == null) loadUser()
+        val maxHr = user?.age?.toInt()?.takeIf { it in 14..90 }?.let { HeartRateZones.getMaxHeartRate(it) }
+        return SelfConfiguredSessionPlan.build(type, structure, maxHr)
+    }
+
     fun setRunConfig(config: RunSetupConfig) {
         // Reset the cancelled flag when setting a new config - allows a new run attempt
         isSetupCancelled = false
         runConfig = config
+        // The setup screen's AI Coach switch decides this session. The run screen used the saved
+        // dashboard preference instead (default on), so "off" on setup still got a briefing and
+        // full coaching (Daniel 2026-12-01, route run).
+        _runState.update { it.copy(isCoachEnabled = config.aiCoachEnabled) }
 
         val isWalk = config.activityType.name.equals("walk", ignoreCase = true)
         val sessionWord = if (isWalk) "walk" else "run"
@@ -1850,6 +1934,8 @@ class RunSessionViewModel @Inject constructor(
                         putExtra(RunTrackingService.EXTRA_TARGET_TIME, targetTimeMs)
                     }
                     putExtra(RunTrackingService.EXTRA_HAS_ROUTE, it.route != null)
+                    // The phone start never sent this, so the service always coached.
+                    putExtra(RunTrackingService.EXTRA_AI_COACH_ENABLED, _runState.value.isCoachEnabled)
                     // Coaching programme context
                     it.trainingPlanId?.let { id -> putExtra(RunTrackingService.EXTRA_TRAINING_PLAN_ID, id) }
                     it.workoutId?.let { id -> putExtra(RunTrackingService.EXTRA_WORKOUT_ID, id) }
@@ -1859,13 +1945,14 @@ class RunSessionViewModel @Inject constructor(
                     it.planGoalType?.let { g -> putExtra(RunTrackingService.EXTRA_PLAN_GOAL_TYPE, g) }
                     it.planWeekNumber?.let { w -> putExtra(RunTrackingService.EXTRA_PLAN_WEEK_NUMBER, w) }
                     it.planTotalWeeks?.let { total -> putExtra(RunTrackingService.EXTRA_PLAN_TOTAL_WEEKS, total) }
+                    putSessionTypeExtras(this, it)
                 }
                 // Pass group run context if present
                 groupRunId?.let { grId -> putExtra(RunTrackingService.EXTRA_GROUP_RUN_ID, grId) }
                 // Legacy session-instructions JSON is no longer passed — retired in favour of
                 // the rich dynamic coaching plan (prepare-coaching) only.
                 // Pass rich dynamic coaching plan (prepare-coaching) — enables reactive trigger evaluation
-                activeSessionCoachingPlan?.let { plan ->
+                (activeSessionCoachingPlan ?: runConfig?.let { selfConfiguredPlanFor(it) })?.let { plan ->
                     try {
                         val planJson = gson.toJson(plan)
                         putExtra(RunTrackingService.EXTRA_DYNAMIC_COACHING_PLAN_JSON, planJson)
@@ -2415,6 +2502,17 @@ class RunSessionViewModel @Inject constructor(
 
     fun toggleCoach() {
         _runState.update { it.copy(isCoachEnabled = !it.isCoachEnabled) }
+        // Mid-run the switch has to reach the service, which does the coaching.
+        if (RunTrackingService.isServiceRunning.value) {
+            try {
+                context.startService(Intent(context, RunTrackingService::class.java).apply {
+                    action = RunTrackingService.ACTION_SET_AI_COACH
+                    putExtra(RunTrackingService.EXTRA_AI_COACH_ENABLED, _runState.value.isCoachEnabled)
+                })
+            } catch (e: Exception) {
+                Log.w("RunSessionViewModel", "Couldn't pass the coach switch to the service: ${e.message}")
+            }
+        }
     }
 
     /** The month's AI-coaching km are used up; what to show the runner before they start. */

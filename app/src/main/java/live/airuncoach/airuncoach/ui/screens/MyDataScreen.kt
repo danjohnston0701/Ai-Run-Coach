@@ -1,5 +1,6 @@
 package live.airuncoach.airuncoach.ui.screens
 
+import live.airuncoach.airuncoach.domain.model.HeartRateZones
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Canvas
@@ -668,10 +669,10 @@ private fun PerformanceTrendsSection(
             val maxObservedHr = hrTrend.maxOfOrNull { it.value }?.toInt() ?: 185
             val effectiveMaxHr = maxObservedHr.coerceAtLeast(185)  // Use at least 185 bpm (Tanaka estimate)
             
-            val z2Threshold = (0.60 * effectiveMaxHr).toInt()
-            val z3Threshold = (0.70 * effectiveMaxHr).toInt()
-            val z4Threshold = (0.80 * effectiveMaxHr).toInt()
-            val z5Threshold = (0.90 * effectiveMaxHr).toInt()
+            val z2Threshold = (HeartRateZones.ZONE_BOUNDS[1] * effectiveMaxHr).toInt()
+            val z3Threshold = (HeartRateZones.ZONE_BOUNDS[2] * effectiveMaxHr).toInt()
+            val z4Threshold = (HeartRateZones.ZONE_BOUNDS[3] * effectiveMaxHr).toInt()
+            val z5Threshold = (HeartRateZones.ZONE_BOUNDS[4] * effectiveMaxHr).toInt()
             val zoneThresholds = listOf(z2Threshold, z3Threshold, z4Threshold, z5Threshold)
             
             TrendBarChart(

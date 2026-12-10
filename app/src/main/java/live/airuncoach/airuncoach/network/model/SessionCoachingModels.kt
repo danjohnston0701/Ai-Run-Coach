@@ -228,7 +228,15 @@ data class DynamicCoachingPhase(
     val effort: String,             // "easy" | "moderate" | "threshold" | "hard" | "max"
     val coachingFocus: String,      // "relaxation" | "power" | "rhythm" | "endurance" | "speed"
     val phaseInstructions: String?,
-    val repetitions: Int? = null    // > 1 for repeating interval phases (e.g. 10 for 10× reps)
+    val repetitions: Int? = null,   // > 1 for repeating interval phases (e.g. 10 for 10× reps)
+    // Heart-rate phases (self-configured HR fartlek): the phase ends when live HR reaches
+    // untilHrAtLeast (work) or drops to untilHrAtMost (recovery), no sooner than minSeconds and
+    // no later than maxSeconds. Without live HR it ends after hrFallbackSeconds.
+    val untilHrAtLeast: Int? = null,
+    val untilHrAtMost: Int? = null,
+    val minSeconds: Int? = null,
+    val maxSeconds: Int? = null,
+    val hrFallbackSeconds: Int? = null,
 )
 
 /**
@@ -316,6 +324,9 @@ data class SessionTriggerLiveRequest(
     // How far through this phase and how much is left (in minutes). Null for distance-based phases.
     @com.google.gson.annotations.SerializedName("phaseElapsedMinutes") val phaseElapsedMinutes: Double? = null,
     @com.google.gson.annotations.SerializedName("phaseRemainingMinutes") val phaseRemainingMinutes: Double? = null,
+    // Distance-based phases (e.g. a 400 m rep): the phase length and what's left, in metres. Null for timed phases.
+    @com.google.gson.annotations.SerializedName("phaseDistanceMeters") val phaseDistanceMeters: Int? = null,
+    @com.google.gson.annotations.SerializedName("phaseRemainingMeters") val phaseRemainingMeters: Int? = null,
     // Summary of all phases (compact description of the session structure)
     @com.google.gson.annotations.SerializedName("phasesSummary") val phasesSummary: String? = null,
 

@@ -25,6 +25,21 @@ export async function runAutoMigrations(): Promise<void> {
       name: "runs.gps_filter_stats",
       sql: "ALTER TABLE runs ADD COLUMN IF NOT EXISTS gps_filter_stats JSONB",
     },
+    // training_plans.trial_session_cap — a plan made on the free trial has only its first N
+    // sessions unlocked (server/plan-trial-cap.ts). NULL = no cap. Must exist before anything
+    // selects from training_plans, since the column is in the Drizzle schema.
+    {
+      name: "training_plans.trial_session_cap",
+      sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS trial_session_cap INTEGER",
+    },
+    // training_plans.next_block_generating_at — set while a next block is being generated, on
+    // any instance (generateNextBlock claims it atomically so autoscale instances can't build the
+    // same weeks twice; the apps show "building the rest of your plan" while it's set). Not in
+    // the Drizzle schema: only raw SQL in training-plan-service.ts reads or writes it.
+    {
+      name: "training_plans.next_block_generating_at",
+      sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS next_block_generating_at TIMESTAMP",
+    },
     // planned_workouts.session_type — added to shared/schema.ts for walk/run workout
     // classification but the DB migration was never applied. Without this, any
     // db.select().from(plannedWorkouts) (e.g. plan reassessment after a run save)
@@ -129,6 +144,106 @@ export async function runAutoMigrations(): Promise<void> {
         )
       `,
     },
+    // ── teams / team_members — coaches see consented players' runs (server/teams.ts, /coach) ──
+    {
+      name: "teams.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS teams (
+          id                VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          name              TEXT NOT NULL,
+          invite_code       TEXT NOT NULL UNIQUE,
+          coach_invite_code TEXT NOT NULL UNIQUE,
+          sponsor_tier      TEXT,
+          sponsor_until     TIMESTAMPTZ,
+          timezone          TEXT NOT NULL DEFAULT 'Pacific/Auckland',
+          groups            TEXT[] NOT NULL DEFAULT '{}',
+          created_by        VARCHAR,
+          created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `,
+    },
+    {
+      name: "team_members.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS team_members (
+          id                VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          team_id           VARCHAR NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+          user_id           VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role              TEXT NOT NULL DEFAULT 'player',
+          group_name        TEXT,
+          consented_at      TIMESTAMPTZ,
+          consent_version   INTEGER,
+          sponsored         BOOLEAN NOT NULL DEFAULT false,
+          prior_entitlement JSONB,
+          joined_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          left_at           TIMESTAMPTZ,
+          UNIQUE (team_id, user_id)
+        )
+      `,
+    },
+    {
+      name: "idx_team_members_user",
+      sql: "CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id) WHERE left_at IS NULL",
+    },
+    // ── dev_updates — Development updates & asks (server/routes-dev-updates.ts, /admin/dev-updates) ──
+    {
+      name: "dev_updates.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS dev_updates (
+          id          VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          kind        TEXT NOT NULL,
+          title       TEXT NOT NULL,
+          body        TEXT NOT NULL DEFAULT '',
+          platforms   TEXT[] NOT NULL DEFAULT '{}',
+          status      TEXT NOT NULL DEFAULT 'open',
+          answer      TEXT,
+          answered_at TIMESTAMPTZ,
+          author      TEXT NOT NULL DEFAULT 'Claude',
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `,
+    },
+    {
+      name: "dev_update_images.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS dev_update_images (
+          id           VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          update_id    VARCHAR NOT NULL REFERENCES dev_updates(id) ON DELETE CASCADE,
+          position     INTEGER NOT NULL DEFAULT 0,
+          caption      TEXT,
+          content_type TEXT NOT NULL,
+          data         BYTEA NOT NULL,
+          created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `,
+    },
+    {
+      name: "idx_dev_update_images_update",
+      sql: "CREATE INDEX IF NOT EXISTS idx_dev_update_images_update ON dev_update_images(update_id, position)",
+    },
+    // ── New runners' coach voice defaults to American female (Daniel, 2026-12-01) ──
+    {
+      name: "users.coach_voice_default_american_female",
+      sql: "ALTER TABLE users ALTER COLUMN coach_gender SET DEFAULT 'female', ALTER COLUMN coach_accent SET DEFAULT 'American'",
+    },
+    // ── strava_slot_swaps — new Strava connections swap out inactive athletes (strava-slot-swap.ts) ──
+    {
+      name: "strava_slot_swaps.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS strava_slot_swaps (
+          id                    SERIAL PRIMARY KEY,
+          evicted_user_id       VARCHAR NOT NULL UNIQUE,
+          status                TEXT NOT NULL,
+          deauth_result         TEXT,
+          evicted_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          reserved_for_user_id  VARCHAR,
+          reserved_at           TIMESTAMPTZ,
+          filled_by_user_id     VARCHAR,
+          filled_at             TIMESTAMPTZ
+        )
+      `,
+    },
     // ── plan_generation_jobs — background plan generation (server/plan-jobs.ts) ──
     {
       name: "plan_generation_jobs.create_table",
@@ -192,6 +307,27 @@ export async function runAutoMigrations(): Promise<void> {
     {
       name: "runs.known_route_id",
       sql: "ALTER TABLE runs ADD COLUMN IF NOT EXISTS known_route_id VARCHAR",
+    },
+    {
+      name: "runs.session_phases",
+      sql: "ALTER TABLE runs ADD COLUMN IF NOT EXISTS session_phases JSONB",
+    },
+    {
+      // updateKnownRoutes never wrote runs.known_route_id (fixed 2026-11-22): link every run a
+      // known route already lists. Idempotent — only fills NULLs.
+      name: "runs.known_route_id backfill",
+      sql: `UPDATE runs SET known_route_id = kr.id FROM known_routes kr
+            WHERE runs.known_route_id IS NULL AND runs.user_id = kr.user_id
+              AND jsonb_typeof(kr.constituent_run_ids::jsonb) = 'array'
+              AND kr.constituent_run_ids::jsonb ? runs.id`,
+    },
+    {
+      // Walk routes named before walks got their own wording ("Saturday Morning Long Run").
+      // Only names still in the auto-generated form; idempotent.
+      name: "known_routes walk names",
+      sql: `UPDATE known_routes SET name = regexp_replace(name, ' Run$', ' Walk')
+            WHERE session_type = 'walk'
+              AND name ~ '^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday) (Morning|Afternoon|Evening)( Short| Long| Ultra)? Run$'`,
     },
     {
       name: "runs.route_confidence",
@@ -425,6 +561,16 @@ export async function runAutoMigrations(): Promise<void> {
       // migrations/20261002_runs_recording_source.sql
       name: "runs.recording_source",
       sql: "ALTER TABLE runs ADD COLUMN IF NOT EXISTS recording_source TEXT",
+    },
+    {
+      // One-off AI sessions + typed free runs (2026-11-15). Canonical copy:
+      // migrations/20261115_single_sessions.sql
+      name: "runs.plan_session_choice",
+      sql: "ALTER TABLE runs ADD COLUMN IF NOT EXISTS plan_session_choice TEXT",
+    },
+    {
+      name: "monthly_usage.single_sessions_generated",
+      sql: "ALTER TABLE monthly_usage ADD COLUMN IF NOT EXISTS single_sessions_generated INTEGER NOT NULL DEFAULT 0",
     },
 
     // ── live_run_sessions — columns added after initial table creation ────────
@@ -742,6 +888,12 @@ export async function runAutoMigrations(): Promise<void> {
     {
       name: "users.apple_account_token",
       sql: "ALTER TABLE users ADD COLUMN IF NOT EXISTS apple_account_token VARCHAR",
+    },
+
+    // ── users.heart_rate_device_reported_at (server/hr-source.ts, 2026-11-23) ─────
+    {
+      name: "users.heart_rate_device_reported_at",
+      sql: "ALTER TABLE users ADD COLUMN IF NOT EXISTS heart_rate_device_reported_at TIMESTAMP",
     },
   ];
 

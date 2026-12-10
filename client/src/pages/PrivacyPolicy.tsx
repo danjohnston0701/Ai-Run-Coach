@@ -25,7 +25,7 @@ export default function PrivacyPolicy() {
         <section className="space-y-6 text-muted-foreground leading-relaxed">
           <div className="p-6 bg-card/50 border border-white/10 rounded-2xl">
             <h2 className="text-foreground font-bold uppercase tracking-wider mb-2">Privacy Policy for AI Run Coach</h2>
-            <p className="text-sm italic">Last updated: 11 July 2026</p>
+            <p className="text-sm italic">Last updated: 10 December 2026</p>
           </div>
 
           {/* 1. Who We Are */}
@@ -35,7 +35,7 @@ export default function PrivacyPolicy() {
               This Privacy Policy explains how <strong>airuncoach.live</strong>, trading as <strong>AI Run Coach</strong> ("we", "us", "our"), collects, uses, stores, and protects your personal information when you use the AI Run Coach application, website, and associated services, including the Garmin companion app (the "App").
             </p>
             <p>We act as the <strong>data controller</strong> for the personal data processed through AI Run Coach.</p>
-            <p>Third-party services (such as Garmin Connect, Apple Health, Strava, and similar providers) act as <strong>independent data controllers</strong> for the data they collect and share with us.</p>
+            <p>Third-party services (such as Garmin Connect, Apple Health, Health Connect, and similar providers) act as <strong>independent data controllers</strong> for the data they collect and share with us.</p>
 
             <h4 className="font-bold text-foreground mt-4">Contact Details</h4>
             <p>If you have questions or wish to exercise your rights, please contact us at:</p>
@@ -62,7 +62,9 @@ export default function PrivacyPolicy() {
             <ul className="list-disc pl-5 space-y-2">
               <li>Directly from you when you create an account or enter profile information</li>
               <li>Automatically from your device during workout sessions (e.g., GPS, sensors, device metrics)</li>
-              <li>From connected third-party services (such as Garmin Connect, Apple Health, Samsung Health, or Strava) when you choose to link your account</li>
+              <li>From connected third-party services (such as Garmin Connect or Samsung Health) when you choose to link your account</li>
+              <li>From Apple Health or Health Connect, only when you tap "Import my runs" (see "Workouts Imported from Apple Health or Health Connect" below)</li>
+              <li>From your Strava archive, only when you choose to upload it (see "Strava History You Import" below)</li>
             </ul>
 
             <h4 className="font-bold text-foreground mt-4">Account Information</h4>
@@ -89,6 +91,38 @@ export default function PrivacyPolicy() {
               <li>Device-generated metrics and activity identifiers</li>
             </ul>
             <p className="text-sm italic">We do not receive your third-party account passwords or payment information.</p>
+
+            <h4 className="font-bold text-foreground mt-4">Workouts Imported from Apple Health or Health Connect</h4>
+            <p>
+              On iPhone (Apple Health) and Android (Health Connect), you can choose to import your recent runs and walks
+              recorded by other apps and devices. Nothing is read until you tap <strong>Import my runs</strong> and grant
+              permission in your phone's own permission screen; each import is a one-off action, and there is no
+              background syncing.
+            </p>
+            <ul className="list-disc pl-5 space-y-2">
+              <li><strong>What we read:</strong> running and walking workouts from about the last 90 days (start and end time, duration, distance), and for those workouts only, heart rate, calories, elevation gained, steps (to work out cadence) and, where available, the route</li>
+              <li><strong>What we do not read:</strong> any other health records, such as sleep, weight, nutrition, medications, cycle tracking or other exercise types</li>
+              <li><strong>Why:</strong> so your coaching, training plans, personal bests and statistics start from your real running history</li>
+              <li><strong>Where it goes:</strong> imported workouts are saved to your Ai Run Coach account like your other runs, and are covered by the rest of this policy</li>
+              <li>You can withdraw the permission at any time in your phone's settings (Health › Data Access on iPhone, Health Connect › App permissions on Android) and delete any imported run in the app</li>
+            </ul>
+            <p>
+              Data from Apple Health (HealthKit) and Health Connect is used only to provide and improve these coaching
+              features. It is never used for advertising, never sold, never shared with data brokers or for marketing,
+              and never used to determine credit-worthiness or for any purpose unrelated to the App. Our use of
+              information received from Health Connect adheres to the Health Connect Permissions policy, including its
+              Limited Use requirements.
+            </p>
+
+            <h4 className="font-bold text-foreground mt-4">Strava History You Import</h4>
+            <p>
+              Ai Run Coach no longer connects to Strava. Instead, you can import your Strava history from the archive
+              of your own account that Strava lets you download. When you choose that file on airuncoach.live/import/strava,
+              it is opened on your device: only your runs and walks (name, date, time, distance, duration, heart rate,
+              calories, elevation, cadence and route) are sent to us. Photos, other activity types, comments, followers
+              and everything else in the archive never leave your device. Imported runs are saved to your account and
+              treated like your other runs under this policy.
+            </p>
 
             <h4 className="font-bold text-foreground mt-4">Garmin Device and Companion App Data</h4>
             <p>When you use the AI Run Coach Garmin companion app or connect a Garmin device:</p>
@@ -280,7 +314,7 @@ export default function PrivacyPolicy() {
             <h3 className="text-xl font-display font-bold text-foreground uppercase tracking-wide">7. Data Retention</h3>
             <p>We retain data only as long as necessary:</p>
             <ul className="list-disc pl-5 space-y-2">
-              <li><strong>Account and activity data:</strong> while your account is active</li>
+              <li><strong>Account and activity data:</strong> while your account is active (this includes runs you import; you can delete any run in the app at any time)</li>
               <li><strong>Deleted within 30 days</strong> of account deletion</li>
               <li><strong>Technical logs:</strong> up to 90 days</li>
               <li><strong>Aggregated data:</strong> retained indefinitely in anonymised form</li>

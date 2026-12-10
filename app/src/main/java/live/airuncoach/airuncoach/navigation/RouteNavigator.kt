@@ -82,6 +82,7 @@ class RouteNavigator(
         val matchHeadingWindowMs: Long = 8_000,   // responsive heading for route matching
         val matchHeadingMinSpanM: Double = 12.0,
         val rejoinTurnAngle: Double = 45.0,
+        val sectionLengthMinM: Double = 300.0,    // say "for about X" after a turn when the next section is this long
     )
 
     /** Snapshot for the map HUD — the screen and the voice read the same state. */
@@ -243,8 +244,7 @@ class RouteNavigator(
                 // would never hear a separate "end of the route".
                 val endsJustAfter = nextTurn == turns.size - 1 && pts.size >= 2 && totalMeters - turnMeters[nextTurn] <= 60
                 if (endsJustAfter) completionAnnounced = true
-                cues += Cue(CueKind.TURN_NOW,
-                    if (endsJustAfter) "${turns[nextTurn].text}. The end of the route is just after that." else turns[nextTurn].text, nextTurn)
+                cues += Cue(CueKind.TURN_NOW, turnNowText(nextTurn), nextTurn)
             }
             reachedFixes = 0
             val passed = nextTurn
@@ -267,6 +267,26 @@ class RouteNavigator(
         }
         return cues
     }
+
+    /**
+     * What's said at turn [i]. When the next section is long, how long ("Turn left onto Addison
+     * Street for about 900 metres", Daniel 2026-12-01). Not after a chained "then …" turn (the
+     * length would be from the second turn) or the last one (it gets its own "last turn" cue).
+     * Public so the run can fetch every turn's audio in the coach's voice before it's needed.
+     */
+    fun turnNowText(i: Int): String {
+        val t = turns[i]
+        val endsJustAfter = i == turns.size - 1 && pts.size >= 2 && totalMeters - turnMeters[i] <= 60
+        if (endsJustAfter) return "${t.text}. The end of the route is just after that."
+        if (i < turns.size - 1 && !t.text.contains(", then ")) {
+            val leg = turnMeters[i + 1] - turnMeters[i]
+            if (leg >= config.sectionLengthMinM) return "${t.text} for about ${sectionDistance(leg)}"
+        }
+        return t.text
+    }
+
+    /** Every turn's [turnNowText], for pre-fetching audio. */
+    fun turnNowTexts(): List<String> = turns.indices.map { turnNowText(it) }
 
     // ── Off-route ────────────────────────────────────────────────────────────
 
@@ -401,6 +421,10 @@ class RouteNavigator(
         for (i in turns.indices) { if (turnMeters[i] <= routeMeters + 1) name = turns[i].streetName ?: name else break }
         return name
     }
+
+    /** "900 metres" (nearest 50 m), "1.2 kilometres". */
+    private fun sectionDistance(m: Double): String =
+        if (m < 1_000) "${(m / 50.0).roundToInt() * 50} metres" else spokenDistance(m)
 
     private fun completionCue(): Cue? {
         if (completionAnnounced || pts.size < 2 || totalMeters <= 0) return null
