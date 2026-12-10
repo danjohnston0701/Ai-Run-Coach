@@ -1,6 +1,7 @@
-// Strava API Policy §7.4 (effective 2026-06-01): when a runner revokes our authorisation we must
-// delete their Strava Data and anything derived from it within 30 days. Daniel, 2026-12-10:
-// delete the imported runs of every runner without an active Strava authorisation.
+// Deletes a runner's Strava-imported runs. Used by the one-off retirement of Strava
+// (tools/strava/retire-strava.ts, 2026-12-10): the runners still connected that day were revoked
+// and their imported runs deleted. Runs of runners who had already disconnected were kept
+// (Daniel), so nothing calls this automatically.
 //
 // Each run goes through storage.deleteRun (the same dependent-row cleanup as the in-app delete),
 // then it's taken out of any known route built from it (a route left with no runs is removed),
@@ -47,17 +48,4 @@ export async function deleteStravaRunsForUser(userId: string): Promise<number> {
   await recalculateHistoricalFitness(userId).catch((e) => console.error("[StravaDelete] fitness:", e?.message));
   console.log(`[StravaDelete] Deleted ${ids.length} Strava run(s) and ${empty.rowCount} empty known route(s) for ${userId}`);
   return ids.length;
-}
-
-/** Every runner with Strava runs but no active authorisation (startup sweep + one-off clean-up). */
-export async function deleteStravaRunsWithoutAuthorisation(): Promise<{ users: number; runs: number }> {
-  const { rows } = await pool.query(
-    `SELECT DISTINCT r.user_id FROM runs r
-     WHERE r.external_source = 'strava'
-       AND NOT EXISTS (SELECT 1 FROM connected_devices d WHERE d.user_id = r.user_id AND d.device_type = 'strava'
-                       AND d.is_active = true AND d.refresh_token IS NOT NULL)`,
-  );
-  let runs = 0;
-  for (const r of rows) runs += await deleteStravaRunsForUser(r.user_id);
-  return { users: rows.length, runs };
 }

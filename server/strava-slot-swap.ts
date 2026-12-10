@@ -181,18 +181,11 @@ export async function revokeStravaForUser(userId: string, alreadyRevokedOnStrava
     );
   }
   console.log(`[StravaSlot] Strava revoked for ${userId} (${result}), tokens wiped`);
-  // Policy §7.4: their Strava runs go too (strava-data-deletion.ts).
-  try {
-    const { deleteStravaRunsForUser } = await import("./strava-data-deletion");
-    await deleteStravaRunsForUser(userId);
-  } catch (err: any) {
-    console.error(`[StravaSlot] Deleting Strava runs for ${userId} failed (startup sweep retries):`, err?.message);
-  }
 }
 
 /**
- * Startup sweep: Strava rows that were disconnected but still hold tokens, then the Strava runs
- * of every runner without an active authorisation (Policy §7.4). Before 2026-12-10 a
+ * Startup sweep: Strava rows that were disconnected but still hold tokens. Imported runs are
+ * kept (Daniel, 2026-12-10); deleting them is a deliberate one-off (tools/strava). Before 2026-12-10 a
  * disconnect never revoked on Strava (wrong endpoint, then deliberately kept during the
  * capacity review), so those runners still count against the 10 and we still hold credentials
  * they asked us to drop.
@@ -207,9 +200,6 @@ export async function revokeDisconnectedStravaAuthorisations(): Promise<void> {
     );
     for (const r of rows) await revokeStravaForUser(r.user_id);
     if (rows.length) console.log(`[StravaSlot] Startup sweep revoked ${rows.length} disconnected athlete(s)`);
-    const { deleteStravaRunsWithoutAuthorisation } = await import("./strava-data-deletion");
-    const deleted = await deleteStravaRunsWithoutAuthorisation();
-    if (deleted.runs) console.log(`[StravaSlot] Startup sweep deleted ${deleted.runs} Strava run(s) of ${deleted.users} runner(s) without authorisation`);
   } catch (err: any) {
     console.error("[StravaSlot] Startup sweep failed:", err?.message);
   }

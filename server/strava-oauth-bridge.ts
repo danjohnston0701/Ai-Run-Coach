@@ -7,22 +7,17 @@
 
 import express, { Request, Response } from 'express';
 import { db } from './db';
-import { sql, eq, and } from 'drizzle-orm';
-import { connectedDevices, oauthStateStore, runs } from '@shared/schema';
-import { desc } from 'drizzle-orm';
-import { syncImportedRunWithPlan } from './plan-run-sync';
+import { eq, and } from 'drizzle-orm';
+import { connectedDevices, oauthStateStore } from '@shared/schema';
 import { authMiddleware, type AuthenticatedRequest } from './auth';
-import { storage } from './storage';
-import { canImportFromStrava } from './usage-service';
 import axios from 'axios';
 
 import {
   exchangeStravaCode,
   storeTokenTemporarily,
   retrieveTemporaryToken,
-  refreshStravaToken,
 } from './strava-oauth-service';
-import { claimStravaSlot, markStravaSlotFilled, revokeStravaForUser } from './strava-slot-swap';
+import { markStravaSlotFilled, revokeStravaForUser } from './strava-slot-swap';
 
 const router = express.Router();
 
@@ -95,58 +90,16 @@ function sendAppRedirect(res: any, success: boolean, error?: string): void {
  * POST /api/strava/auth/authorize - Initiate OAuth flow
  * Generates auth URL and stores state in database
  */
-router.post('/api/strava/auth/authorize', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const userId = req.user!.userId;
 
-    // New Strava connections are paused: the Strava API app is at its athlete capacity, so
-    // every new athlete's OAuth fails on Strava's side (no connection since 2026-09-24).
-    // Both apps hide the Strava card (Android 2.0.60, iOS 1.8.10); this covers older builds
-    // and the run-summary "Publish to Strava" path. Users who already have a Strava
-    // connection can still re-authorise. Set STRAVA_NEW_CONNECTIONS_ENABLED=true to reopen.
-    if (process.env.STRAVA_NEW_CONNECTIONS_ENABLED !== 'true') {
-      const [existing] = await db
-        .select({ id: connectedDevices.id })
-        .from(connectedDevices)
-        .where(and(eq(connectedDevices.userId, userId), eq(connectedDevices.deviceType, 'strava'),
-                   eq(connectedDevices.isActive, true)));
-      // A runner with no live connection takes a slot freed by a disconnect, or else one
-      // freed by swapping out an inactive athlete (strava-slot-swap.ts). A disconnected row
-      // doesn't count: its authorisation was revoked, so reconnecting needs a slot.
-      if (!existing && !(await claimStravaSlot(userId))) {
-        return res.status(503).json({
-          success: false,
-          error: 'Strava connections are temporarily unavailable. Please try again later.',
-        });
-      }
-    }
+// Strava is retired (2026-12-10, Daniel): Strava refused the capacity increase, and its API
+// Policy bars Strava data in any AI context (§5.3) and limits keeping it (§5.5, §6.2, §7.4).
+// Runners import history from Apple Health / Health Connect instead (POST /api/runs/import-health).
+// Connect and import answer 410; the deauthorize webhook still revokes; disconnect still works.
+const STRAVA_RETIRED = { success: false, code: 'strava_retired',
+  error: 'Strava sync has been retired. Import your runs from Apple Health or Health Connect instead.' };
 
-    const {
-      generateOAuthState,
-      buildStravaAuthUrl,
-    } = await import('./strava-oauth-service');
-
-    const state = generateOAuthState();
-
-    // Store state in database for validation
-    await db
-      .insert(oauthStateStore)
-      .values({
-        state,
-        userId,
-        provider: 'strava',
-        expiresAt: new Date(Date.now() + 10 * 60 * 1000), // 10 minutes
-      })
-      .catch(() => {}); // Ignore duplicate key errors
-
-    const authUrl = buildStravaAuthUrl(state);
-    console.log('[Strava Auth] Auth URL built. redirect_uri used:', new URL(authUrl).searchParams.get('redirect_uri'));
-    console.log('[Strava Auth] client_id used:', new URL(authUrl).searchParams.get('client_id'));
-    res.json({ authUrl, state });
-  } catch (error: any) {
-    console.error('[Strava Auth] Error:', error.message);
-    res.status(500).json({ error: 'Failed to initiate Strava auth' });
-  }
+router.post('/api/strava/auth/authorize', authMiddleware, (_req: AuthenticatedRequest, res: Response) => {
+  res.status(410).json(STRAVA_RETIRED);
 });
 
 /**
@@ -303,156 +256,9 @@ router.post('/api/strava/disconnect', authMiddleware, async (req: AuthenticatedR
   }
 });
 
-/**
- * POST /api/strava/import-history
- *
- * Pulls the athlete's Strava run history and saves each activity as a run record
- * in our database (externalSource = 'strava').  This gives the AI coaching engine
- * historic context for new users who already have years of runs on Strava.
- *
- * READ-ONLY — we only request activity:read_all scope.  This endpoint NEVER
- * publishes or modifies any data on Strava.
- *
- * Idempotent: already-imported activities are skipped (keyed on externalId).
- */
-router.post('/api/strava/import-history', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const userId = req.user!.userId;
-
-    const user = await storage.getUser(userId);
-    if (!user || !canImportFromStrava(user)) {
-      return res.status(402).json({ success: false, error: 'Strava import needs an active free trial or plan.', code: 'subscription_required' });
-    }
-
-    // 1. Get the active Strava device record for this user
-    const [device] = await db
-      .select()
-      .from(connectedDevices)
-      .where(
-        and(
-          eq(connectedDevices.userId, userId),
-          eq(connectedDevices.deviceType, 'strava'),
-          eq(connectedDevices.isActive, true)
-        )
-      );
-
-    if (!device || !device.accessToken) {
-      return res.status(401).json({ success: false, error: 'Strava not connected' });
-    }
-
-    // 2. Auto-refresh token if expired
-    let accessToken = device.accessToken;
-    if (device.tokenExpiresAt && device.tokenExpiresAt < new Date() && device.refreshToken) {
-      try {
-        const refreshed = await refreshStravaToken(device.refreshToken);
-        await db.update(connectedDevices)
-          .set({ accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken, tokenExpiresAt: refreshed.expiresAt, updatedAt: new Date() })
-          .where(eq(connectedDevices.id, device.id));
-        accessToken = refreshed.accessToken;
-        console.log(`[Strava Import] Token auto-refreshed for user ${userId}`);
-      } catch (refreshErr: any) {
-        return res.status(401).json({ success: false, error: 'Strava token expired — please reconnect' });
-      }
-    }
-
-    // 3. Fetch running activities from Strava
-    const { fetchStravaAthleteActivities } = await import('./strava-upload-service');
-    const activities = await fetchStravaAthleteActivities(accessToken);
-    console.log(`[Strava Import] Fetched ${activities.length} running activities for user ${userId}`);
-
-    // 4. Get existing strava run externalIds to avoid duplicates
-    const existingRuns = await db
-      .select({ externalId: runs.externalId })
-      .from(runs)
-      .where(
-        and(
-          eq(runs.userId, userId),
-          eq(runs.externalSource, 'strava')
-        )
-      );
-    const existingIds = new Set(existingRuns.map((r) => r.externalId));
-
-    // 5. Insert new activities
-    let imported = 0;
-    let skipped = 0;
-    const importedRunIds: string[] = [];
-
-    for (const activity of activities) {
-      const stravaId = String(activity.id);
-
-      if (existingIds.has(stravaId)) {
-        skipped++;
-        continue;
-      }
-
-      // Map Strava fields → our runs schema
-      const distanceKm = activity.distance / 1000;
-      const durationSec = activity.elapsed_time; // stored in seconds (Strava sends seconds)
-      const avgPaceSecPerKm = distanceKm > 0 ? Math.round(activity.moving_time / distanceKm) : 0;
-      const paceMin = Math.floor(avgPaceSecPerKm / 60);
-      const paceSec = Math.round(avgPaceSecPerKm % 60);
-      const avgPaceStr = `${paceMin}:${String(paceSec).padStart(2, '0')}`;
-
-      const [importedRun] = await db.insert(runs).values({
-        userId,
-        externalId: stravaId,
-        externalSource: 'strava',
-        name: activity.name,
-        distance: Math.round(distanceKm * 100) / 100,
-        duration: durationSec, // stored in seconds
-        avgPace: avgPaceStr,
-        avgHeartRate: activity.average_heartrate ? Math.round(activity.average_heartrate) : null,
-        maxHeartRate: activity.max_heartrate ? Math.round(activity.max_heartrate) : null,
-        cadence: activity.average_cadence ? Math.round(activity.average_cadence * 2) : null, // Strava reports one-leg cadence; double for spm
-        calories: activity.calories ?? null,
-        elevation: activity.total_elevation_gain ?? null,
-        startLat: activity.start_latlng?.[0] ?? null,
-        startLng: activity.start_latlng?.[1] ?? null,
-        completedAt: new Date(activity.start_date),
-        runDate: (activity.start_date_local ?? activity.start_date).substring(0, 10),
-      }).returning({ id: runs.id });
-
-      importedRunIds.push(importedRun.id);
-      imported++;
-    }
-
-    // 6. Update lastSyncAt on the device record
-    await db.update(connectedDevices)
-      .set({ lastSyncAt: new Date(), updatedAt: new Date() })
-      .where(eq(connectedDevices.id, device.id));
-
-    // Imported runs complete the plan sessions they match, oldest first (background).
-    if (importedRunIds.length > 0) {
-      setImmediate(async () => {
-        for (const id of importedRunIds.reverse()) await syncImportedRunWithPlan(id, userId);
-      });
-    }
-
-    console.log(`[Strava Import] Done for user ${userId}: imported=${imported}, skipped=${skipped}`);
-    res.json({
-      success: true,
-      imported,
-      skipped,
-      message: `Imported ${imported} run${imported !== 1 ? 's' : ''} from Strava${skipped > 0 ? ` (${skipped} already existed)` : ''}.`,
-    });
-  } catch (error: any) {
-    // Log the actual Strava error body (not just the generic axios status message) —
-    // e.g. a 403 here could be a real app-level issue ({resource:'Application',
-    // field:'Status', code:'Inactive'}) rather than anything user/token-specific.
-    console.error('[Strava Import] Error:', error.response?.data ?? error.message);
-    // Strava has switched our API application off (an account-level status on Strava's
-    // developer dashboard) — every athlete's import fails until it's reactivated there. Tell the
-    // runner that plainly rather than "Import failed". Sent as a handled { success:false } reply
-    // because both apps show its message (Android: `error`, iOS: `message`) but only a generic
-    // line for a 5xx.
-    const stravaErrors: any[] = error.response?.data?.errors ?? [];
-    if (error.response?.status === 403 && stravaErrors.some((e) => e?.resource === 'Application' && e?.code === 'Inactive')) {
-      const msg = "Strava importing is temporarily unavailable on Strava's side. Your Strava account is fine — please try again later.";
-      res.json({ success: false, imported: 0, skipped: 0, code: 'strava_app_inactive', error: msg, message: msg });
-      return;
-    }
-    res.status(500).json({ success: false, error: 'Failed to import Strava history' });
-  }
+// POST /api/strava/import-history — retired with Strava (410). It pulled the athlete's history.
+router.post('/api/strava/import-history', authMiddleware, (_req: AuthenticatedRequest, res: Response) => {
+  res.status(410).json(STRAVA_RETIRED);
 });
 
 // ── Strava Webhook ──────────────────────────────────────────────────────────
@@ -540,197 +346,9 @@ async function processStravaWebhookEvent(event: any): Promise<void> {
     return;
   }
 
-  // Look up the athlete's device record so we can find their userId and token
-  const [device] = await db
-    .select()
-    .from(connectedDevices)
-    .where(
-      and(
-        eq(connectedDevices.deviceType, 'strava'),
-        eq(connectedDevices.deviceId, `strava-${owner_id}`),
-        eq(connectedDevices.isActive, true)
-      )
-    );
-
-  if (!device) {
-    console.log(`[Strava Webhook] No active Strava device for athlete ${owner_id} — ignoring`);
-    return;
-  }
-
-  const userId = device.userId;
-
-  // ── Activity: create ───────────────────────────────────────────────────────
-  if (aspect_type === 'create') {
-    console.log(`[Strava Webhook] New activity ${object_id} for user ${userId}`);
-
-    const user = await storage.getUser(userId);
-    if (!user || !canImportFromStrava(user)) {
-      console.log(`[Strava Webhook] User ${userId} has no active trial or plan — not importing activity ${object_id}`);
-      return;
-    }
-
-    // Check if already imported (idempotent)
-    const [existing] = await db
-      .select({ id: runs.id })
-      .from(runs)
-      .where(
-        and(
-          eq(runs.userId, userId),
-          eq(runs.externalId, String(object_id)),
-          eq(runs.externalSource, 'strava')
-        )
-      );
-
-    if (existing) {
-      console.log(`[Strava Webhook] Activity ${object_id} already imported — skipping`);
-      return;
-    }
-
-    // Fetch full activity details from Strava
-    let accessToken = device.accessToken!;
-    if (device.tokenExpiresAt && new Date(device.tokenExpiresAt) < new Date()) {
-      const refreshed = await refreshStravaToken(device.refreshToken!);
-      accessToken = refreshed.accessToken;
-      await db.update(connectedDevices).set({
-        accessToken: refreshed.accessToken,
-        refreshToken: refreshed.refreshToken,
-        tokenExpiresAt: refreshed.expiresAt,
-        updatedAt: new Date(),
-      }).where(eq(connectedDevices.id, device.id));
-    }
-
-    const activityRes = await axios.get(
-      `https://www.strava.com/api/v3/activities/${object_id}`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-    const activity = activityRes.data;
-
-    // Only import running activities (Run, TrailRun, VirtualRun)
-    const RUN_SPORT_TYPES_WH = new Set(['Run', 'TrailRun', 'VirtualRun']);
-    if (!RUN_SPORT_TYPES_WH.has(activity.sport_type) && !RUN_SPORT_TYPES_WH.has(activity.type)) {
-      console.log(`[Strava Webhook] Activity ${object_id} is ${activity.sport_type ?? activity.type} — not a run, skipping`);
-      return;
-    }
-
-    const distanceKm = (activity.distance ?? 0) / 1000;
-    const durationSec = activity.moving_time ?? activity.elapsed_time ?? 0;
-    const avgPaceSecPerKm = distanceKm > 0 ? Math.round(durationSec / distanceKm) : null;
-    const avgPaceFormatted = avgPaceSecPerKm
-      ? `${Math.floor(avgPaceSecPerKm / 60)}:${String(avgPaceSecPerKm % 60).padStart(2, '0')}`
-      : null;
-    const startDate = activity.start_date ? new Date(activity.start_date) : new Date();
-
-    // Decode full polyline from DetailedActivity → gpsTrack for route map display
-    let gpsTrackWh: { lat: number; lng: number }[] | undefined;
-    const polylineStr = activity.map?.polyline || activity.map?.summary_polyline;
-    if (polylineStr) {
-      try {
-        const polylineCodec = await import('@mapbox/polyline');
-        const decoded = polylineCodec.default.decode(polylineStr);
-        gpsTrackWh = decoded.map(([lat, lng]: [number, number]) => ({ lat, lng }));
-      } catch (e) { /* non-fatal */ }
-    }
-
-    // Map splits_metric → kmSplits (DetailedActivity always includes this for runs)
-    const kmSplitsWh = Array.isArray(activity.splits_metric)
-      ? activity.splits_metric.map((s: any, i: number) => ({
-          km: i + 1,
-          distance: (s.distance ?? 0) / 1000,
-          duration: s.moving_time ?? s.elapsed_time ?? 0,
-          pace: s.average_speed > 0
-            ? `${Math.floor(Math.round(1000 / s.average_speed) / 60)}:${String(Math.round(1000 / s.average_speed) % 60).padStart(2, '0')}`
-            : null,
-          elevation: s.elevation_difference ?? null,
-        }))
-      : undefined;
-
-    const [webhookRun] = await db.insert(runs).values({
-      userId,
-      externalId:    String(object_id),
-      externalSource: 'strava',
-      name:          activity.name ?? 'Strava Run',
-      distance:      distanceKm,
-      duration:      durationSec, // stored in seconds
-      avgPace:       avgPaceFormatted ?? undefined,
-      avgHeartRate:  activity.average_heartrate ? Math.round(activity.average_heartrate) : undefined,
-      maxHeartRate:  activity.max_heartrate      ? Math.round(activity.max_heartrate)     : undefined,
-      calories:      activity.calories ?? undefined,
-      cadence:       activity.average_cadence    ? Math.round(activity.average_cadence * 2) : undefined,
-      elevation:     activity.total_elevation_gain ?? undefined,
-      elevationGain: activity.total_elevation_gain ?? undefined,
-      startLat:      activity.start_latlng?.[0]  ?? undefined,
-      startLng:      activity.start_latlng?.[1]  ?? undefined,
-      movingTime:    durationSec,
-      elapsedTime:   activity.elapsed_time ?? durationSec,
-      avgSpeed:      activity.average_speed ?? undefined,
-      maxSpeed:      activity.max_speed     ?? undefined,
-      completedAt:   startDate,
-      runDate:       (activity.start_date_local ?? startDate.toISOString()).slice(0, 10),
-      gpsTrack:      gpsTrackWh ?? undefined,
-      kmSplits:      kmSplitsWh ?? undefined,
-    }).returning({ id: runs.id });
-
-    // Complete the plan session this run matches, same as a run saved from the app.
-    await syncImportedRunWithPlan(webhookRun.id, userId);
-
-    // Update lastSyncAt
-    await db.update(connectedDevices)
-      .set({ lastSyncAt: new Date(), updatedAt: new Date() })
-      .where(eq(connectedDevices.id, device.id));
-
-    console.log(`[Strava Webhook] ✅ Imported activity ${object_id} (${distanceKm.toFixed(2)} km) for user ${userId}`);
-    return;
-  }
-
-  // ── Activity: update ───────────────────────────────────────────────────────
-  if (aspect_type === 'update') {
-    const fieldsToUpdate: Record<string, any> = {};
-
-    if (updates?.title) fieldsToUpdate.name = updates.title;
-
-    // Handle privacy change: activity set to private → treat as deleted for us
-    // (we only have activity:read scope, not activity:read_all)
-    if (updates?.private === 'true') {
-      console.log(`[Strava Webhook] Activity ${object_id} set to private — removing from our store`);
-      await db.delete(runs).where(
-        and(
-          eq(runs.userId, userId),
-          eq(runs.externalId, String(object_id)),
-          eq(runs.externalSource, 'strava')
-        )
-      );
-      return;
-    }
-
-    if (Object.keys(fieldsToUpdate).length > 0) {
-      await db.update(runs)
-        .set(fieldsToUpdate)
-        .where(
-          and(
-            eq(runs.userId, userId),
-            eq(runs.externalId, String(object_id)),
-            eq(runs.externalSource, 'strava')
-          )
-        );
-      console.log(`[Strava Webhook] ✅ Updated activity ${object_id}:`, fieldsToUpdate);
-    }
-    return;
-  }
-
-  // ── Activity: delete ───────────────────────────────────────────────────────
-  if (aspect_type === 'delete') {
-    await db.delete(runs).where(
-      and(
-        eq(runs.userId, userId),
-        eq(runs.externalId, String(object_id)),
-        eq(runs.externalSource, 'strava')
-      )
-    );
-    console.log(`[Strava Webhook] ✅ Deleted activity ${object_id} for user ${userId}`);
-    return;
-  }
-
-  console.log(`[Strava Webhook] Unhandled event: ${object_type}/${aspect_type}`);
+  // Strava is retired: activities are no longer imported.
+  console.log(`[Strava Webhook] Strava retired — ignoring activity ${object_id}`);
+  return;
 }
 
 // ── Subscription Management (Admin endpoints) ─────────────────────────────────
