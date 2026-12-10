@@ -5,7 +5,7 @@ import { Encoder, Profile } from "@garmin/fitsdk";
 import { readStravaArchive, parseStravaDate } from "../../client/src/lib/strava-archive";
 
 // FIT run: 2026-11-01 06:00:00Z, 30 records 10 s apart, moving north-east.
-const enc = new Encoder();
+const enc: any = new Encoder();
 const start = new Date("2026-11-01T06:00:00Z");
 enc.onMesg(Profile.MesgNum.FILE_ID, { type: "activity", manufacturer: "garmin", product: 0, timeCreated: start, serialNumber: 1 });
 for (let i = 0; i < 30; i++) {
@@ -39,6 +39,6 @@ const zip = zipSync({
 });
 if (process.argv[2]) { (await import("fs")).writeFileSync(process.argv[2], zip); console.log("wrote", process.argv[2]); }
 console.log("date parse:", parseStravaDate("Mar 5, 2024, 12:12:33 AM")?.toISOString(), parseStravaDate("Mar 5, 2024, 7:12:33 PM")?.toISOString());
-const r = await readStravaArchive(new Blob([zip]), () => {});
+const r = await readStravaArchive(new Blob([zip as any]), () => {});
 console.log("runsAndWalks", r.runsAndWalks, "skipped", r.skipped);
 for (const w of r.workouts) console.log(JSON.stringify({ ...w, gpsTrack: w.gpsTrack ? `${w.gpsTrack.length} pts, first ${JSON.stringify(w.gpsTrack[0])}` : null }));
