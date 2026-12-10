@@ -1,3 +1,4 @@
+import { normalizeEmail } from "./utils/normalize-email";
 import type { Express, Request, Response } from "express";
 import { ageFromDob } from "./heart-rate-zones";
 import { sendNewPlanReviewEmail } from "./plan-review-email";
@@ -416,7 +417,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/auth/register", async (req: Request, res: Response) => {
     try {
       const { password, name, timezone, country, platform } = req.body;
-      const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : req.body.email;
+      const email = typeof req.body.email === "string" ? normalizeEmail(req.body.email) : req.body.email;
       // Which app the account was created from — "ios" | "android". Anything else
       // (missing, web, typo) is left null rather than stored as garbage.
       const normalizedPlatform: "ios" | "android" | undefined =

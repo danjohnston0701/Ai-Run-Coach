@@ -1,3 +1,4 @@
+import { normalizeEmail } from "./utils/normalize-email";
 import {
   users, friends, friendRequests, runs, routes, goals,
   notifications, notificationPreferences, liveRunSessions, observerInvitations,
@@ -205,7 +206,7 @@ export class DatabaseStorage implements IStorage {
     // Case-insensitive: emails were matched exactly, so a user who registered as
     // "Jane@x.com" and later typed "jane@x.com" got "invalid credentials" (and
     // forgot-password, which lowercases, could never find them at all).
-    const needle = (email ?? "").trim();
+    const needle = normalizeEmail(email); // also folds "。" / full-width forms (utils/normalize-email.ts)
     if (!needle) return undefined;
     const [user] = await db.select().from(users).where(sql`lower(${users.email}) = lower(${needle})`);
     return user || undefined;
