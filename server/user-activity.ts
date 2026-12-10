@@ -182,6 +182,7 @@ const RULES: Rule[] = [
   { method: "POST", path: "/api/strava/auth/authorize", action: "Connected Strava" },
   { method: "POST", path: "/api/strava/disconnect", action: "Disconnected Strava" },
   { method: "POST", path: "/api/strava/import-history", action: "Imported Strava history" },
+  { method: "POST", path: "/api/runs/import-health", action: "Imported runs from Health" },
 ];
 
 const COMPILED = RULES.map((r) => ({

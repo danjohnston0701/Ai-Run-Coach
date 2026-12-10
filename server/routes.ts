@@ -101,6 +101,7 @@ import { refreshStravaToken } from "./strava-oauth-service";
 import adaptationRouter from "./routes-adaptation";
 import myDataRouter from "./routes-my-data";
 import achievementsRouter from "./routes-achievements";
+import healthImportRouter from "./routes-health-import";
 import googlePlayRouter from "./routes-google-play";
 import guestTourRouter, { markGuestTourConverted } from "./routes-guest-tour";
 import { runDistanceKm } from "./utils/run-units";
@@ -175,6 +176,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   
   // ==================== STRAVA OAUTH BRIDGE ====================
   app.use(stravaOAuthRouter);
+  app.use(healthImportRouter); // POST /api/runs/import-health (replaces the Strava import)
 
   // Ensure Strava webhook subscription is active (runs asynchronously, won't block startup)
   ensureStravaWebhookSubscription().catch(err =>

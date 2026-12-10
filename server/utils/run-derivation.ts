@@ -20,11 +20,12 @@ export type RecordingSource =
   | "phone_apple_watch"
   | "phone_garmin_watch"
   | "phone_wear_os_watch"
-  | "strava_import";
+  | "strava_import"
+  | "health_import"; // Apple Health / Health Connect history import (routes-health-import.ts)
 
 export const RECORDING_SOURCES: ReadonlySet<string> = new Set<RecordingSource>([
   "phone", "apple_watch", "garmin_watch", "wear_os_watch",
-  "phone_apple_watch", "phone_garmin_watch", "phone_wear_os_watch", "strava_import",
+  "phone_apple_watch", "phone_garmin_watch", "phone_wear_os_watch", "strava_import", "health_import",
 ]);
 
 /** workout_type values that mean "not a coaching-plan session" — never plan context for the AI. */
@@ -341,6 +342,7 @@ export function inferRecordingSource(run: Record<string, any>, pts: TrackPoint[]
   const phoneInvolved = phoneGps || notes.length > 0;
 
   if (ext === "strava") return "strava_import";
+  if (ext === "apple_health" || ext === "health_connect") return "health_import";
   if (ext === "garmin") return "garmin_watch"; // Garmin Connect import
   if (ext === "wearos_companion") return phoneInvolved ? "phone_wear_os_watch" : "wear_os_watch";
   if (ext === "garmin_companion") return phoneInvolved ? "phone_garmin_watch" : "garmin_watch";

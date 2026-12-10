@@ -34,13 +34,14 @@ import live.airuncoach.airuncoach.R
 import androidx.hilt.navigation.compose.hiltViewModel
 import live.airuncoach.airuncoach.ui.theme.*
 import live.airuncoach.airuncoach.viewmodel.ConnectedDevicesViewModel
+import kotlinx.coroutines.launch
 
 // Feature switches for this screen. Flip to hide/show — the cards, view-model plumbing and
 // OAuth handling are untouched either way.
-//  • Strava import: hidden 2026-10-09 while the Strava API application was inactive, shown again
-//    2026-10-13 (server side is gated separately by STRAVA_NEW_CONNECTIONS_ENABLED).
+//  • Strava import: retired 2026-12-10 (server answers 410); replaced by "Import runs from
+//    Health Connect" below. The card is kept but hidden.
 //  • Galaxy Watch: own section since 2026-11-09 (was under "Coming Soon" until then).
-private const val SHOW_STRAVA_IMPORT = true
+private const val SHOW_STRAVA_IMPORT = false
 private const val SAMSUNG_WATCH_APP_AVAILABLE = true
 
 // Generic device info for the "Coming Soon" section
@@ -181,7 +182,7 @@ fun ConnectedDevicesScreen(
                     if (SHOW_STRAVA_IMPORT)
                         "Connect your Ai Run Coach app to your fitness devices and services. Control sessions from your Garmin or Wear OS watch while your phone coaches you, and import your historic Strava runs so your AI coach has full context from day one."
                     else
-                        "Connect your Ai Run Coach app to your fitness devices. Control sessions from your Garmin watch while your phone coaches you.",
+                        "Connect your Ai Run Coach app to your fitness devices. Control sessions from your Garmin or Wear OS watch while your phone coaches you, and import runs you recorded with other apps so your AI coach has your history from day one.",
                     style = AppTextStyles.body,
                     color = Colors.textSecondary
                 )
@@ -222,6 +223,19 @@ fun ConnectedDevicesScreen(
                     demoVideo = howToVideos.firstOrNull { it.watch == "wear_os" },
                     onPlayDemo = { playingVideo = it }
                 )
+            }
+
+            // ── Section: Import runs from Health Connect ──────────────────────
+            item {
+                SectionHeader(
+                    title = "Import runs",
+                    subtitle = "From Health Connect",
+                    accentColor = Colors.primary
+                )
+            }
+
+            item {
+                HealthImportCard(viewModel = viewModel)
             }
 
             // ── Section: Strava Integration ───────────────────────────────────
@@ -1317,6 +1331,113 @@ fun DeviceCard(device: DeviceInfo, isConnected: Boolean = false, isComingSoon: B
                                 color = Colors.textMuted
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── Import runs from Health Connect (replaces the Strava import, 2026-12-10) ─────
+// iOS counterpart: HealthImportCard in ConnectedDevicesScreen.swift. Change both together.
+@Composable
+private fun HealthImportCard(viewModel: ConnectedDevicesViewModel) {
+    val state by viewModel.healthImport.collectAsState()
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        viewModel.healthPermissionContract
+    ) { _ -> viewModel.importHealthRuns() }
+
+    fun start() {
+        scope.launch {
+            if (viewModel.hasHealthPermissions()) viewModel.importHealthRuns()
+            else permissionLauncher.launch(viewModel.healthPermissionsToRequest())
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Colors.backgroundSecondary)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.FavoriteBorder, contentDescription = null, tint = Colors.primary, modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Text("Health Connect", style = AppTextStyles.h3, color = Colors.textPrimary)
+            }
+            Text(
+                "Bring in the runs and walks you recorded with other apps (Samsung Health, Garmin Connect, Strava, Nike Run Club and more) from the last 90 days, so your AI coach knows your training from day one. It's a one-off import: tap again any time to bring in new ones.",
+                style = AppTextStyles.caption,
+                color = Colors.textSecondary,
+                lineHeight = 18.sp
+            )
+            Text(
+                "Ai Run Coach only reads exercise, distance, heart rate, calories, climb and steps, and only when you tap Import.",
+                style = AppTextStyles.caption.copy(fontSize = 11.sp),
+                color = Colors.textMuted,
+                lineHeight = 16.sp
+            )
+
+            when (val s = state) {
+                is ConnectedDevicesViewModel.HealthImportState.Unavailable -> Text(
+                    "Health Connect isn't available on this phone.",
+                    style = AppTextStyles.caption, color = Colors.textSecondary
+                )
+                is ConnectedDevicesViewModel.HealthImportState.NeedsUpdate -> Button(
+                    onClick = {
+                        val uri = "market://details?id=com.google.android.apps.healthdata&url=healthconnect%3A%2F%2Fonboarding"
+                        try {
+                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)).apply {
+                                setPackage("com.android.vending"); putExtra("overlay", true); putExtra("callerId", context.packageName)
+                            })
+                        } catch (_: Exception) { }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Colors.primary)
+                ) { Text("Install Health Connect", color = Colors.buttonText) }
+                is ConnectedDevicesViewModel.HealthImportState.Reading,
+                is ConnectedDevicesViewModel.HealthImportState.Uploading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Colors.primary)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        if (s is ConnectedDevicesViewModel.HealthImportState.Uploading && s.total > 0)
+                            "Importing ${minOf(s.done, s.total)} of ${s.total}…" else "Reading Health Connect…",
+                        style = AppTextStyles.caption, color = Colors.textSecondary
+                    )
+                }
+                else -> {
+                    if (s is ConnectedDevicesViewModel.HealthImportState.Done) {
+                        Text(
+                            when {
+                                s.imported > 0 -> "Imported ${s.imported} ${if (s.imported == 1) "activity" else "activities"}" +
+                                    (if (s.alreadyHad > 0) " (${s.alreadyHad} already in Ai Run Coach)." else ".")
+                                s.alreadyHad > 0 -> "You're up to date: all ${s.alreadyHad} are already in Ai Run Coach."
+                                else -> "No runs or walks from other apps in the last 90 days."
+                            },
+                            style = AppTextStyles.caption, color = Colors.success
+                        )
+                    }
+                    if (s is ConnectedDevicesViewModel.HealthImportState.Failed) {
+                        Text(s.message, style = AppTextStyles.caption, color = Colors.error)
+                    }
+                    Button(
+                        onClick = { start() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Colors.primary)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, tint = Colors.buttonText, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (s is ConnectedDevicesViewModel.HealthImportState.Done) "Import again" else "Import my runs",
+                            color = Colors.buttonText
+                        )
                     }
                 }
             }

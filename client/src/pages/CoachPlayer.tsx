@@ -24,7 +24,7 @@ export const fmtDuration = (s: number) => {
 export const fmtRunDate = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("en-NZ", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: NZ }) : "";
 const sourceLabel = (s: string | null) =>
-  !s ? "" : s.includes("garmin") ? "Garmin" : s.includes("apple") ? "Apple Watch" : s.includes("wear_os") ? "Galaxy Watch" : s === "strava_import" ? "Strava" : "Phone";
+  !s ? "" : s.includes("garmin") ? "Garmin" : s.includes("apple") ? "Apple Watch" : s.includes("wear_os") ? "Galaxy Watch" : s === "strava_import" ? "Strava" : s === "health_import" ? "Health" : "Phone";
 
 export default function CoachPlayer() {
   const [, params] = useRoute("/coach/:teamId/players/:userId");

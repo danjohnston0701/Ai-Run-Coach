@@ -841,6 +841,10 @@ interface ApiService {
     @POST("/api/strava/import-history")
     suspend fun importStravaHistory(): StravaImportHistoryResponse
 
+    /** One-off run history import from Health Connect (routes-health-import.ts), ≤ 25 per call. */
+    @POST("/api/runs/import-health")
+    suspend fun importHealthRuns(@Body body: HealthImportRequest): HealthImportResponse
+
     /** App-side actions for the user_activity log — see UserActivityReporter. */
     @POST("/api/user-activity")
     suspend fun reportUserActivity(@Body body: Map<String, @JvmSuppressWildcards Any?>): okhttp3.ResponseBody
@@ -1181,6 +1185,44 @@ data class StravaActivityData(
     val completedAt: String,
     val stravaUrl: String,
     val stravaId: String
+)
+
+data class HealthImportTrackPoint(
+    val latitude: Double,
+    val longitude: Double,
+    val altitude: Double?,
+    val timestamp: Long,
+)
+
+data class HealthImportWorkout(
+    val externalId: String,
+    val activityType: String,          // "run" | "walk"
+    val startTime: String,             // ISO 8601
+    val endTime: String,
+    val durationSeconds: Long,
+    val distanceMeters: Double,
+    val avgHeartRate: Int? = null,
+    val maxHeartRate: Int? = null,
+    val calories: Int? = null,
+    val elevationGainMeters: Double? = null,
+    val cadence: Int? = null,
+    val sourceApp: String? = null,
+    val sourceName: String? = null,
+    val gpsTrack: List<HealthImportTrackPoint>? = null,
+)
+
+data class HealthImportRequest(
+    val source: String = "health_connect",
+    val workouts: List<HealthImportWorkout>,
+)
+
+data class HealthImportResponse(
+    val success: Boolean,
+    val imported: Int = 0,
+    val duplicates: Int = 0,
+    val invalid: Int = 0,
+    val error: String? = null,
+    val code: String? = null,
 )
 
 data class StravaImportHistoryResponse(
