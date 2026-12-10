@@ -91,6 +91,15 @@ Production then runs the same code Railway will run, so the switch only changes 
 - [x] **1.3** Railway: switch the service's branch from `migration/railway-prep` to `main`.
       Decide: **auto-deploy on push to `main`** (simple, and how Claude would ship fixes) or turn auto-deploy off and deploy by hand.
 
+## Schedule (decided 2026-12-10)
+
+Ready as of 2026-12-10: Railway on Hobby with 2 GB; Replit redeployed with current `main` (same code as Railway);
+Railway variables re-synced (version-check identical on both). Replit runs the new code for a day first.
+
+- **Monday 14 Dec (NZ):** Phase 2.
+- **Tuesday 15 Dec, 11:00 NZDT (Mon 14 Dec 22:00 UTC):** Phase 3, jobs move to Railway; watch for an hour.
+- **Tuesday 15 Dec, 12:00 NZDT (Mon 14 Dec 23:00 UTC):** Phase 4, point the domain at Railway.
+
 ## Phase 2: Railway on the real database, still no traffic (day before switch)
 
 - [ ] **2.1** Railway plan → **Hobby**. Raise the memory limit to at least 2 GB (Replit gives 4 GB; the trial caps at 1 GB).
