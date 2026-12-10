@@ -124,6 +124,7 @@ fun DashboardScreen(
     val activeRunSession by viewModel.activeRunSession.collectAsState()
     val trainingLoad by viewModel.trainingLoad.collectAsState()
     val hasPendingWatchSync by viewModel.hasPendingWatchSync.collectAsState()
+    val watchReady by viewModel.watchReady.collectAsState()
     val todayActivePlans by viewModel.todayActivePlans.collectAsState()
     val showOemBatteryPrompt by viewModel.showOemBatteryPrompt.collectAsState()
     val oemBatteryPromptIsUrgent by viewModel.oemBatteryPromptIsUrgent.collectAsState()
@@ -299,6 +300,7 @@ fun DashboardScreen(
             val hasActiveRun = activeRun != null && activeRun.isActive
             ActionButtons(
                 sessionType = user?.defaultSessionType ?: "RUN",
+                watchReady = watchReady,
                 onMapMyRun = onNavigateToRouteGeneration,
                 onRunWithoutRoute = onNavigateToFreeRunSetup,
                 isEnabled = hasLocationPermission && !hasActiveRun
@@ -953,12 +955,18 @@ fun LocationPermissionWarning(onNavigateToLocationPermission: () -> Unit = {}) {
 @Composable
 fun ActionButtons(
     sessionType: String = "RUN",
+    /** Ai Run Coach is on a paired watch: the first button prepares the session for it. */
+    watchReady: Boolean = false,
     onMapMyRun: () -> Unit,
     onRunWithoutRoute: () -> Unit,
     isEnabled: Boolean = true
 ) {
     // Derive display text from sessionType (used in both buttons)
     val sessionTypeLabel = if (sessionType.equals("walk", ignoreCase = true)) "WALK" else "RUN"
+    // Daniel, 2026-12-10. iOS mirror: Dashboard.swift action buttons.
+    val activity = if (sessionTypeLabel == "WALK") "Walk" else "Run"
+    val sessionLabel = if (watchReady) "Prepare Session for Watch" else "Setup $activity Session"
+    val routeLabel = "Create a $activity Route"
     
     Column(modifier = Modifier.padding(horizontal = Spacing.lg)) {
         // WITHOUT ROUTE button - blue with activity icon (moved to top)
@@ -983,8 +991,10 @@ fun ActionButtons(
             )
             Spacer(modifier = Modifier.width(Spacing.sm))
             Text(
-                text = "$sessionTypeLabel WITHOUT ROUTE",
-                style = AppTextStyles.h4.copy(fontWeight = FontWeight.Bold)
+                text = sessionLabel,
+                style = AppTextStyles.h4.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
 
@@ -1011,8 +1021,10 @@ fun ActionButtons(
             )
             Spacer(modifier = Modifier.width(Spacing.sm))
             Text(
-                text = "$sessionTypeLabel WITH ROUTE",
-                style = AppTextStyles.h4.copy(fontWeight = FontWeight.Bold)
+                text = routeLabel,
+                style = AppTextStyles.h4.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
     }

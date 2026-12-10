@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import live.airuncoach.airuncoach.data.SessionManager
@@ -132,6 +133,23 @@ class DashboardViewModel @Inject constructor(
                 GarminWatchManagerEntryPoint::class.java
             )
             entry.garminWatchManager().hasPendingWatchSync
+        } catch (e: Exception) {
+            MutableStateFlow(false)
+        }
+    }
+
+    // True when Ai Run Coach is installed on a paired Garmin or Galaxy Watch (the same signal
+    // that shows "Send to … Watch" on the setup screens). The dashboard's first button then
+    // reads "Prepare Session for Watch".
+    val watchReady: StateFlow<Boolean> by lazy {
+        try {
+            val garmin = EntryPointAccessors.fromApplication(context, GarminWatchManagerEntryPoint::class.java)
+                .garminWatchManager().isCompanionAppInstalled
+            val samsung = EntryPointAccessors.fromApplication(
+                context, live.airuncoach.airuncoach.di.SamsungWatchManagerEntryPoint::class.java
+            ).samsungWatchManager().isCompanionAppInstalled
+            kotlinx.coroutines.flow.combine(garmin, samsung) { g, s -> g || s }
+                .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, garmin.value || samsung.value)
         } catch (e: Exception) {
             MutableStateFlow(false)
         }
