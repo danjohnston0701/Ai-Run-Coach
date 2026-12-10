@@ -1441,6 +1441,26 @@ private fun HealthImportCard(viewModel: ConnectedDevicesViewModel) {
                     }
                 }
             }
+
+            // Strava history: the runner's Strava archive, read on the web page (Strava API retired).
+            HorizontalDivider(color = Colors.textMuted.copy(alpha = 0.2f))
+            Text("Strava history", style = AppTextStyles.body.copy(fontWeight = FontWeight.Bold), color = Colors.textPrimary)
+            Text(
+                "Everything you've logged on Strava, from your Strava archive. Takes a few minutes on airuncoach.live.",
+                style = AppTextStyles.caption,
+                color = Colors.textSecondary,
+                lineHeight = 18.sp
+            )
+            OutlinedButton(
+                onClick = {
+                    try {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://airuncoach.live/import/strava")))
+                    } catch (_: Exception) { }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Colors.primary.copy(alpha = 0.5f))
+            ) { Text("Import my Strava history", color = Colors.primary) }
         }
     }
 }

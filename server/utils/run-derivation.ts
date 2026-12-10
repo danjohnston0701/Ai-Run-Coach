@@ -341,7 +341,7 @@ export function inferRecordingSource(run: Record<string, any>, pts: TrackPoint[]
   const phoneGps = pts.some((p) => p.source === "phone_gps");
   const phoneInvolved = phoneGps || notes.length > 0;
 
-  if (ext === "strava") return "strava_import";
+  if (ext === "strava" || ext === "strava_archive") return "strava_import";
   if (ext === "apple_health" || ext === "health_connect") return "health_import";
   if (ext === "garmin") return "garmin_watch"; // Garmin Connect import
   if (ext === "wearos_companion") return phoneInvolved ? "phone_wear_os_watch" : "wear_os_watch";

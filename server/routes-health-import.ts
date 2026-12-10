@@ -1,5 +1,6 @@
-// One-off run history import from Apple Health (iOS) and Health Connect (Android).
-// Replaces the Strava import (retired 2026-12-10). The runner taps "Import runs from Health" and
+// One-off run history import from Apple Health (iOS), Health Connect (Android) and the runner's
+// Strava archive (web page /import/strava, client/src/lib/strava-archive.ts).
+// Replaces the Strava API import (retired 2026-12-10). The runner taps "Import runs from Health" and
 // the app reads their running/walking workouts from the last IMPORT_DAYS days and posts them here in
 // batches; tapping it again imports anything new. No standing connection, no background sync.
 //
@@ -7,8 +8,8 @@
 // a workout that overlaps a run already on file (a watch-app run, or the same workout written to
 // Health by another app), and one already imported (external_id).
 //
-// This is the runner's own health data, read with their consent through the OS, so unlike Strava
-// data it may feed the AI coaching. Coaches still never see it (teams.ts allow-list).
+// This is the runner's own data (read with their consent through the OS, or their own Strava
+// export file), not Strava API data, so it may feed the AI coaching. Coaches still never see it (teams.ts allow-list).
 import { Router, type Response } from "express";
 import { pool } from "./db";
 import { authMiddleware, type AuthenticatedRequest } from "./auth";
@@ -19,8 +20,10 @@ import { syncImportedRunWithPlan } from "./plan-run-sync";
 
 const router = Router();
 
-export const HEALTH_SOURCES = ["apple_health", "health_connect"] as const;
-type HealthSource = (typeof HEALTH_SOURCES)[number];
+export const IMPORT_SOURCES = ["apple_health", "health_connect", "strava_archive"] as const;
+type ImportSource = (typeof IMPORT_SOURCES)[number];
+/** A Strava archive holds the runner's whole history; Health reads only the last IMPORT_DAYS. */
+const ARCHIVE_OLDEST = Date.UTC(2005, 0, 1);
 /** How far back the apps read (they send it; the server only enforces a ceiling). */
 export const IMPORT_DAYS = 90;
 const MAX_BATCH = 25;
@@ -40,6 +43,7 @@ type IncomingWorkout = {
   cadence?: number;             // steps per minute
   sourceApp?: string;           // bundle id / package name that recorded it
   sourceName?: string;          // e.g. "Strava", "Nike Run Club", "Apple Watch Workout"
+  name?: string;                // the runner's own activity name (Strava archive only)
   gpsTrack?: Array<{ latitude: number; longitude: number; altitude?: number | null; timestamp: number }>;
 };
 
@@ -72,10 +76,11 @@ async function overlapsExisting(userId: string, start: Date, end: Date): Promise
 router.post("/api/runs/import-health", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
   const userId = req.user!.userId;
   try {
-    const source = String(req.body?.source ?? "") as HealthSource;
-    if (!HEALTH_SOURCES.includes(source)) {
-      return res.status(400).json({ success: false, error: "source must be apple_health or health_connect" });
+    const source = String(req.body?.source ?? "") as ImportSource;
+    if (!IMPORT_SOURCES.includes(source)) {
+      return res.status(400).json({ success: false, error: `source must be one of ${IMPORT_SOURCES.join(", ")}` });
     }
+    const isArchive = source === "strava_archive";
     const workouts: IncomingWorkout[] = Array.isArray(req.body?.workouts) ? req.body.workouts : [];
     if (workouts.length > MAX_BATCH) {
       return res.status(400).json({ success: false, error: `At most ${MAX_BATCH} workouts per request` });
@@ -88,15 +93,17 @@ router.post("/api/runs/import-health", authMiddleware, async (req: Authenticated
       });
     }
 
-    const oldest = Date.now() - (IMPORT_DAYS + 2) * 86_400_000;
+    const oldest = isArchive ? ARCHIVE_OLDEST : Date.now() - (IMPORT_DAYS + 2) * 86_400_000;
+    // A Strava activity ID may already be here from the old Strava API import (external_source 'strava').
     const { rows: existingRows } = await pool.query(
-      `SELECT external_id FROM runs WHERE user_id = $1 AND external_source = $2 AND external_id = ANY($3::text[])`,
-      [userId, source, workouts.map((w) => String(w?.externalId ?? ""))],
+      `SELECT external_id FROM runs WHERE user_id = $1 AND external_source = ANY($2::text[]) AND external_id = ANY($3::text[])`,
+      [userId, isArchive ? [source, "strava"] : [source], workouts.map((w) => String(w?.externalId ?? ""))],
     );
     const already = new Set(existingRows.map((r: any) => r.external_id));
 
     let imported = 0, duplicates = 0, invalid = 0;
     const importedIds: string[] = [];
+    let lastRun: any = null;
     for (const w of workouts) {
       const externalId = String(w?.externalId ?? "").slice(0, 200);
       const start = new Date(w?.startTime);
@@ -124,7 +131,8 @@ router.post("/api/runs/import-health", authMiddleware, async (req: Authenticated
         userId,
         externalId,
         externalSource: source,
-        recordingSource: "health_import",
+        recordingSource: isArchive ? "strava_import" : "health_import",
+        ...(isArchive && typeof w.name === "string" && w.name.trim() ? { name: w.name.trim().slice(0, 120) } : {}),
         activityType: isWalk ? "walk" : "run",
         sessionType: isWalk ? "walk" : "run", // names it "Morning Walk" / "Morning Run"
         distance: Math.round(distanceKm * 100) / 100,
@@ -144,8 +152,10 @@ router.post("/api/runs/import-health", authMiddleware, async (req: Authenticated
       } as any);
       importedIds.push(run.id);
       imported++;
-      onRunSaved(userId, run as any).catch((e) => console.error("[HealthImport] stats cache:", e?.message));
+      lastRun = run;
     }
+    // One stats recompute per batch (it's a full recompute; an archive can hold thousands of runs).
+    if (lastRun) onRunSaved(userId, lastRun).catch((e) => console.error("[HealthImport] stats cache:", e?.message));
 
     // Imported runs complete the plan sessions they match, oldest first (as phone runs do).
     if (importedIds.length) {

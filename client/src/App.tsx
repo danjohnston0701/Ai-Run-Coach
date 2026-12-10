@@ -36,6 +36,7 @@ import Support from "@/pages/Support";
 import RunVideoShare from "@/pages/RunVideoShare";
 import ObserveLive from "@/pages/ObserveLive";
 import JoinTeam from "@/pages/JoinTeam";
+import ImportStrava from "@/pages/ImportStrava";
 import Coach from "@/pages/Coach";
 import CoachPlayer from "@/pages/CoachPlayer";
 import CoachRun from "@/pages/CoachRun";
@@ -118,6 +119,7 @@ function Router() {
       <Route path="/admin/push" component={AdminSendPush} />
       <Route path="/observe/:code" component={ObserveLive} />
       <Route path="/join/:code" component={JoinTeam} />
+      <Route path="/import/strava" component={ImportStrava} />
       <Route path="/teams" component={MyTeams} />
       <Route path="/coach" component={Coach} />
       <Route path="/coach/:teamId/players/:userId" component={CoachPlayer} />

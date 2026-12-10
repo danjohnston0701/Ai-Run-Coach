@@ -96,7 +96,7 @@ function sendAppRedirect(res: any, success: boolean, error?: string): void {
 // Runners import history from Apple Health / Health Connect instead (POST /api/runs/import-health).
 // Connect and import answer 410; the deauthorize webhook still revokes; disconnect still works.
 const STRAVA_RETIRED = { success: false, code: 'strava_retired',
-  error: 'Strava sync has been retired. Import your runs from Apple Health or Health Connect instead.' };
+  error: 'Strava sync has been retired. Import your runs from Apple Health or Health Connect, or your Strava history from your Strava archive at airuncoach.live/import/strava.' };
 
 router.post('/api/strava/auth/authorize', authMiddleware, (_req: AuthenticatedRequest, res: Response) => {
   res.status(410).json(STRAVA_RETIRED);
