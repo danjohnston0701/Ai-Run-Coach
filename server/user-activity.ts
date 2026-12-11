@@ -151,6 +151,7 @@ const RULES: Rule[] = [
 
   // Group runs
   { method: "POST", path: "/api/group-runs", action: "Created group run" },
+  { method: "POST", path: "/api/group-runs/now", action: "Created group run from run setup" },
   { method: "PUT", path: "/api/group-runs/:id", action: "Updated group run" },
   { method: "POST", path: "/api/group-runs/:id/invite", action: "Invited friends to group run" },
   {

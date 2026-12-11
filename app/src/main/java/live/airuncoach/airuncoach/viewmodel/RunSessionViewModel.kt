@@ -159,9 +159,14 @@ class RunSessionViewModel @Inject constructor(
     var groupRunId: String? = null
         private set
 
+    /** [groupRunId] as state, for the run screen's group line when the ID came from the setup screen. */
+    private val _groupRunIdState = MutableStateFlow<String?>(null)
+    val groupRunIdState: StateFlow<String?> = _groupRunIdState.asStateFlow()
+
     fun setGroupRunId(id: String) {
         val changed = groupRunId != id
         groupRunId = id
+        _groupRunIdState.value = id
         // Load the group once up front so the run screen's "GROUP RUN · N runners" line is
         // filled in on the prepare screen too — polling only starts once the run is running.
         if (changed) viewModelScope.launch { fetchGroupRunParticipants() }
@@ -1510,10 +1515,42 @@ class RunSessionViewModel @Inject constructor(
         return SelfConfiguredSessionPlan.build(type, structure, maxHr)
     }
 
+    /**
+     * The setup screen's Group Run switch: creates a real group run now, at prepare, so each friend
+     * gets the group-run invite (push, in-app notification, Group Runs entry) before the run starts.
+     * It used to only send a live-run push once the organiser's run had started, and nothing was
+     * saved (Daniel + Wayne, 2026-12-12). Returns null if it couldn't be created.
+     */
+    suspend fun createGroupRunFromSetup(participantIds: List<String>, distanceKm: Float?, isWalk: Boolean): String? {
+        if (participantIds.isEmpty()) return null
+        return try {
+            val res = apiService.createGroupRunNow(
+                live.airuncoach.airuncoach.network.model.GroupRunNowRequest(
+                    participantIds = participantIds,
+                    distanceKm = distanceKm,
+                    activityType = if (isWalk) "walk" else "run",
+                )
+            )
+            Log.d("RunSessionViewModel", "Group run ${res.id} ready (reused=${res.reused}, invited=${res.invited?.size ?: 0})")
+            live.airuncoach.airuncoach.util.SetupGroupRunHolder.set(res.id, participantIds)
+            setGroupRunId(res.id)
+            res.id
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("RunSessionViewModel", "Couldn't create group run: ${e.message}")
+            null
+        }
+    }
+
     fun setRunConfig(config: RunSetupConfig) {
         // Reset the cancelled flag when setting a new config - allows a new run attempt
         isSetupCancelled = false
         runConfig = config
+        // A group run created on the setup screen (another ViewModel instance) — link this run to it.
+        if (config.isGroupRun && groupRunId == null) {
+            live.airuncoach.airuncoach.util.SetupGroupRunHolder.idFor(config.groupRunParticipants)?.let { setGroupRunId(it) }
+        }
         // The setup screen's AI Coach switch decides this session. The run screen used the saved
         // dashboard preference instead (default on), so "off" on setup still got a briefing and
         // full coaching (Daniel 2026-12-01, route run).
@@ -1988,7 +2025,9 @@ class RunSessionViewModel @Inject constructor(
             
             // Send group run invites when the run actually starts (needs to be live)
             runConfig?.let { config ->
-                if (config.isGroupRun && config.groupRunParticipants.isNotEmpty()) {
+                // Only when no group run could be created at setup: the real group run already
+                // invited everyone, and this older live-run push would be a second, confusing one.
+                if (config.isGroupRun && config.groupRunParticipants.isNotEmpty() && groupRunId == null) {
                     sendGroupRunInvites(config.groupRunParticipants)
                 }
             }

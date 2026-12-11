@@ -13,6 +13,7 @@ import { db } from "./db";
 import { onWatchCompanionSeen, onRunSavedForWatchOnboarding } from "./watch-onboarding";
 import { onRunSaved, onRunDeleted } from "./user-stats-cache";
 import { claimCompanionSessionRun } from "./companion-run-claim";
+import { afterWatchRunSaved } from "./run-post-save";
 import { getRunForReader, getRunForOwner, ONBOARDING_TOUR_DEMO_RUN_ID } from "./run-access";
 import { getRunnerProfile, runnerProfileBlock, persistCoachingObservation, refreshRunnerProfile } from "./runner-profile-service";
 import { 
@@ -112,6 +113,7 @@ import { registerSessionCoachingRoutes } from "./routes-session-coaching";
 import { registerSingleSessionRoutes } from "./routes-single-sessions";
 import { registerDevUpdatesRoutes } from "./routes-dev-updates";
 import { registerAdminPushRoutes } from "./routes-admin-push";
+import { registerGroupRunNowRoutes, notifyGroupRunInvite } from "./routes-group-runs-now";
 import { registerTeamRoutes } from "./routes-teams";
 import { registerRunEndTrimRoutes } from "./routes-run-end-trim";
 import { registerLifecycleEmailRoutes } from "./routes-lifecycle-emails";
@@ -198,6 +200,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use("/api", guestTourRouter); // pre-login "Take a Tour" tracking — see routes-guest-tour.ts
   registerSessionCoachingRoutes(app);
   registerSingleSessionRoutes(app); // one-off AI-designed sessions — see routes-single-sessions.ts
+  registerGroupRunNowRoutes(app); // Setup-screen group run: real group run + invites at prepare — see routes-group-runs-now.ts
   registerAdminPushRoutes(app); // Admin "Send push" to one runner (/admin/push) — see routes-admin-push.ts
   registerDevUpdatesRoutes(app); // Development updates & asks (/admin/dev-updates) — see routes-dev-updates.ts
   registerTeamRoutes(app); // teams + coach console (/join/:code, /coach) — see teams.ts
@@ -3135,6 +3138,8 @@ function transformRunForAndroid(run: any) {
         }
 
         if (groupRunId) await linkRunToGroupRun(groupRunId, userId, garminDup.id);
+        // The watch-created row skipped createRun's derived fields and the route-memory update.
+        afterWatchRunSaved(garminDup.id);
 
         const [updated2] = await db.select().from(runs).where(eq(runs.id, garminDup.id)).limit(1);
         return res.status(200).json(transformRunForAndroid(updated2 ?? garminDup));
@@ -5940,17 +5945,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         });
         results.push(uid);
 
-        try {
-          const notificationService = await import("./notification-service");
-          await notificationService.sendFirebasePush(
-            uid,
-            `You're invited to a group run! 🏃`,
-            `${hostName} invited you to "${runName}" on ${plannedDate}`,
-            { type: "group_run_invite", groupRunId, runName }
-          );
-        } catch (pushErr: any) {
-          console.warn(`[GroupRunInvite] Push to ${uid} failed:`, pushErr.message);
-        }
+        // Push AND in-app notification (it used to be push only, so a missed banner left no trace).
+        await notifyGroupRunInvite(uid, groupRunId, hostName, `${hostName} invited you to "${runName}" on ${plannedDate}`, runName);
       }
 
       res.json({ invited: results, groupRunId });
@@ -8455,6 +8451,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
                 elevationProfile: detailedMetrics.elevationProfile,
               }).returning();
               void ensureRunWeather(newRun.id);
+              afterWatchRunSaved(newRun.id); // workout_type default + route memory
 
               runId = newRun.id;
               notificationType = 'new_activity';
@@ -12539,6 +12536,13 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const aiService = await import("./ai-service");
       const runnerProfile = await getCoachingProfile(req.body);
       await dropMismatchedRouteContext(req.body);
+      req.body.easyPaceNote = await (await import("./easy-pace-guard")).easyPaceGuardNote({
+        userId: coachingUserId,
+        workoutType: req.body.workoutType ?? req.body.workout_type,
+        activityType: req.body.activityType ?? req.body.activity_type,
+        pace: req.body.splitPace || req.body.currentPace,
+        ...(req.body.splitPace ? {} : { confirmPace: req.body.averagePace ?? null }),
+      });
       const message = await aiService.generatePaceUpdate({ ...req.body, runnerProfile });
       // Generation failed or came back empty (ai-service no longer returns canned fallback
       // lines — a recited "Keep it up!" is worse than a moment of silence). Return the same
@@ -12934,6 +12938,14 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // one trigger explicitly about form, and was the only one coaching without form data.
       await enrichReqBodyWithWatchDynamics(req.body);
 
+      req.body.easyPaceNote = await (await import("./easy-pace-guard")).easyPaceGuardNote({
+        userId: coachingUserId,
+        workoutType: req.body.workoutType ?? req.body.workout_type,
+        activityType: req.body.activityType ?? req.body.activity_type,
+        // Current pace, confirmed by the average so far being quicker than easy too.
+        pace: req.body.currentPace,
+        confirmPace: req.body.averagePace ?? null,
+      });
       const message = await aiService.generateEliteCoaching({ ...req.body, runnerProfile });
 
       // Skip TTS if AI returned empty (e.g. no terrain coaching for route-less runs)
@@ -14595,6 +14607,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
             console.log(`[Companion] Phone saved run ${sessionRunId} at the same moment — gave it the watch's data instead of keeping a second run`);
           } else {
             void ensureRunWeather(newRun.id); // companion runs carry no weather of their own
+            afterWatchRunSaved(newRun.id); // workout_type default + route memory
             console.log(`[Companion] Created run record ${newRunId} from standalone Garmin session ${sessionId} (${distanceKm.toFixed(2)}km)`);
           }
           } // end else (no phone run found)
@@ -14855,6 +14868,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
             watchAppVersion,
           }).returning();
           void ensureRunWeather(created.id); // no phone → no weather from a client
+          afterWatchRunSaved(created.id); // workout_type default + route memory
           existingRun = created;
           console.log(`[Offline Batch] Created new run record ${existingRun.id} for phone-less session ${sessionId} (${distKm.toFixed(2)}km)`);
         } catch (insertError: any) {

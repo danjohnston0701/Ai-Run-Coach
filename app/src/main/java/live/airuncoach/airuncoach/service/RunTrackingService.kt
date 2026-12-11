@@ -305,6 +305,13 @@ class RunTrackingService : Service(), SensorEventListener {
     // How many watch GPS updates have arrived in this session.  GPS lock isn't stable in
     // the first ~8 seconds so we show "–" until the signal settles.
     private var watchGpsUpdateCount: Int = 0
+    // Live pace on a watch-driven run, from the watch's OWN distance over its OWN timer (last
+    // ~30 s). The instant Doppler speed relayed over Bluetooth read 30–80 s/km slow for long
+    // stretches (Daniel, 2026-12-12: cues said 5:25, 5:54, 6:40 while he ran 4:52–5:18 by the
+    // watch's own distance), so the coach quoted paces he wasn't running. Both inputs are the
+    // watch's numbers; no phone GPS or phone clock is involved (garmin data = source of truth).
+    private val watchPaceWindow = ArrayDeque<Pair<Int, Float>>()  // (watch timer s, watch distance m)
+    private var watchWindowPaceAtMs: Long = 0L                     // when the window last set currentPace
     // Authoritative elapsed time (seconds) from the watch firmware (Activity.Info.timerTime).
     // Used as session duration when wasRunStartedByWatch so the phone clock divergence is eliminated.
     private var watchElapsedSeconds: Int = 0
@@ -2296,6 +2303,7 @@ class RunTrackingService : Service(), SensorEventListener {
         watchElapsedAnchorPhoneActiveMs = -1L
         watchDistanceM = 0f          // Reset authoritative Garmin distance
         lastWatchDistanceAcceptedAtSec = -1  // Re-arm the distance-jump sanity check for new run
+        watchPaceWindow.clear(); watchWindowPaceAtMs = 0L
         totalElevationGain = 0.0
         hasGpsElevation = false
         currentSmoothedGrade = 0.0
@@ -3401,7 +3409,9 @@ class RunTrackingService : Service(), SensorEventListener {
             // several seconds to wash out, which is imperceptible during a real run.
             smoothedWatchSpeedMs = 0.7f * smoothedWatchSpeedMs + 0.3f * speedMs
 
-            currentPace = when {
+            // The watch-distance window (updateWatchWindowPace) owns the pace once it's running;
+            // the speed reading only fills in before it has 15 s of data or if it goes quiet.
+            if (System.currentTimeMillis() - watchWindowPaceAtMs > 10_000L) currentPace = when {
                 watchGpsUpdateCount < 8 -> {
                     // GPS warming up — don't display erratic pace yet
                     "–"
@@ -3420,6 +3430,32 @@ class RunTrackingService : Service(), SensorEventListener {
 
         Log.d("RunTrackingService", "Watch GPS injected: lat=$lat lng=$lng alt=$altM speed=$speedMs pace=$currentPace")
         onNewLocation(loc)
+    }
+
+    /**
+     * Live pace from the watch's cumulative distance over the last ~30 s of the watch's own timer.
+     * Needs ≥ 15 s and ≥ 30 m of progress; ≥ 20 s with under 10 m reads as stationary ("0:00").
+     * The timer stops while the watch is paused, so pauses never drag the figure.
+     */
+    private fun updateWatchWindowPace(watchSec: Int, distanceM: Float) {
+        if (watchSec <= 0) return
+        val last = watchPaceWindow.lastOrNull()
+        if (last != null && watchSec <= last.first) return  // same tick or out-of-order frame
+        watchPaceWindow.addLast(watchSec to distanceM)
+        while (watchPaceWindow.size > 2 && watchSec - watchPaceWindow.first().first > 45) watchPaceWindow.removeFirst()
+        // The oldest sample at least 30 s back (or the oldest we have).
+        val base = watchPaceWindow.lastOrNull { watchSec - it.first >= 30 } ?: watchPaceWindow.first()
+        val dt = watchSec - base.first
+        val dd = distanceM - base.second
+        if (dt < 15) return
+        val pace = when {
+            dt >= 20 && dd < 10f -> 0.0
+            dd >= 30f -> dt / dd.toDouble() * 1000.0
+            else -> return
+        }
+        currentPace = if (pace <= 0.0 || pace > 1200.0) "0:00"
+            else String.format("%d:%02d", (pace / 60).toInt(), (pace % 60).toInt())
+        watchWindowPaceAtMs = System.currentTimeMillis()
     }
 
     /**
@@ -3648,6 +3684,7 @@ class RunTrackingService : Service(), SensorEventListener {
                             this.watchDistanceM = watchDistanceM
                             totalDistance = watchDistanceM.toDouble()
                             lastWatchDistanceAcceptedAtSec = frame.elapsedSeconds
+                            updateWatchWindowPace(frame.elapsedSeconds, watchDistanceM)
                         } else {
                             Log.w(
                                 "RunTrackingService",
@@ -7102,7 +7139,10 @@ class RunTrackingService : Service(), SensorEventListener {
                         distance = totalDistance / 1000.0,
                         targetDistance = targetDistance?.let { it / 1000.0 },  // Convert metres to km
                         elapsedTime = getActiveRunDuration() / 1000,  // Convert ms to seconds
-                        currentPace = currentAvgPaceStr,
+                        // The live pace, not the average: the server works the average out from
+                        // distance and time. Sending the average here made the coach say "right
+                        // now you're at 5:49" while Wayne was running 4:24 (2026-12-12).
+                        currentPace = currentPace.takeIf { it != "0:00" && it != "–" && it.isNotBlank() } ?: currentAvgPaceStr,
                         currentGrade = currentSmoothedGrade,  // Real-time grade, not whole-run average
                         totalElevationGain = totalElevationGain,
                         heartRate = currentHeartRate.takeIf { it > 0 },
@@ -11369,6 +11409,18 @@ class RunTrackingService : Service(), SensorEventListener {
     }
 
     private fun triggerElevationCoaching(eventType: String, gradePercent: Double, segmentDistanceMeters: Double) {
+        // Terrain cues never went through the shared gate, so they ignored the 15 s gap, the
+        // "something is playing" check and the 150 m slot kept free before each km split.
+        if (!canFireCoaching()) {
+            Log.d("ElevationCoaching", "Skipped $eventType: coaching slot not free")
+            return
+        }
+        recordCoachingFired()
+        // Stamped after recordCoachingFired(): if another cue is asked for while this
+        // one is being generated (a km split crossed meanwhile), this one is dropped instead of
+        // playing back to back with it (Daniel, 2026-12-12: a downhill cue, then km 2 four
+        // seconds later, both about the same descent).
+        val requestedAt = System.currentTimeMillis()
         serviceScope.launch {
             try {
                 // Build per-km split elevation summaries from route points
@@ -11433,6 +11485,10 @@ class RunTrackingService : Service(), SensorEventListener {
                     hasRouteElevationAhead = false  // Route elevation lookahead not yet implemented
                 )
                 val response = apiService.getElevationCoaching(request)
+                if (lastGlobalCoachingTime > requestedAt + 1_000L || CoachingAudioQueue.isBusy()) {
+                    Log.d("ElevationCoaching", "Dropped: another cue took the slot while this one was generated")
+                    return@launch
+                }
                 // Server returns skipped=true with no message when the shared cooldown rejects
                 // this call — don't log/play "Elevation: null" in that case.
                 if (!response.skipped && response.message.isNotBlank()) {

@@ -241,6 +241,10 @@ interface ApiService {
     @POST("/api/group-runs")
     suspend fun createGroupRun(@Body request: CreateGroupRunRequest): GroupRun
 
+    /** Group run from the run setup screen: created at prepare, friends invited straight away. */
+    @POST("/api/group-runs/now")
+    suspend fun createGroupRunNow(@Body request: live.airuncoach.airuncoach.network.model.GroupRunNowRequest): live.airuncoach.airuncoach.network.model.GroupRunNowResponse
+
     @PUT("/api/group-runs/{id}")
     suspend fun updateGroupRun(
         @Path("id") groupRunId: String,

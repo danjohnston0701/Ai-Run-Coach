@@ -173,6 +173,8 @@ fun RunSessionScreen(
     }
 
     // Pass group run ID to ViewModel if present
+    // Group run made on the setup screen (Group Run switch): the ID arrives with the config.
+    val groupRunIdFromSetup by viewModel.groupRunIdState.collectAsState()
     LaunchedEffect(groupRunId) {
         groupRunId?.let { viewModel.setGroupRunId(it) }
     }
@@ -488,7 +490,7 @@ fun RunSessionScreen(
             // ── Group Run indicator ──────────────────────────────────────────────
             // One line, like the LIVE observers panel below — the runner just needs to know
             // they're in a group run and with how many; the run screen itself is unchanged.
-            if (groupRunId != null) {
+            if (groupRunId != null || groupRunIdFromSetup != null) {
                 item {
                     val participants by viewModel.groupRunParticipants.collectAsState()
                     GroupRunStatusPanel(
