@@ -12,6 +12,7 @@
 using Toybox.Communications as Comm;
 using Toybox.System as Sys;
 using Toybox.WatchUi as Ui;
+using Toybox.Application as App;
 
 // ─────────────────────────────────────────────────────────────────────────────
 (:gui)
@@ -43,10 +44,13 @@ class PhoneLink {
     // Call this once from RunView.onShow() (and StartView.onShow()).
     function register(callback) {
         _onMessage = callback;
+        var app = App.getApp();
+        if (app != null && (app has :setPhoneHandler)) { app.setPhoneHandler(callback); }
         // Only register the BT listener once — calling it on every onShow() is
         // wasteful and on some firmware versions creates duplicate message deliveries.
         if (!_registered) {
-            if (!_videoNoPhone()) { Comm.registerForPhoneAppMessages(method(:_onRawMessage)); }
+            // 3.4.20: the app registers with Comm at launch (AiRunCoachApp.onStart) and holds
+            // anything that arrives before a view is ready; this just takes the messages over.
             _registered = true;
             Sys.println("PhoneLink registered");
         } else {

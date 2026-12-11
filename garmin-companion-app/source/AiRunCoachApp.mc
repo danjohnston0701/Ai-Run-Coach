@@ -5,54 +5,144 @@
 using Toybox.Application as App;
 using Toybox.WatchUi as Ui;
 using Toybox.System as Sys;
+using Toybox.Lang;
+using Toybox.Communications as Comm;
 
 // The app's own version, reported to the backend (pairing start, offline-batch upload) so we can
 // tell which watch build a user is on. Connect IQ has no runtime API for reading the manifest
 // version, so this MUST be kept in step with `version="..."` in manifest.xml on every bump —
 // a hardcoded copy in PairingCodeManager previously drifted a release behind.
-const APP_VERSION = "3.4.19";
+const APP_VERSION = "3.4.20";
 
-// Startup breadcrumbs (3.4.17). Every recorded IQ! crash ("Symbol Not Found / Failed invoking
-// <symbol>", empty stack) came on the FIRST launch of a new version, ~1-2 s in, and the next launch
-// was fine (Daniel, 31 Oct, 6 Nov, 21 Nov). While starting up, each stage is written to Storage
-// before it runs; RunView marks "ok" after 10 s. A launch that finds a stage other than "ok"
-// knows the previous one died there and reports it through the usual lastCrashInfo path (shown on
-// screen, sent to the phone in watchReady, logged to the server as "Watch app crash breadcrumb").
-function bootStage(stage) {
+// Crash diary (3.4.20). Every recorded IQ! crash ("Symbol Not Found / Failed invoking <symbol>",
+// empty stack) came on the FIRST launch of a new version and the next launch was fine (31 Oct,
+// 6 Nov, 21 Nov, 12 Dec). The 3.4.17 breadcrumbs only covered the first 10 s and never reported
+// one, so now:
+//  - every event goes to Sys.println ("DIAG +1.2s ..."), which a real watch writes to
+//    GARMIN/APPS/LOGS/<PRG name>.TXT if that file exists (create it once over USB);
+//  - the last DIAG_KEEP events of each launch are kept in Storage, and onStop() marks a clean
+//    exit. A launch that finds no clean exit from the previous one reports its last events as
+//    lastCrashInfo (shown on screen, sent to the phone in watchReady, logged on the server as
+//    "Watch app crash breadcrumb"), however long that launch ran.
+const DIAG_KEEP = 14;
+const DIAG_MAX_WRITES = 80;   // Storage writes per launch; println is never capped
+var gDiagLog = [];
+var gDiagWrites = 0;
+var gLaunchMs = 0;
+
+function diag(event) {
     try {
-        var prev = App.Storage.getValue("bootStage");
-        if (stage.equals("app.init") && prev != null && !prev.equals("ok")
-                && App.Storage.getValue("lastCrashInfo") == null) {
-            App.Storage.setValue("lastCrashInfo", "Startup stopped after " + prev);
-        }
-        App.Storage.setValue("bootStage", stage.equals("ok") ? "ok" : APP_VERSION + " " + stage);
+        var line = "+" + ((Sys.getTimer() - gLaunchMs) / 1000.0).format("%.1f") + "s " + event;
+        Sys.println("DIAG " + line);
+        if (gDiagWrites >= DIAG_MAX_WRITES) { return; }
+        gDiagWrites += 1;
+        gDiagLog.add(line);
+        if (gDiagLog.size() > DIAG_KEEP) { gDiagLog = gDiagLog.slice(gDiagLog.size() - DIAG_KEEP, null); }
+        App.Storage.setValue("diagLog", gDiagLog);
     } catch (e) {
         // Diagnostics must never be the thing that crashes the app.
     }
 }
 
+// Called first thing in the app's initialize(): report the previous launch if it never reached
+// onStop(), then start this launch's diary.
+function diagLaunch() {
+    try {
+        gLaunchMs = Sys.getTimer();
+        var prev = App.Storage.getValue("diagLog");
+        var clean = App.Storage.getValue("diagCleanExit");
+        if (prev != null && (prev instanceof Lang.Array) && prev.size() > 0 && clean != true
+                && App.Storage.getValue("lastCrashInfo") == null) {
+            var from = prev.size() > 8 ? prev.size() - 8 : 0;
+            var txt = "No clean exit. Last: ";
+            for (var i = from; i < prev.size(); i++) {
+                txt += prev[i];
+                if (i < prev.size() - 1) { txt += " | "; }
+            }
+            if (txt.length() > 400) { txt = txt.substring(txt.length() - 400, txt.length()); }
+            App.Storage.setValue("lastCrashInfo", txt);
+            Sys.println("DIAG previous launch: " + txt);
+        }
+        App.Storage.setValue("diagCleanExit", false);
+        gDiagLog = [];
+        gDiagWrites = 0;
+    } catch (e) {
+    }
+}
+
+// Kept for the existing call sites: a startup stage is just a diary entry now.
+function bootStage(stage) {
+    diag(stage);
+}
+
+// The video recording build has no phone (see PhoneLink._videoNoPhone).
+(:video)   function phoneLinkDisabled() { return true; }
+(:novideo) function phoneLinkDisabled() { return false; }
+
 class AiRunCoachApp extends App.AppBase {
 
     private var _runView = null;
+    // Phone messages: registered here, at the very start of the launch (as Garmin's own
+    // Communications sample does), not when RunView appears. Messages the phone sent while the
+    // app was closed (prepared run, open prompt re-sends) are delivered as soon as anything
+    // registers; until RunView takes over they're held here (latest PHONE_QUEUE_MAX).
+    private var _phoneHandler = null;
+    private var _phoneQueue = [];
+    private const PHONE_QUEUE_MAX = 6;
 
     function initialize() {
         AppBase.initialize();
-        bootStage("app.init");
+        diagLaunch();
+        diag("init v" + APP_VERSION);
     }
 
     function onStart(state) {
-        Sys.println("AI Run Coach started");
+        diag("onStart");
+        if (!phoneLinkDisabled()) {
+            try {
+                Comm.registerForPhoneAppMessages(method(:onPhoneRaw));
+                diag("phone registered");
+            } catch (e) {
+                diag("phone register failed: " + e.getErrorMessage());
+            }
+        }
     }
 
     function onStop(state) {
-        Sys.println("AI Run Coach stopped");
+        diag("onStop");
+        try { App.Storage.setValue("diagCleanExit", true); } catch (e) { }
+    }
+
+    function onPhoneRaw(msg as Comm.PhoneAppMessage) as Void {
+        if (msg == null || msg.data == null) { return; }
+        var data = msg.data;
+        if (_phoneHandler != null) {
+            _phoneHandler.invoke(data);
+            return;
+        }
+        var t = (data instanceof Lang.Dictionary) ? data.get("type") : null;
+        diag("held " + ((t != null) ? t.toString() : "?"));
+        _phoneQueue.add(data);
+        if (_phoneQueue.size() > PHONE_QUEUE_MAX) { _phoneQueue = _phoneQueue.slice(1, null); }
+    }
+
+    // PhoneLink.register(): RunView (or StartView) takes the phone messages, held ones first.
+    function setPhoneHandler(handler) {
+        _phoneHandler = handler;
+        var held = _phoneQueue;
+        _phoneQueue = [];
+        if (held.size() > 0) { diag("delivering " + held.size() + " held"); }
+        for (var i = 0; i < held.size(); i++) {
+            if (_phoneHandler != null) { _phoneHandler.invoke(held[i]); }
+        }
     }
 
     // Return RunView as the initial view (no StartView).
     // RunView displays overlay messaging to guide the user through auth & run flow.
     function getInitialView() {
-        bootStage("view");
+        diag("view");
         _runView  = new RunView();
+        diag("view built");
         var delegate = new RunDelegate();
         delegate.setView(_runView);
         return [_runView, delegate];
@@ -60,6 +150,7 @@ class AiRunCoachApp extends App.AppBase {
 
     // Handle settings changes (e.g. from Garmin Connect app)
     function onSettingsChanged() {
+        diag("settings changed");
         Ui.requestUpdate();
     }
 

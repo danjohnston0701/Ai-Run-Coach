@@ -20,6 +20,7 @@ using Toybox.System as Sys;
 using Toybox.Timer as Timer;
 using Toybox.ActivityRecording as Record;
 using Toybox.Activity;
+using Toybox.Lang;
 using Toybox.Application as App;
 using Toybox.Communications as Comm;
 using Toybox.Time;
@@ -339,6 +340,7 @@ class RunView extends Ui.View {
     private function _recordBreadcrumb(msg) {
         if (msg.length() > 120) { msg = msg.substring(0, 120); }
         Sys.println("CRASH-GUARD " + msg);
+        diag("caught " + msg);
         App.Storage.setValue("lastCrashInfo", msg);
     }
 
@@ -797,6 +799,7 @@ class RunView extends Ui.View {
     }
 
     private function _finishRunInner() {
+        diag("finishRunInner");
         _isFinishing      = true;   // Block stale runUpdates from phone during shutdown
         _isRunning        = false;
         _isPaused         = false;
@@ -1018,10 +1021,8 @@ class RunView extends Ui.View {
     // IQ crash with zero trace on real hardware. Wrap it and persist a breadcrumb via
     // _recordCrash() so the next app open can show what happened (see onShow()).
     function onPhoneMessage(data) {
-        if (_booting) {
-            var bt = (data != null) ? data.get("type") : null;
-            bootStage("msg " + ((bt != null) ? bt.toString() : "?"));
-        }
+        var bt = (data != null && (data instanceof Lang.Dictionary)) ? data.get("type") : null;
+        diag("rx " + ((bt != null) ? bt.toString() : "?"));
         try {
             _onPhoneMessageInner(data);
         } catch (e) {
@@ -1390,7 +1391,7 @@ class RunView extends Ui.View {
         Sys.println("Auth received (source=" + source + ") — overlayState=" + _overlayState);
         // Tell the phone which watch app version is installed so the
         // "Watch App Update" notification screen can show the diff.
-        _phoneLink.sendHello("3.4.14"); // keep in sync with manifest.xml's iq:application version
+        _phoneLink.sendHello(APP_VERSION); // was a hardcoded "3.4.14", so the phone never saw an update
         // If GPS was already locked before auth arrived, notify phone now
         if (_gpsReady && !_isRunning && !_sessionReadySent) {
             _phoneLink.sendCommand("sessionReady");
@@ -2804,6 +2805,7 @@ class RunView extends Ui.View {
     }
 
     private function _startSession() {
+        diag("startSession");
         Sys.println(">>> _startSession() — isRunning=" + _isRunning + " existingSession=" + (_session != null)
             + " storedType=" + App.Storage.getValue("sessionType"));
         // Defensive: ensure no stale session is left open before creating a new one.
@@ -2847,6 +2849,7 @@ class RunView extends Ui.View {
     }
 
     private function _stopSession() {
+        diag("stopSession");
         if (_session != null) {
             try {
                 if (_session.isRecording()) { _session.stop(); }
