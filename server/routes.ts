@@ -116,6 +116,7 @@ import { registerAdminPushRoutes } from "./routes-admin-push";
 import { registerGroupRunNowRoutes, notifyGroupRunInvite } from "./routes-group-runs-now";
 import { registerTeamRoutes } from "./routes-teams";
 import { registerRunEndTrimRoutes } from "./routes-run-end-trim";
+import { registerRunCompareRoutes } from "./routes-run-compare";
 import { registerLifecycleEmailRoutes } from "./routes-lifecycle-emails";
 import { registerHowToVideoRoutes } from "./routes-how-to-videos";
 import { registerUserActivityRoutes, logUserActivity, clientPlatform } from "./user-activity";
@@ -205,6 +206,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerDevUpdatesRoutes(app); // Development updates & asks (/admin/dev-updates) — see routes-dev-updates.ts
   registerTeamRoutes(app); // teams + coach console (/join/:code, /coach) — see teams.ts
   registerRunEndTrimRoutes(app, transformRunForAndroid); // "forgot to stop" Run Summary trim
+  registerRunCompareRoutes(app); // compare 2–3 runs: overlays + AI "why"
   registerLifecycleEmailRoutes(app); // welcome / trial reminder emails: unsubscribe + admin preview
   registerHowToVideoRoutes(app); // Connected Devices "watch the demo" videos
   registerUserActivityRoutes(app); // POST /api/user-activity — app-side actions for the user_activity log

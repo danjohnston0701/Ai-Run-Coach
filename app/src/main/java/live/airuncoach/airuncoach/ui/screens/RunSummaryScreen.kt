@@ -219,6 +219,7 @@ fun RunSummaryScreenFlagship(
     // Delete confirmation dialog state
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
+    val isDeleting by viewModel.isDeleting.collectAsState()
 
     // Goal celebration dialog state
     var showGoalCelebration by remember { mutableStateOf(false) }
@@ -567,6 +568,29 @@ fun RunSummaryScreenFlagship(
                     Text("Cancel", color = Colors.textSecondary)
                 }
             }
+        )
+    }
+
+    // Deleting takes a few seconds on the server. Without visible progress runners backed
+    // out mid-delete, and the success callback then popped the screen underneath too.
+    if (isDeleting) {
+        androidx.activity.compose.BackHandler(enabled = true) { /* wait for the delete */ }
+        AlertDialog(
+            onDismissRequest = { },
+            containerColor = Colors.backgroundSecondary,
+            title = { Text("Deleting run…", color = Colors.textPrimary, style = AppTextStyles.h3) },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = Colors.primary,
+                        strokeWidth = 2.5.dp
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Text("This can take a few seconds.", color = Colors.textSecondary, style = AppTextStyles.body)
+                }
+            },
+            confirmButton = { }
         )
     }
 

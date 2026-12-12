@@ -331,8 +331,11 @@ fun MainScreen(
                             // IllegalStateException("no event down from INITIALIZED") (confirmed
                             // via Crashlytics, Oppo CPH2695). Only navigate once the current
                             // entry has actually settled into RESUMED.
-                            val canNavigate = navController.currentBackStackEntry
-                                ?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
+                            // An empty back stack (no current entry) must still be escapable,
+                            // or the runner is stuck on a blank screen until they kill the app.
+                            val current = navController.currentBackStackEntry
+                            val canNavigate = current == null ||
+                                current.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
                             if (canNavigate) {
                                 navController.navigate(screen.route) {
                                     // Pop everything up to and including home to clear the back stack
@@ -440,6 +443,9 @@ fun MainScreen(
                 PreviousRunsScreen(
                     onNavigateToRunSummary = {
                         navController.navigate("run_summary/$it")
+                    },
+                    onCompareRuns = { ids ->
+                        navController.navigate("run_compare/${ids.joinToString(",")}")
                     },
                     isActiveDestination = currentBackStack?.destination?.route == Screen.History.route
                 )
@@ -922,7 +928,17 @@ fun MainScreen(
                 val runId = backStackEntry.arguments?.getString("runId")
                 RunSummaryScreenFlagship(
                     runId = runId ?: "",
-                    onNavigateBack = { navController.popBackStack() },
+                    // Only pop if this summary is still the top screen. The delete's success
+                    // callback arrives seconds later; if the runner had already backed out,
+                    // a plain popBackStack() removed History as well, leaving an empty NavHost
+                    // (blank screen, bottom bar dead because no entry is RESUMED).
+                    onNavigateBack = {
+                        if (navController.currentBackStackEntry?.id == backStackEntry.id) {
+                            if (!navController.popBackStack()) {
+                                navController.navigate(Screen.Home.route)
+                            }
+                        }
+                    },
                     onNavigateToLogin = {
                         navController.navigate("login") {
                             popUpTo("login") { inclusive = true }
@@ -937,6 +953,15 @@ fun MainScreen(
                     onNavigateToSubscription = {
                         navController.navigate("subscription")
                     },
+                )
+            }
+            // Compare 2–3 runs (comma-separated IDs)
+            composable("run_compare/{runIds}") { backStackEntry ->
+                RunCompareScreen(
+                    onNavigateBack = {
+                        if (navController.currentBackStackEntry?.id == backStackEntry.id) navController.popBackStack()
+                    },
+                    onOpenRun = { id -> navController.navigate("run_summary/$id") }
                 )
             }
             composable("run_video/{runId}") { backStackEntry ->

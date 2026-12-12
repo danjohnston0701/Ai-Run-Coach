@@ -27,8 +27,8 @@ android {
         applicationId = "live.airuncoach.airuncoach"
         minSdk = 26
         targetSdk = 36          // Google Play requires 36+ as of Aug 2026
-        versionCode = 141         // ← Increment by 1 for every Play Store upload
-        versionName = "2.0.99"   // ← Human-readable version shown in Play Store
+        versionCode = 142         // ← Increment by 1 for every Play Store upload
+        versionName = "2.1.0"   // ← Human-readable version shown in Play Store
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

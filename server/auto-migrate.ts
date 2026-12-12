@@ -132,6 +132,20 @@ export async function runAutoMigrations(): Promise<void> {
       name: "idx_user_activity_errors",
       sql: "CREATE INDEX IF NOT EXISTS idx_user_activity_errors ON user_activity(created_at DESC) WHERE outcome = 'error'",
     },
+    // ── run_comparisons — cached AI "why" for a set of 2–3 runs (server/routes-run-compare.ts) ──
+    {
+      name: "run_comparisons.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS run_comparisons (
+          user_id    VARCHAR NOT NULL,
+          run_key    TEXT NOT NULL,
+          version    INTEGER NOT NULL,
+          analysis   JSONB NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (user_id, run_key, version)
+        )
+      `,
+    },
     // ── lifecycle_emails — one row per lifecycle email sent (server/lifecycle-emails.ts) ──
     {
       name: "lifecycle_emails.create_table",

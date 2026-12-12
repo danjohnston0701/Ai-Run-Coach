@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +52,7 @@ import kotlin.math.min
 fun PreviousRunsScreen(
     onNavigateToRunSummary: (String) -> Unit,
     onNavigateBack: () -> Unit = {},
+    onCompareRuns: (List<String>) -> Unit = {},
     isActiveDestination: Boolean = true,  // true when this route is the current nav destination
     viewModel: PreviousRunsViewModel = hiltViewModel()
 ) {
@@ -64,6 +66,13 @@ fun PreviousRunsScreen(
     val showGarminSyncedActivities by viewModel.showGarminSyncedActivities.collectAsState()
     
     var isWeatherImpactExpanded by remember { mutableStateOf(false) }
+    // Compare mode: tap runs to pick 2–3, then open RunCompareScreen.
+    var compareMode by rememberSaveable { mutableStateOf(false) }
+    var compareSelection by rememberSaveable { mutableStateOf(listOf<String>()) }
+    androidx.activity.compose.BackHandler(enabled = compareMode) {
+        compareMode = false
+        compareSelection = emptyList()
+    }
 
     // Reload the runs list whenever this screen becomes the active destination.
     // This fires every time isActiveDestination becomes true (i.e. when we pop back from 
@@ -106,10 +115,30 @@ fun PreviousRunsScreen(
                     color = Colors.primary
                 )
                 Text(
-                    text = "Review your performance",
+                    text = if (compareMode) "Pick 2 or 3 runs to compare" else "Review your performance",
                     style = AppTextStyles.body,
                     color = Colors.textSecondary
                 )
+            }
+            if (runs.size >= 2 || compareMode) {
+                OutlinedButton(
+                    onClick = {
+                        compareMode = !compareMode
+                        compareSelection = emptyList()
+                    },
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (compareMode) Colors.textMuted else Colors.primary),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    if (!compareMode) {
+                        Icon(Icons.Default.CompareArrows, contentDescription = null, tint = Colors.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        if (compareMode) "Cancel" else "Compare",
+                        color = if (compareMode) Colors.textSecondary else Colors.primary,
+                        style = AppTextStyles.small.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
             }
             /*
             // Refresh button
@@ -148,7 +177,7 @@ fun PreviousRunsScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.md)
             ) {
                 // Time Filter Dropdown — always visible
@@ -223,14 +252,72 @@ fun PreviousRunsScreen(
                 } else {
                     // Run List
                     items(runs) { run ->
-                        RunListItem(
-                            run = run,
-                            isPersonalBest = run.id in personalBestRunIds,
-                            onClick = { onNavigateToRunSummary(run.id) },
-                            showGarminSyncedActivities = showGarminSyncedActivities
-                        )
+                        val pick = compareSelection.indexOf(run.id)
+                        Box(
+                            modifier = if (compareMode && pick >= 0)
+                                Modifier.border(2.dp, Colors.primary, RoundedCornerShape(BorderRadius.md))
+                            else Modifier
+                        ) {
+                            RunListItem(
+                                run = run,
+                                isPersonalBest = run.id in personalBestRunIds,
+                                onClick = {
+                                    if (compareMode) {
+                                        compareSelection = when {
+                                            run.id in compareSelection -> compareSelection - run.id
+                                            compareSelection.size < 3 -> compareSelection + run.id
+                                            else -> compareSelection
+                                        }
+                                    } else {
+                                        onNavigateToRunSummary(run.id)
+                                    }
+                                },
+                                showGarminSyncedActivities = showGarminSyncedActivities
+                            )
+                            if (compareMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
+                                        .size(26.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .background(if (pick >= 0) Colors.primary else Colors.backgroundSecondary)
+                                        .border(2.dp, if (pick >= 0) Colors.primary else Colors.textMuted, androidx.compose.foundation.shape.CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (pick >= 0) Text("${pick + 1}", color = Colors.buttonText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
                         Spacer(modifier = Modifier.height(Spacing.md))
                     }
+                }
+            }
+        }
+
+        if (compareMode) {
+            Surface(color = Colors.backgroundDefault, tonalElevation = 4.dp) {
+                Button(
+                    onClick = { onCompareRuns(compareSelection) },
+                    enabled = compareSelection.size >= 2,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Colors.primary,
+                        disabledContainerColor = Colors.backgroundTertiary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.lg, vertical = Spacing.sm)
+                        .height(52.dp)
+                ) {
+                    Text(
+                        when (compareSelection.size) {
+                            0 -> "Select 2 or 3 runs"
+                            1 -> "Select 1 more run"
+                            else -> "Compare ${compareSelection.size} runs"
+                        },
+                        color = if (compareSelection.size >= 2) Colors.buttonText else Colors.textMuted,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

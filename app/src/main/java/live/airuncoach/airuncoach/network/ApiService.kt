@@ -373,6 +373,14 @@ interface ApiService {
     @DELETE("/api/runs/{runId}")
     suspend fun deleteRun(@Path("runId") runId: String)
 
+    /** Compare 2–3 runs: overlays, splits, factors (+ cached AI analysis if any). */
+    @POST("/api/run-compare")
+    suspend fun compareRuns(@Body request: live.airuncoach.airuncoach.network.model.RunCompareRequest): live.airuncoach.airuncoach.network.model.RunCompareResponse
+
+    /** The AI "why" for a comparison. A new one spends a post-run-analysis allowance. */
+    @POST("/api/run-compare/analysis")
+    suspend fun compareRunsAnalysis(@Body request: live.airuncoach.airuncoach.network.model.RunCompareRequest): live.airuncoach.airuncoach.network.model.RunCompareAnalysisResponse
+
     @PATCH("/api/runs/{id}/rename")
     suspend fun renameRun(
         @Path("id") runId: String,
