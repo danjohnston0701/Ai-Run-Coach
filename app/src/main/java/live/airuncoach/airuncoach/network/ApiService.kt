@@ -787,7 +787,8 @@ interface ApiService {
     
     @GET("/api/my-data/statistics")
     suspend fun getMyDataStatistics(
-        @Query("days") days: Int = 30
+        @Query("days") days: Int = 30,
+        @Query("excludeStrava") excludeStrava: Boolean? = null
     ): Response<MyDataResponse>
     
     @GET("/api/my-data/trends")

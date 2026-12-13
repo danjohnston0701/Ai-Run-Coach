@@ -61,8 +61,10 @@ router.get('/statistics', authMiddleware, async (req: AuthenticatedRequest, res:
 
     const days = parseInt(req.query.days as string) || 30;
     const excludeCoachingPlan = req.query.excludeCoachingPlan === 'true';
+    // Dashboard weekly training load card (both apps): only sessions recorded with the app or a watch.
+    const excludeStrava = req.query.excludeStrava === 'true';
 
-    const stats = await myDataService.getPeriodStatistics(userId, days, excludeCoachingPlan);
+    const stats = await myDataService.getPeriodStatistics(userId, days, excludeCoachingPlan, excludeStrava);
 
     res.json({
       success: true,

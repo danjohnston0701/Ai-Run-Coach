@@ -261,7 +261,10 @@ function buildPersonalBestsFromCache(cached: typeof userStats.$inferSelect) {
  * ⚡ Returns 1 row from the DB regardless of how many runs exist in the period.
  * Previous implementation fetched all matching rows and computed in JavaScript.
  */
-export async function getPeriodStatistics(userId: string, days: number, excludeCoachingPlan: boolean = false) {
+/** Runs that came from Strava: the old API import, or the archive import. */
+const NOT_STRAVA_SQL = sql`(COALESCE(${runs.externalSource}, '') NOT IN ('strava', 'strava_archive') AND COALESCE(${runs.recordingSource}, '') <> 'strava_import')`;
+
+export async function getPeriodStatistics(userId: string, days: number, excludeCoachingPlan: boolean = false, excludeStrava: boolean = false) {
   const startDate = new Date();
   startDate.setDate(startDate.getDate() - days);
 
@@ -284,6 +287,7 @@ export async function getPeriodStatistics(userId: string, days: number, excludeC
       and(eq(runs.userId, userId), MEANINGFUL_RUN_SQL),
       gte(runs.completedAt, startDate),
       ...(excludeCoachingPlan ? [isNull(runs.linkedPlanId), isNull(runs.linkedWorkoutId)] : []),
+      ...(excludeStrava ? [NOT_STRAVA_SQL] : []),
     ));
 
     const totalRuns = Number(stats.totalRuns ?? 0);
