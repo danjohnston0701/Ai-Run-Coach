@@ -11,7 +11,6 @@ import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -27,7 +26,7 @@ import javax.inject.Singleton
  * One-off run history import from Health Connect (replaces the Strava import, 2026-12-10).
  * Reads running and walking sessions from the last [IMPORT_DAYS] days written by OTHER apps
  * (Samsung Health, Garmin Connect, Strava, Nike Run Club, …), with each session's distance,
- * heart rate, calories, climb and steps aggregated from that same app's records. iOS's
+ * heart rate, climb and steps aggregated from that same app's records. iOS's
  * `HealthRunImporter.swift` is the Apple Health counterpart; the server is POST /api/runs/import-health.
  *
  * Routes: Health Connect 1.1 has no blanket permission to read other apps' routes (each one needs
@@ -63,7 +62,6 @@ class HealthRunImporter @Inject constructor(@ApplicationContext private val cont
         HealthPermission.getReadPermission(ExerciseSessionRecord::class),
         HealthPermission.getReadPermission(DistanceRecord::class),
         HealthPermission.getReadPermission(HeartRateRecord::class),
-        HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
         HealthPermission.getReadPermission(ElevationGainedRecord::class),
         HealthPermission.getReadPermission(StepsRecord::class),
     )
@@ -118,7 +116,6 @@ class HealthRunImporter @Inject constructor(@ApplicationContext private val cont
                     DistanceRecord.DISTANCE_TOTAL,
                     HeartRateRecord.BPM_AVG,
                     HeartRateRecord.BPM_MAX,
-                    TotalCaloriesBurnedRecord.ENERGY_TOTAL,
                     ElevationGainedRecord.ELEVATION_GAINED_TOTAL,
                     StepsRecord.COUNT_TOTAL,
                     ExerciseSessionRecord.EXERCISE_DURATION_TOTAL,
@@ -145,7 +142,9 @@ class HealthRunImporter @Inject constructor(@ApplicationContext private val cont
                 distanceMeters = distance,
                 avgHeartRate = agg[HeartRateRecord.BPM_AVG]?.toInt(),
                 maxHeartRate = agg[HeartRateRecord.BPM_MAX]?.toInt(),
-                calories = agg[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories?.toInt(),
+                // No calories read: Play allows only data types a feature visibly uses (rejected 2026-12-14).
+                // The server derives calories for runs that arrive without them (storage.createRun).
+                calories = null,
                 elevationGainMeters = agg[ElevationGainedRecord.ELEVATION_GAINED_TOTAL]?.inMeters,
                 cadence = if (steps != null && minutes > 1) (steps / minutes).toInt().takeIf { it in 60..250 } else null,
                 sourceApp = origin.packageName,
