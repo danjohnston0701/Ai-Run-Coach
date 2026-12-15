@@ -304,6 +304,29 @@ class DashboardViewModel @Inject constructor(
         _targetSeconds.value = sharedPrefs.getString("target_seconds", "00") ?: "00"
     }
     
+    /** Last 7 days' km and run count for the weekly training load card (no Strava imports). Mirrors iOS fetchWeeklyStats. */
+    data class WeeklyLoad(val totalKm: Double, val runs: Int)
+
+    private val _weeklyLoad = MutableStateFlow<WeeklyLoad?>(null)
+    val weeklyLoad: StateFlow<WeeklyLoad?> = _weeklyLoad.asStateFlow()
+
+    fun refreshWeeklyLoad() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val response = apiService.getMyDataStatistics(days = 7, excludeStrava = true)
+                if (response.isSuccessful) {
+                    val data = response.body()?.data ?: emptyMap()
+                    _weeklyLoad.value = WeeklyLoad(
+                        totalKm = (data["totalDistance"] as? Number)?.toDouble() ?: 0.0,
+                        runs = (data["totalRuns"] as? Number)?.toInt() ?: 0
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w("DashboardViewModel", "Weekly load fetch failed: ${e.message}")
+            }
+        }
+    }
+
     private fun loadTrainingLoad() {
         val userId = sessionManager.getUserId() ?: return
         viewModelScope.launch(Dispatchers.IO) {

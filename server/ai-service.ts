@@ -535,13 +535,26 @@ export function describeGrade(gradePercent?: number | null, style: 'sentence' | 
   let phrase: string;
   if (g >= 10) phrase = up ? `a steep ${n}% climb` : `a steep ${n}% descent`;
   else if (g >= 6) phrase = up ? `a ${n}% climb` : `a ${n}% descent`;
+  // "Gentle" only for the lower half of 3–6%: a 5.9% rise called gentle sounded wrong (Wayne, 2026-12-12).
+  else if (g >= 4.5) phrase = up ? `a ${n}% incline` : `a ${n}% decline`;
   else phrase = up ? `a gentle ${n}% incline` : `a gentle ${n}% decline`;
   if (style === 'label') return phrase;
   return `Currently on ${phrase}. Describe it exactly like that — ${g >= 10 ? 'this one genuinely is steep' : 'do NOT call it steep, a hill, or a big climb; state the number plainly'}. `;
 }
 
 /** Hard rule appended wherever terrain may be discussed. */
-export const GRADE_VOCAB_RULE = `TERRAIN VOCABULARY: "steep" is reserved for a sustained grade of 10% or more. Below that, say the number ("a 7% climb", "a gentle 4% incline") without steep/big/serious/tough. Grades under 3% are not worth mentioning as terrain.`;
+export const GRADE_VOCAB_RULE = `TERRAIN VOCABULARY: "steep" is reserved for a sustained grade of 10% or more. Below that, say the number ("a 7% climb", "a 5% incline", "a gentle 4% incline") without steep/big/serious/tough; "gentle" only below 4.5%. Grades under 3% are not worth mentioning as terrain.`;
+
+/**
+ * Prompt line for a runner with no heart rate right now (no monitor, or the watch's sensor gave
+ * nothing). Without it the model filled the gap: Wayne, phone only, 2026-12-12 — "your heart rate
+ * is holding steady" on a climb. Empty when there is a reading.
+ */
+export function noHeartRateLine(heartRate?: number | null, prefix = '- '): string {
+  return heartRate && heartRate > 0
+    ? ''
+    : `${prefix}Heart rate: NOT AVAILABLE — there is no heart-rate data. Never mention heart rate, bpm or zones, and never say it is steady, high or low.`;
+}
 
 /**
  * Course elevation described as the altitude RANGE (highest − lowest point), which is the
@@ -1095,6 +1108,7 @@ export async function generatePaceUpdate(params: {
   const hrTrend = params.hrTrend;
   // Build HR context for split coaching — only when athlete has an HR monitor
   let hrContext = '';
+  if (!(heartRate && heartRate > 0)) hrContext = `\n${noHeartRateLine(heartRate)}`;
   if (heartRate && heartRate > 0) {
     hrContext = `\n- Heart rate: ${heartRate} bpm`;
     if (heartRateZoneTarget?.max) {
@@ -1280,6 +1294,12 @@ CRITICAL: No GPS elevation data available for this ${isWalkSession ? 'walk' : 'r
         } else {
           splitTargetVerdict = `⚠️ AHEAD OF TARGET: This split was ${Math.abs(diffSec)}s/km FASTER than target (${spokenTargetPace}). You may note once that they are ahead of target and check it feels sustainable — a pacing observation, not a warning about burning out or saving energy.`;
         }
+      } else if (diffSec > 5) {
+        // 6–20 s/km slow used to fall in "ON TARGET — nailing the pacing" (Daniel, 2026-12-12:
+        // a 4:58 split against 4:48 was "right on target"). Say the real gap; a small, calm nudge.
+        splitTargetVerdict = `SLIGHTLY BEHIND TARGET: This split was ${diffSec}s/km slower than the target of ${spokenTargetPace}. Say that plainly (do NOT call it on target or right on pace); a small lift would bring them back to target, if it feels manageable.`;
+      } else if (diffSec < -5) {
+        splitTargetVerdict = `SLIGHTLY AHEAD OF TARGET: This split was ${Math.abs(diffSec)}s/km quicker than the target of ${spokenTargetPace}. That's fine — note they're a touch ahead; no warning, no "slow down".`;
       } else {
         splitTargetVerdict = `✅ ON TARGET: Split pace is within ${Math.abs(diffSec)}s/km of target (${spokenTargetPace}). Reinforce they're nailing the pacing.`;
       }
@@ -1363,7 +1383,7 @@ CRITICAL: No GPS elevation data available for this ${isWalkSession ? 'walk' : 'r
     model: "gpt-4o-mini",
     messages: [
       { role: "system", content: system },
-      { role: "user", content: walkingRule ? `${user}\n\n${walkingRule}` : user }
+      { role: "user", content: (walkingRule ? `${user}\n\n${walkingRule}` : user) + ((params as any).easyPaceNote || '') }
     ],
     max_tokens: 110,
     temperature: 0.75,
@@ -1587,6 +1607,8 @@ export async function generatePhaseCoaching(params: {
   if (heartRate && heartRate > 0) {
     const hrZone = getHeartRateZone(heartRate, runnerAge);
     hrInfo = `- Heart rate: ${heartRate} bpm (${hrZone} zone)`;
+  } else {
+    hrInfo = noHeartRateLine(heartRate);
   }
 
   // Build personalized cadence coaching using biomechanics model
@@ -2575,7 +2597,7 @@ export async function generateCadenceCoaching(params: {
 |- Current pace: ${formatPaceForTTS(currentPace)}
 |- Runner height: ${heightCmDisplay ?? 170}cm, age: ${userAge ?? 'unknown'}
 |- Biomechanics: ${strideZone === 'OVERSTRIDING' ? 'Overstriding detected' : strideZone === 'UNDERSTRIDING' ? 'Understriding detected' : 'Stride within normal range'}
-${heartRate ? `|- Heart rate: ${heartRate} bpm` : ''}
+${heartRate ? `|- Heart rate: ${heartRate} bpm` : noHeartRateLine(heartRate, '|- ')}
 
 Assess whether this runner's cadence is appropriate RIGHT NOW. Consider their biomechanics, pace, and HR. If cadence coaching is warranted, deliver it. If something else matters more, coach that instead. Full autonomy — you're the coach.`;
   
@@ -2789,6 +2811,7 @@ export async function getElevationCoaching(params: {
   if (params.currentPace) metricsStatus += `\n- Current pace: ${params.currentPace}/km`;
   if (params.averagePace) metricsStatus += `\n- Average pace: ${params.averagePace}/km`;
   if (params.heartRate) metricsStatus += `\n- Heart rate: ${params.heartRate} bpm`;
+  else metricsStatus += `\n${noHeartRateLine(params.heartRate)}`;
   if (params.cadence) metricsStatus += `\n- Cadence: ${params.cadence} spm`;
   if (params.avgCadence) metricsStatus += ` (avg: ${params.avgCadence} spm)`;
   if (params.paceSpreadSeconds != null) metricsStatus += `\n- Pace consistency: ${params.paceSpreadSeconds}s spread (fastest to slowest split)`;
@@ -6104,7 +6127,7 @@ export async function generateEliteCoaching(params: EliteCoachingParams): Promis
 - Time: ${formatDurationSpoken(elapsedTime)}
 - Current pace: ${spokenPace}
 - Average pace: ${spokenAvgPace}`;
-  if (heartRate && heartRate > 0) status += `\n- Heart rate: ${heartRate} bpm`;
+  status += heartRate && heartRate > 0 ? `\n- Heart rate: ${heartRate} bpm` : `\n${noHeartRateLine(heartRate)}`;
   // Cadence is context-only for walk sessions — do not coach spm targets for walking
   if (cadence && cadence > 0) status += isWalkSession
     ? `\n- Step rate (context only, do NOT coach): ~${cadence} spm`
@@ -6314,7 +6337,7 @@ Rules:
 5. Keep it natural and conversational — this is spoken aloud while the runner is moving.
 6. Invent your own phrasing, imagery, and metaphor — do not reuse a stock or clichéd cue phrase. The same technique area will come up again on future runs and for other runners; make this instance sound freshly generated, not recited.
 ${cadence ? `\nCurrent cadence: ${cadence} spm` : ''}
-${heartRate ? `\nCurrent heart rate: ${heartRate} bpm` : ''}
+${heartRate ? `\nCurrent heart rate: ${heartRate} bpm` : `\n${noHeartRateLine(heartRate, '')}`}
 ${eliteWatchDynamics ? `\nLive watch running dynamics: ${eliteWatchDynamics} — use these where they're relevant to the technique area (e.g. ground contact / vertical oscillation for landing and posture cues), but only cite a number if it genuinely supports the cue.` : ''}
 ${isUphill || (currentGrade && Math.abs(currentGrade) > 3) ? `\nCurrently ${currentGrade && currentGrade > 0 ? 'climbing' : 'descending'} (grade: ${currentGrade?.toFixed(1)}%)` : ''}
 ${fatigueLevel ? `\nFatigue level: ${fatigueLevel}` : ''}
@@ -6519,7 +6542,7 @@ ${noTerrainRule}
 
 TERRAIN NOW: ${terrainLabel}
 ${meaningfulClimb ? `- Climb so far: ${Math.round(totalElevationGain!)}m` : '- Minimal elevation change'}
-${heartRate ? `- Heart rate: ${heartRate} bpm` : ''}
+${heartRate ? `- Heart rate: ${heartRate} bpm` : noHeartRateLine(heartRate)}
 - Suggested action: ${terrainAction}
 
 Deliver ONE concise coaching cue, MAXIMUM 15 WORDS. Spoken aloud — no percentages, no pace analysis. Just a clear, encouraging action word for what the terrain requires RIGHT NOW.
@@ -6663,7 +6686,7 @@ Give the most intense, powerful 1-2 sentence motivational burst possible, in you
   const prompt = `You are ${coachName}, an ELITE ${isWalkSession ? 'walking' : 'running'} coach with a ${coachTone} style. You're coaching this ${isWalkSession ? 'walker' : 'runner'} IN REAL-TIME via audio.
 ${walkSessionRule}
 ${typePrompt}
-${walkingRule}
+${walkingRule}${(params as any).easyPaceNote || ''}
 ${PACE_FORMAT_RULE}
 ${VARIETY_INSTRUCTION}
 

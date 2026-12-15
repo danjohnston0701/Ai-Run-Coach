@@ -125,6 +125,7 @@ const RULES: Rule[] = [
   { method: "DELETE", path: "/api/runs/:id", action: "Deleted run" },
   { method: "POST", path: "/api/runs/:id/ai-insights", action: "Generated AI run insights" },
   { method: "POST", path: "/api/runs/:id/comprehensive-analysis", action: "Generated AI run insights" },
+  { method: "POST", path: "/api/run-compare/analysis", action: "Compared runs with AI" },
   { method: "POST", path: "/api/runs/:id/end-trim/apply", action: "Trimmed run end" },
   { method: "POST", path: "/api/runs/:runId/publish-strava", action: "Published run to Strava" },
   { method: "POST", path: "/api/coaching/talk-to-coach", action: "Talked to coach" },
@@ -151,6 +152,7 @@ const RULES: Rule[] = [
 
   // Group runs
   { method: "POST", path: "/api/group-runs", action: "Created group run" },
+  { method: "POST", path: "/api/group-runs/now", action: "Created group run from run setup" },
   { method: "PUT", path: "/api/group-runs/:id", action: "Updated group run" },
   { method: "POST", path: "/api/group-runs/:id/invite", action: "Invited friends to group run" },
   {

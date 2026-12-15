@@ -343,10 +343,20 @@ async function deliverMarketing(to: string, userId: string, m: Rendered): Promis
 
 // ── Sweep (scheduler.ts, every 10 minutes) ─────────────────────────────────────
 
+// Reserved test domains (RFC 2606/6761) can never receive mail, and Resend rejects them. Without this a
+// test account on production failed every sweep (a failed send releases its row) and took a batch slot.
+const UNDELIVERABLE_EMAIL_RE = /@(?:[^@]+\.)?(?:example\.(?:com|org|net)|[^@.]+\.(?:test|invalid|example|localhost))$/i;
+const DELIVERABLE_EMAIL_SQL =
+  `u.email !~* '@([^@]+\\.)?(example\\.(com|org|net)|[^@.]+\\.(test|invalid|example|localhost))$'`;
+
+export function isUndeliverableEmail(email: string): boolean {
+  return UNDELIVERABLE_EMAIL_RE.test(email.trim());
+}
+
 async function candidates(where: string, type: string): Promise<Candidate[]> {
   const r = await pool.query(
     `SELECT u.id, u.email, u.name, u.timezone, u.device_source, u.trial_expires_at
-     FROM users u WHERE ${where} AND ${NOT_SENT_SQL(type)}
+     FROM users u WHERE ${where} AND ${NOT_SENT_SQL(type)} AND ${DELIVERABLE_EMAIL_SQL}
      ORDER BY u.created_at LIMIT ${BATCH}`
   );
   return r.rows;
@@ -414,7 +424,7 @@ export async function maybeSendTrialLimitEmail(
 ): Promise<void> {
   try {
     if (feature !== "aiCoachingKm" && feature !== "postRunAnalyses") return;
-    if (!user.email || (await isUnsubscribed(user.id))) return;
+    if (!user.email || isUndeliverableEmail(user.email) || (await isUnsubscribed(user.id))) return;
     const type = `trial_limit:${yearMonth()}`;
     const u = {
       id: user.id,

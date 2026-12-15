@@ -123,6 +123,7 @@ fun DashboardScreen(
     val isAiCoachEnabled by viewModel.isAiCoachEnabled.collectAsState()
     val activeRunSession by viewModel.activeRunSession.collectAsState()
     val trainingLoad by viewModel.trainingLoad.collectAsState()
+    val weeklyLoad by viewModel.weeklyLoad.collectAsState()
     val hasPendingWatchSync by viewModel.hasPendingWatchSync.collectAsState()
     val watchReady by viewModel.watchReady.collectAsState()
     val todayActivePlans by viewModel.todayActivePlans.collectAsState()
@@ -141,6 +142,7 @@ fun DashboardScreen(
     LaunchedEffect(Unit) {
         viewModel.fetchRecentRun()
         viewModel.refreshGoals()
+        viewModel.refreshWeeklyLoad()
         viewModel.checkLocationPermission()
         AppAnalytics.logEvent(context, AppAnalytics.Event.DASHBOARD_REACHED)
     }
@@ -149,6 +151,7 @@ fun DashboardScreen(
     LaunchedEffect(refreshKey) {
         if (refreshKey > 0) {
             viewModel.fetchRecentRun()
+            viewModel.refreshWeeklyLoad()
         }
     }
 
@@ -198,6 +201,11 @@ fun DashboardScreen(
         }
         item { GoalCard(goal = goals.firstOrNull(), onClick = onNavigateToGoals, onAddGoal = onCreateGoal) }
         item { Spacer(modifier = Modifier.height(Spacing.md)) }
+        // Weekly training load — hidden until there's a run this week (iOS WeeklyTrainingLoadCard)
+        weeklyLoad?.takeIf { it.totalKm > 0 }?.let { load ->
+            item { WeeklyTrainingLoadCard(totalKm = load.totalKm, runCount = load.runs) }
+            item { Spacer(modifier = Modifier.height(Spacing.md)) }
+        }
         item { 
             val weather = weatherData
             if (weather != null) {
@@ -607,6 +615,71 @@ fun GarminConnectionCard(connection: GarminConnection) {
                 tint = Colors.textMuted,
                 modifier = Modifier.size(20.dp)
             )
+        }
+    }
+}
+
+/**
+ * This week's training load: the last 7 days' km (app and watch runs, no Strava imports)
+ * as Easy / Moderate / High / Very High. Line-for-line with iOS WeeklyTrainingLoadCard
+ * (Dashboard.swift): same bands, colours and bar. Change both together.
+ */
+@Composable
+fun WeeklyTrainingLoadCard(totalKm: Double, runCount: Int) {
+    val (label, color, progress) = when {
+        totalKm < 10 -> Triple("Easy Week", Color(0xFF2979FF), (totalKm / 10).coerceAtMost(1.0))
+        totalKm < 25 -> Triple("Moderate Load", Color(0xFF00E676), (totalKm / 25).coerceAtMost(1.0))
+        totalKm < 45 -> Triple("High Load", Color(0xFFFFD740), (totalKm / 45).coerceAtMost(1.0))
+        else -> Triple("Very High Load", Color(0xFFFF6D00), 1.0)
+    }
+    val animated by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = progress.toFloat(),
+        animationSpec = androidx.compose.animation.core.tween(600),
+        label = "weeklyLoad"
+    )
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.lg),
+        shape = RoundedCornerShape(BorderRadius.lg),
+        colors = CardDefaults.cardColors(containerColor = Colors.backgroundSecondary)
+    ) {
+        Column(modifier = Modifier.padding(Spacing.md)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("This Week's Training Load", style = AppTextStyles.caption, color = Colors.textSecondary)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(label, style = AppTextStyles.h3.copy(fontWeight = FontWeight.Bold), color = color)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        "%.1f km".format(totalKm),
+                        style = AppTextStyles.body.copy(fontWeight = FontWeight.SemiBold),
+                        color = Colors.textPrimary
+                    )
+                    Text(
+                        "$runCount run${if (runCount == 1) "" else "s"}",
+                        style = AppTextStyles.caption,
+                        color = Colors.textSecondary
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Colors.backgroundTertiary)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animated)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(color)
+                )
+            }
         }
     }
 }

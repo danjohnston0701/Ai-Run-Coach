@@ -191,15 +191,6 @@ fun MapMyRunSetupScreen(
             }
         }
     }
-    /** Confirm session first (configured reps), then the plan-session check, then [action]. */
-    fun withPlanSessionCheck(action: (String?) -> Unit) {
-        // Heart-rate reps have no paces to confirm.
-        if (isRepSession && configureSession && structureDraft.toStructure()?.isHeartRate == false) {
-            confirmPending = action
-            return
-        }
-        checkPlanSession(action)
-    }
 
     // Core inputs
     val targetDistanceDecimals = remember { SessionManager(context).targetDistanceDecimals() }
@@ -219,6 +210,48 @@ fun MapMyRunSetupScreen(
     var liveTrackingPendingEmail by remember { mutableStateOf("") }
     var isGroupRunEnabled by remember { mutableStateOf(isGroupRun) }
     var groupRunParticipants by remember { mutableStateOf<List<String>>(emptyList()) } // User IDs for group run participants
+    var isCreatingGroupRun by remember { mutableStateOf(false) }
+    // A fresh setup: forget any group run a previous setup created (SetupGroupRunHolder).
+    LaunchedEffect(Unit) { if (!isGroupRun) live.airuncoach.airuncoach.util.SetupGroupRunHolder.clear() }
+    /**
+     * Group Run switch on with friends picked: create the group run (and invite them) before the
+     * run is prepared, so they're invited now rather than when this run starts. If it can't be
+     * created the run isn't prepared, so the runner never thinks friends were invited when they
+     * weren't; they can try again or switch Group Run off.
+     */
+    fun withGroupRun(action: () -> Unit) {
+        if (isGroupRun || !isGroupRunEnabled || groupRunParticipants.isEmpty()) { action(); return }
+        if (isCreatingGroupRun) return
+        isCreatingGroupRun = true
+        setupScope.launch {
+            val id = runSessionViewModel.createGroupRunFromSetup(
+                participantIds = groupRunParticipants,
+                distanceKm = if (isRepSession) null else targetDistance,
+                isWalk = activityMode == ActivityMode.WALK,
+            )
+            isCreatingGroupRun = false
+            if (id != null) {
+                action()
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    "Couldn't invite your friends to the group run. Check your connection and try again, or switch Group Run off.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    /** Confirm session first (configured reps), then the plan-session check, then the group run, then [action]. */
+    fun withPlanSessionCheck(action: (String?) -> Unit) {
+        val withGroup: (String?) -> Unit = { choice -> withGroupRun { action(choice) } }
+        // Heart-rate reps have no paces to confirm.
+        if (isRepSession && configureSession && structureDraft.toStructure()?.isHeartRate == false) {
+            confirmPending = withGroup
+            return
+        }
+        checkPlanSession(withGroup)
+    }
     // AI Coach should be ENABLED by default for better user experience
     var isAiCoachEnabled by remember { mutableStateOf(initialAiCoachEnabled) }
 

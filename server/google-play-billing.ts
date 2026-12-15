@@ -33,6 +33,7 @@
 
 import jwt from "jsonwebtoken";
 import { pool } from "./db";
+import { parseServiceAccountJson } from "./utils/parse-service-account";
 
 export const GOOGLE_PLAY_PACKAGE_NAME = "live.airuncoach.airuncoach";
 
@@ -148,7 +149,7 @@ function loadServiceAccount(): ServiceAccountKey | null {
     return null;
   }
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = parseServiceAccountJson(raw);
     if (!parsed.client_email || !parsed.private_key) {
       throw new Error("missing client_email / private_key");
     }

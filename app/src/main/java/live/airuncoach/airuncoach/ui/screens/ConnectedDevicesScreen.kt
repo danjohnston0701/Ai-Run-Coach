@@ -1377,7 +1377,7 @@ private fun HealthImportCard(viewModel: ConnectedDevicesViewModel) {
                 lineHeight = 18.sp
             )
             Text(
-                "Ai Run Coach only reads exercise, distance, heart rate, calories, climb and steps, and only when you tap Import.",
+                "Ai Run Coach only reads exercise, distance, heart rate, climb and steps, and only when you tap Import.",
                 style = AppTextStyles.caption.copy(fontSize = 11.sp),
                 color = Colors.textMuted,
                 lineHeight = 16.sp

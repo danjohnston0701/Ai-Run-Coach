@@ -2,6 +2,7 @@ import { storage } from "./storage";
 import { db } from "./db";
 import { eq } from "drizzle-orm";
 import { users } from "@shared/schema";
+import { parseServiceAccountJson } from "./utils/parse-service-account";
 
 // ── Firebase Admin SDK initialisation ───────────────────────────────────────
 let firebaseApp: any = null;
@@ -24,7 +25,7 @@ async function getFirebaseApp(): Promise<any> {
       adminCredential = adminSDK.credential || admin.credential;
     }
 
-    const serviceAccount = JSON.parse(serviceAccountJson);
+    const serviceAccount = parseServiceAccountJson(serviceAccountJson);
     console.log(`[Firebase] Initializing with project: ${serviceAccount.project_id || 'unknown'}`);
     firebaseApp = adminSDK.initializeApp({
       credential: adminCredential.cert(serviceAccount),

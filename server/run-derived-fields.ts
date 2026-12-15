@@ -137,7 +137,9 @@ export async function ensureRunDerivedFields(runId: string): Promise<boolean> {
 export async function backfillRunDerivedFields(limit = 300): Promise<{ checked: number; filled: number }> {
   const stringSeries = RUN_SERIES_FIELDS.map((f) => sql`jsonb_typeof(${(runs as any)[f]}) = 'string'`);
   const rows = await db.select({ id: runs.id }).from(runs)
-    .where(or(isNull(runs.recordingSource), ...stringSeries))
+    // workout_type too: it's never NULL once derived, but watch-created rows can arrive with
+    // recording_source already set and skip the fill (Daniel's Garmin run, 2026-12-12).
+    .where(or(isNull(runs.recordingSource), isNull(runs.workoutType), ...stringSeries))
     .orderBy(sql`${runs.completedAt} desc nulls last`)
     .limit(limit);
   let filled = 0;

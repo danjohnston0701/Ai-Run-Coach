@@ -72,6 +72,12 @@ class RunSummaryViewModel @Inject constructor(
 
     private val _strugglePoints = MutableStateFlow<List<StrugglePoint>>(emptyList())
     val strugglePoints: StateFlow<List<StrugglePoint>> = _strugglePoints.asStateFlow()
+
+    // True while a delete request is in flight. The server delete takes a few seconds
+    // (it clears ~17 dependent tables one by one), and with no feedback a runner taps
+    // Delete again or backs out, which used to pop one screen too many.
+    private val _isDeleting = MutableStateFlow(false)
+    val isDeleting: StateFlow<Boolean> = _isDeleting.asStateFlow()
     
     private val _userPostRunComments = MutableStateFlow("")
     val userPostRunComments: StateFlow<String> = _userPostRunComments.asStateFlow()
@@ -1269,6 +1275,9 @@ class RunSummaryViewModel @Inject constructor(
             return
         }
 
+        if (_isDeleting.value) return
+        _isDeleting.value = true
+
         viewModelScope.launch {
             try {
                 apiService.deleteRun(runId)
@@ -1293,9 +1302,13 @@ class RunSummaryViewModel @Inject constructor(
                     Log.e("RunSummaryViewModel", "Delete run $runId failed: HTTP ${e.code()}", e)
                     onError("Couldn't delete this run (server error ${e.code()}). Please try again.")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("RunSummaryViewModel", "Delete run $runId failed", e)
                 onError(e.message ?: "Failed to delete run")
+            } finally {
+                _isDeleting.value = false
             }
         }
     }

@@ -100,7 +100,7 @@ export default function PrivacyPolicy() {
               background syncing.
             </p>
             <ul className="list-disc pl-5 space-y-2">
-              <li><strong>What we read:</strong> running and walking workouts from about the last 90 days (start and end time, duration, distance), and for those workouts only, heart rate, calories, elevation gained, steps (to work out cadence) and, where available, the route</li>
+              <li><strong>What we read:</strong> running and walking workouts from about the last 90 days (start and end time, duration, distance), and for those workouts only, heart rate, elevation gained, steps (to work out cadence), calories (Apple Health only) and, where available, the route</li>
               <li><strong>What we do not read:</strong> any other health records, such as sleep, weight, nutrition, medications, cycle tracking or other exercise types</li>
               <li><strong>Why:</strong> so your coaching, training plans, personal bests and statistics start from your real running history</li>
               <li><strong>Where it goes:</strong> imported workouts are saved to your Ai Run Coach account like your other runs, and are covered by the rest of this policy</li>

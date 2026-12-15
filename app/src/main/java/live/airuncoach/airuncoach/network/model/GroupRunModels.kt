@@ -138,3 +138,16 @@ data class TrainingLoadResponse(
         else          -> "⚫"
     }
 }
+
+/** POST /api/group-runs/now — the setup screen's Group Run switch (routes-group-runs-now.ts). */
+data class GroupRunNowRequest(
+    @SerializedName("participantIds") val participantIds: List<String>,
+    @SerializedName("distanceKm") val distanceKm: Float?,
+    @SerializedName("activityType") val activityType: String,
+)
+
+data class GroupRunNowResponse(
+    @SerializedName("id") val id: String,
+    @SerializedName("invited") val invited: List<String>? = null,
+    @SerializedName("reused") val reused: Boolean? = null,
+)
