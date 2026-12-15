@@ -102,20 +102,22 @@ Railway variables re-synced (version-check identical on both). Replit runs the n
 
 ## Phase 2: Railway on the real database, still no traffic (day before switch)
 
-- [ ] **2.1** Railway plan → **Hobby**. Raise the memory limit to at least 2 GB (Replit gives 4 GB; the trial caps at 1 GB).
-- [ ] **2.2** Railway variables: set `EXTERNAL_DATABASE_URL` back to **production** (`ep-restless-grass-ahppspy3-pooler`).
+- [x] **2.1** Railway plan → **Hobby**. Raise the memory limit to at least 2 GB (Replit gives 4 GB; the trial caps at 1 GB).
+- [x] **2.2** Railway variables: set `EXTERNAL_DATABASE_URL` back to **production** (`ep-restless-grass-ahppspy3-pooler`).
       Keep `CRON_ENABLED=false`. Deploy, then check `/health/ready` and the logs for errors.
-- [ ] **2.3** Railway → Settings → Networking → **Custom Domain**: add `airuncoach.live` and `www.airuncoach.live`.
+- [x] **2.3** Railway → Settings → Networking → **Custom Domain**: add `airuncoach.live` and `www.airuncoach.live`.
       Add the verification records it shows in **Cloudflare** (harmless; traffic doesn't move yet).
       Delete the old `_railway-verify` record.
-- [ ] **2.4** Cloudflare: set the TTL on `@` and `www` to the minimum (60 s or "Auto"), so the switch and any rollback spread fast.
+- [x] **2.4** Cloudflare: set the TTL on `@` and `www` to the minimum (60 s or "Auto"), so the switch and any rollback spread fast.
+
+**Done 2026-12-15:** the old Railway account's claim on `airuncoach.live` was released by Railway support (TXT `_railway.verify` = `k4p9w2nq7r`). Railway is on the production database (checked: the test branch had no writes after live traffic moved). `@` and `www` point at Railway through the Cloudflare proxy (orange cloud), not grey as planned; it works (`x-railway-edge` on every response, Railway shows "Cloudflare proxy detected"). Jobs still run on Replit only (`CRON_ENABLED=false` on Railway) until Phase 3. Phase 3.1/3.2 done 2026-12-15 13:31 NZDT: Railway scheduler started, no errors.
 
 ## Phase 3: Move the background jobs (rehearsal, low risk)
 
 Jobs only need the database, so they can move before any traffic does. This proves Railway runs them properly.
 
-- [ ] **3.1** Replit Secrets: add `CRON_ENABLED=false` → **Republish**. Replit's jobs stop.
-- [ ] **3.2** Railway: set `CRON_ENABLED=true` → deploy. Its logs should show `[Scheduler]` start lines instead of "OFF".
+- [x] **3.1** Replit Secrets: add `CRON_ENABLED=false` → **Republish**. Replit's jobs stop.
+- [x] **3.2** Railway: set `CRON_ENABLED=true` → deploy. Its logs should show `[Scheduler]` start lines instead of "OFF".
 - [ ] **3.3** Watch for an hour: lifecycle email sweep (every 10 min), hourly sweeps at :15/:25/:40/:50, no repeated errors.
 - **Rollback:** reverse 3.2, then 3.1. A gap of a few minutes is harmless; jobs catch up on their next run.
 
@@ -124,10 +126,10 @@ Jobs only need the database, so they can move before any traffic does. This prov
 - [ ] **4.1** Pick the quietest hour. From 60 days of runs and user activity (checked 2026-11-15), the quietest window is
       **23:00–01:00 UTC** (noon–2 pm NZDT, 10 am–noon AEDT): 2–3 runs in progress in that hour across 60 days, against 30+ at the
       09:00 and 19:00 UTC peaks. Avoid weekends (parkrun) and Neon's maintenance window (**Tuesday 06:00–07:00 UTC**).
-- [ ] **4.2** Cloudflare: point `@` and `www` at the Railway targets from step 2.3 (DNS only, grey cloud, so Railway can issue the certificate).
-- [ ] **4.3** Within about 5 minutes, traffic shifts as caches expire. Requests landing on either server work, because both use the same database.
+- [x] **4.2** Cloudflare: point `@` and `www` at the Railway targets from step 2.3 (DNS only, grey cloud, so Railway can issue the certificate).
+- [x] **4.3** Within about 5 minutes, traffic shifts as caches expire. Requests landing on either server work, because both use the same database.
 - [ ] **4.4** Check Railway logs: traffic climbing, no new error patterns. Check the certificate: `https://airuncoach.live` and `https://www.airuncoach.live` both load, and `www` lands on the site.
-- [ ] **4.5** Test the real thing on your phone:
+- [ ] **4.5** Test the real thing on your phone (2026-12-15 OK so far: log in, run history, My Data, run summary, AI analysis):
   - log in
   - run history and My Data
   - a short run with coaching
