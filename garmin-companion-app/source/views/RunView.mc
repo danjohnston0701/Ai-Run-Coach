@@ -118,6 +118,14 @@ class RunView extends Ui.View {
     private var _statusTicks        = 0;
     // Breadcrumb from _recordCrash() on the PREVIOUS app run, shown once on next open.
     private var _pendingCrashMsg    = null;
+    // Crash report still to reach the phone (see _crashReportSent).
+    private var _crashReport      = null;
+    private var _crashSendsLeft   = 0;
+    private var _crashSendsDone   = 0;
+    private var _crashFirstSentMs = 0;
+    private var _crashHeard       = false;
+    private const CRASH_REPORT_SENDS        = 4;
+    private const CRASH_REPORT_MAX_LAUNCHES = 3;
     // Startup breadcrumbs (bootStage() in AiRunCoachApp.mc): on until 10 s after onShow.
     private var _booting        = true;
     private var _bootShownMs    = 0;
@@ -321,6 +329,58 @@ class RunView extends Ui.View {
         if (lastCrash != null) {
             App.Storage.deleteValue("lastCrashInfo");
             _pendingCrashMsg = lastCrash;
+            // 3.4.21: the report is kept in "crashReport" until the phone has answered after
+            // it was sent (see _crashReportSent / _onCrashReportHeard). 3.4.20 deleted it here
+            // and sent it in one watchReady, so one lost message lost the report.
+            App.Storage.setValue("crashReport", lastCrash);
+            App.Storage.setValue("crashReportLaunches", 0);
+        }
+        var pendingReport = App.Storage.getValue("crashReport");
+        if (pendingReport != null) {
+            var tries = App.Storage.getValue("crashReportLaunches");
+            tries = (tries instanceof Lang.Number) ? tries : 0;
+            if (tries >= CRASH_REPORT_MAX_LAUNCHES) {
+                App.Storage.deleteValue("crashReport");
+                App.Storage.deleteValue("crashReportLaunches");
+            } else {
+                App.Storage.setValue("crashReportLaunches", tries + 1);
+                _crashReport    = pendingReport;
+                _crashSendsLeft = CRASH_REPORT_SENDS;
+            }
+        }
+    }
+
+    // ── Crash report delivery (3.4.21) ────────────────────────────────────────
+    // The report rides on watchReady: in the first one and in the next sends (every 3 s, even
+    // once connected). It's cleared once the phone has said anything at least 1.5 s after the
+    // first send (the phone answers watchReady with auth) and it has gone out at least twice.
+    // Not heard: it's tried again on the next CRASH_REPORT_MAX_LAUNCHES launches.
+    // Phones report every copy they get, so the server may log it 2-4 times.
+    private function _crashReportSent() {
+        if (_crashReport == null) { return; }
+        _crashSendsLeft -= 1;
+        _crashSendsDone += 1;
+        if (_crashFirstSentMs == 0) { _crashFirstSentMs = Sys.getTimer(); }
+        diag("crash report sent " + _crashSendsDone);
+        _maybeClearCrashReport();
+    }
+
+    private function _onCrashReportHeard() {
+        if (_crashReport == null || _crashFirstSentMs == 0) { return; }
+        if (Sys.getTimer() - _crashFirstSentMs < 1500) { return; }
+        _crashHeard = true;
+        _maybeClearCrashReport();
+    }
+
+    private function _maybeClearCrashReport() {
+        if (_crashReport == null) { return; }
+        if ((_crashHeard && _crashSendsDone >= 2) || _crashSendsLeft <= 0) {
+            if (_crashHeard) {
+                App.Storage.deleteValue("crashReport");
+                App.Storage.deleteValue("crashReportLaunches");
+                diag("crash report delivered");
+            }
+            _crashReport = null;
         }
     }
 
@@ -949,7 +1009,8 @@ class RunView extends Ui.View {
         if (_booting) { bootStage("registered"); }
         // Include hasPendingSync so phone dashboard shows a sync indicator, and forward
         // any crash breadcrumb from the previous run so it lands in the phone's logcat.
-        _phoneLink.sendWatchReady(_hasPendingOfflineBatch(), _pendingCrashMsg);
+        _phoneLink.sendWatchReady(_hasPendingOfflineBatch(), _crashReport);
+        _crashReportSent();
         if (_booting) { bootStage("watchReady sent"); }
         _watchReadyRetriesLeft = WATCH_READY_RETRY_MAX;
         _watchReadyRetryTick   = 0;
@@ -1023,6 +1084,7 @@ class RunView extends Ui.View {
     function onPhoneMessage(data) {
         var bt = (data != null && (data instanceof Lang.Dictionary)) ? data.get("type") : null;
         diag("rx " + ((bt != null) ? bt.toString() : "?"));
+        _onCrashReportHeard();
         try {
             _onPhoneMessageInner(data);
         } catch (e) {
@@ -1485,12 +1547,15 @@ class RunView extends Ui.View {
         if (_connectWaitTicks < CONNECT_WAIT_MAX) { _connectWaitTicks += 1; }
 
         // ── watchReady retry (see _watchReadyRetriesLeft) ──────────────────────
-        if (_watchReadyRetriesLeft > 0 && !_isConnected && !_isRunning) {
+        // A crash report keeps it going after connecting, until delivered (_crashReportSent).
+        var crashToSend = (_crashReport != null && _crashSendsLeft > 0);
+        if (((_watchReadyRetriesLeft > 0 && !_isConnected) || crashToSend) && !_isRunning) {
             _watchReadyRetryTick += 1;
             if (_watchReadyRetryTick >= WATCH_READY_RETRY_INTERVAL) {
                 _watchReadyRetryTick    = 0;
-                _watchReadyRetriesLeft -= 1;
-                _phoneLink.sendWatchReady(_hasPendingOfflineBatch(), null);
+                if (_watchReadyRetriesLeft > 0) { _watchReadyRetriesLeft -= 1; }
+                _phoneLink.sendWatchReady(_hasPendingOfflineBatch(), crashToSend ? _crashReport : null);
+                if (crashToSend) { _crashReportSent(); }
             }
         }
 

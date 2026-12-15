@@ -12,7 +12,7 @@ using Toybox.Communications as Comm;
 // tell which watch build a user is on. Connect IQ has no runtime API for reading the manifest
 // version, so this MUST be kept in step with `version="..."` in manifest.xml on every bump —
 // a hardcoded copy in PairingCodeManager previously drifted a release behind.
-const APP_VERSION = "3.4.20";
+const APP_VERSION = "3.4.21";
 
 // Crash diary (3.4.20). Every recorded IQ! crash ("Symbol Not Found / Failed invoking <symbol>",
 // empty stack) came on the FIRST launch of a new version and the next launch was fine (31 Oct,
@@ -29,6 +29,7 @@ const DIAG_MAX_WRITES = 80;   // Storage writes per launch; println is never cap
 var gDiagLog = [];
 var gDiagWrites = 0;
 var gLaunchMs = 0;
+var gLaunchNo = 0;   // 3.4.21: counts every launch that reaches our code (Storage "launchNo")
 
 function diag(event) {
     try {
@@ -54,7 +55,8 @@ function diagLaunch() {
         if (prev != null && (prev instanceof Lang.Array) && prev.size() > 0 && clean != true
                 && App.Storage.getValue("lastCrashInfo") == null) {
             var from = prev.size() > 8 ? prev.size() - 8 : 0;
-            var txt = "No clean exit. Last: ";
+            var prevNo = App.Storage.getValue("launchNo");
+            var txt = "No clean exit (launch " + ((prevNo != null) ? prevNo.toString() : "?") + "). Last: ";
             for (var i = from; i < prev.size(); i++) {
                 txt += prev[i];
                 if (i < prev.size() - 1) { txt += " | "; }
@@ -63,6 +65,9 @@ function diagLaunch() {
             App.Storage.setValue("lastCrashInfo", txt);
             Sys.println("DIAG previous launch: " + txt);
         }
+        var n = App.Storage.getValue("launchNo");
+        gLaunchNo = ((n instanceof Lang.Number) ? n : 0) + 1;
+        App.Storage.setValue("launchNo", gLaunchNo);
         App.Storage.setValue("diagCleanExit", false);
         gDiagLog = [];
         gDiagWrites = 0;
@@ -93,7 +98,7 @@ class AiRunCoachApp extends App.AppBase {
     function initialize() {
         AppBase.initialize();
         diagLaunch();
-        diag("init v" + APP_VERSION);
+        diag("init v" + APP_VERSION + " #" + gLaunchNo);
     }
 
     function onStart(state) {
@@ -110,6 +115,16 @@ class AiRunCoachApp extends App.AppBase {
 
     function onStop(state) {
         diag("onStop");
+        // 3.4.21: leave no phone-message registration behind when the app closes. The crash
+        // ("Failed invoking <symbol>", empty stack) is the system calling something, and on
+        // 15 Dec the launch that crashed (opened from the phone's prompt) left no diary at all,
+        // as if it died before any of our code ran: a callback kept from the previous launch,
+        // called before this one re-registers, would do exactly that. Unproven; if registration
+        // doesn't outlive the app this is a no-op. Messages sent while the app is closed still
+        // wait in the mailbox, and the phone re-sends the prepared run on watchReady anyway.
+        if (!phoneLinkDisabled()) {
+            try { Comm.registerForPhoneAppMessages(null); } catch (e) { }
+        }
         try { App.Storage.setValue("diagCleanExit", true); } catch (e) { }
     }
 
