@@ -10,6 +10,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
+import { reportAiProviderError } from "./ai-credit-alert";
 
 export type PlanAiProvider = "openai" | "anthropic";
 
@@ -81,6 +82,15 @@ function extractJsonObject(text: string): string {
 
 export async function planChat(req: PlanChatRequest): Promise<PlanChatResponse> {
   const provider = planAiProvider(req.task);
+  try {
+    return await planChatWith(provider, req);
+  } catch (err) {
+    reportAiProviderError(provider, req.task, err); // alerts the team if the account is out of credit
+    throw err;
+  }
+}
+
+async function planChatWith(provider: PlanAiProvider, req: PlanChatRequest): Promise<PlanChatResponse> {
   const started = Date.now();
 
   if (provider === "anthropic") {
