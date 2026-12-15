@@ -481,8 +481,6 @@ class GarminWatchManager(
     private val OPEN_APP_PROMPT_AFTER_MS = 5_000L
     private val PROMPT_RETRY_AFTER_MS = 6_000L
     @Volatile private var promptRetried = false
-    // The wake notification goes first so the prompt lands on a lit screen, on top of it.
-    private val OPEN_APP_WAKE_AFTER_MS = 3_500L
 
     // Silence after the prompt. The SDK says the prompt was shown, not whether it was accepted,
     // so this can be a crash on launch (IQ!, Daniel's 10-31 parkrun), a decline or a missed
@@ -769,7 +767,6 @@ class GarminWatchManager(
     private fun openWatchAppUnlessItAnswers(payload: Map<String, Any>) {
         cancelPendingOpenApp()
         val resend = Runnable { if (cachedPreparedRunPayload === payload) sendToWatch(payload) }
-        val wake = Runnable { if (cachedPreparedRunPayload === payload) showWakeWatchNotification() }
         val prompt = Runnable {
             openAppRunnables = emptyList()
             if (cachedPreparedRunPayload === payload) {
@@ -779,9 +776,11 @@ class GarminWatchManager(
                 watchForPromptAnswer()
             }
         }
-        openAppRunnables = listOf(resend, wake, prompt)
+        // No "session is on your watch" notification first any more (Daniel 2026-12-15): it
+        // reached the watch 3-4 s before the prompt and said "Press to open", which did nothing.
+        // The prompt shows on the watch screen by itself.
+        openAppRunnables = listOf(resend, prompt)
         openAppHandler.postDelayed(resend, OPEN_APP_RESEND_AFTER_MS)
-        openAppHandler.postDelayed(wake, OPEN_APP_WAKE_AFTER_MS)
         openAppHandler.postDelayed(prompt, OPEN_APP_PROMPT_AFTER_MS)
     }
 
