@@ -132,6 +132,21 @@ export async function runAutoMigrations(): Promise<void> {
       name: "idx_user_activity_errors",
       sql: "CREATE INDEX IF NOT EXISTS idx_user_activity_errors ON user_activity(created_at DESC) WHERE outcome = 'error'",
     },
+    // ── user_badges — one row per runner and badge earned (server/badges.ts) ──
+    {
+      name: "user_badges.create_table",
+      sql: `
+        CREATE TABLE IF NOT EXISTS user_badges (
+          user_id    VARCHAR NOT NULL,
+          badge_id   TEXT NOT NULL,
+          run_id     VARCHAR,
+          earned_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          seen_at    TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (user_id, badge_id)
+        )
+      `,
+    },
     // ── run_comparisons — cached AI "why" for a set of 2–3 runs (server/routes-run-compare.ts) ──
     {
       name: "run_comparisons.create_table",

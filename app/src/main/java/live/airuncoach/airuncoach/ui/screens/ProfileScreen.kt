@@ -67,6 +67,7 @@ fun ProfileScreen(
     onNavigateToPersonalDetails: () -> Unit,
     onNavigateToFitnessLevel: () -> Unit,
     onNavigateToMyData: () -> Unit = {},
+    onNavigateToBadges: () -> Unit = {},
     onNavigateToGoals: () -> Unit,
     onNavigateToDistanceScale: () -> Unit,
     onNavigateToNotifications: () -> Unit,
@@ -249,6 +250,17 @@ fun ProfileScreen(
             )
         }}
         item { Spacer(modifier = Modifier.height(Spacing.xl)) }
+
+        item {
+            val badgesPreview: live.airuncoach.airuncoach.viewmodel.BadgesPreviewViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+            val badgeData by badgesPreview.data.collectAsState()
+            // Refresh every time Profile is shown, so badges seen in the cabinet lose their NEW pill.
+            androidx.compose.runtime.LaunchedEffect(Unit) { badgesPreview.refresh() }
+            Box(Modifier.padding(horizontal = Spacing.lg)) {
+                live.airuncoach.airuncoach.ui.components.ProfileBadgesCard(badgeData, onOpen = onNavigateToBadges)
+            }
+        }
+        item { Spacer(modifier = Modifier.height(Spacing.lg)) }
 
         item { SectionTitle(title = "Social") }
         item {

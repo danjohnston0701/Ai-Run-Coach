@@ -148,9 +148,16 @@ fun RunSummaryScreenFlagship(
     onNavigateToShareImage: (String) -> Unit = {},
     onNavigateToShareVideo: (String) -> Unit = {},
     onNavigateToSubscription: () -> Unit = {},
+    onNavigateToBadges: () -> Unit = {},
+    onNavigateToRun: (String) -> Unit = {},
     viewModel: RunSummaryViewModel = hiltViewModel(),
     lastRunForDelta: RunSession? = null, // optional: wire later from your VM/store
 ) {
+    // Badges (server/badges.ts): what this run earned, PBs, what's next, and a one-off celebration.
+    val runBadgesViewModel: live.airuncoach.airuncoach.viewmodel.RunBadgesViewModel = hiltViewModel(key = "run_badges_$runId")
+    LaunchedEffect(runId) { runBadgesViewModel.load(runId) }
+    val runBadgesState by runBadgesViewModel.state.collectAsState()
+    val badgeCelebration by runBadgesViewModel.celebrate.collectAsState()
     val context = LocalContext.current
     val consentManager = remember { live.airuncoach.airuncoach.data.AiConsentManager(context) }
     var aiConsentGranted by remember { mutableStateOf(consentManager.isAiConsentGranted()) }
@@ -427,6 +434,9 @@ fun RunSummaryScreenFlagship(
                         selectedTab == 4 + groupRunTabOffset + dynamicsTabOffset -> AchievementsTabFlagship(
                             run = session!!,
                             analysisState = analysisState,
+                            runBadges = runBadgesState,
+                            onOpenCabinet = onNavigateToBadges,
+                            onOpenRun = { id -> if (id != runId) onNavigateToRun(id) },
                             onDelete = { showDeleteConfirm = true },
                             selectedTab = selectedTab,
                             onTabSelected = { selectedTab = it },
@@ -473,6 +483,17 @@ fun RunSummaryScreenFlagship(
                     PersonalBestCelebrationDialog(
                         categories = runPersonalBests,
                         onDismiss = { pbCelebrationDismissed = true }
+                    )
+                }
+
+                // Badge celebration: badges this run earned that the runner hasn't seen yet. Waits
+                // for the PB and goal dialogs so only one celebration shows at a time.
+                if (badgeCelebration.isNotEmpty() && !showGoalCelebration &&
+                    (runPersonalBests.isEmpty() || pbCelebrationDismissed)) {
+                    live.airuncoach.airuncoach.ui.components.BadgeCelebrationDialog(
+                        badges = badgeCelebration,
+                        onDismiss = { runBadgesViewModel.dismissCelebration() },
+                        onViewAll = onNavigateToBadges,
                     )
                 }
 
@@ -9112,12 +9133,17 @@ private fun WeatherCardFlagship(weather: WeatherData) {
 internal fun AchievementsTabFlagship(
     run: RunSession,
     analysisState: AiAnalysisState,
+    runBadges: live.airuncoach.airuncoach.viewmodel.RunBadgesViewModel.State =
+        live.airuncoach.airuncoach.viewmodel.RunBadgesViewModel.State.Loading,
+    onOpenCabinet: () -> Unit = {},
+    onOpenRun: (String) -> Unit = {},
     onDelete: () -> Unit = {},
     selectedTab: Int = 0,
     onTabSelected: (Int) -> Unit = {},
     hasGroupRun: Boolean = false,
     hasDynamicsTab: Boolean = false,
 ) {
+    var selectedBadge by remember { mutableStateOf<live.airuncoach.airuncoach.network.model.BadgeView?>(null) }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -9138,33 +9164,38 @@ internal fun AchievementsTabFlagship(
             )
         }
 
-        item {
-            when (analysisState) {
-                is AiAnalysisState.Comprehensive -> {
-                    val pbs = analysisState.analysis.personalBests
-                    if (!pbs.isNullOrEmpty()) {
-                        PersonalBestsCardFlagship(pbs)
+        when (runBadges) {
+            is live.airuncoach.airuncoach.viewmodel.RunBadgesViewModel.State.Loading -> item {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+                    CircularProgressIndicator(color = Colors.primary, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text("Checking your badges…", style = AppTextStyles.body, color = Colors.textSecondary)
+                }
+            }
+            is live.airuncoach.airuncoach.viewmodel.RunBadgesViewModel.State.Failed -> item {
+                EmptyStateCardFlagship("Couldn't load badges for this run. Check your connection.")
+            }
+            is live.airuncoach.airuncoach.viewmodel.RunBadgesViewModel.State.Ready -> {
+                val data = runBadges.data
+                item {
+                    if (data.earnedOnRun.isNotEmpty()) {
+                        live.airuncoach.airuncoach.ui.components.RunEarnedBadgesCard(data.earnedOnRun, onBadgeTap = { selectedBadge = it })
                     } else {
-                        EmptyStateCardFlagship("No personal bests detected on this run.")
+                        live.airuncoach.airuncoach.ui.components.RunNoNewBadgesCard(data.nextUp)
                     }
                 }
-
-                is AiAnalysisState.Basic -> EmptyStateCardFlagship("Generate comprehensive insights to detect personal bests.")
-                else -> EmptyStateCardFlagship("Generate AI insights to see badges and personal bests.")
-            }
-        }
-
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Colors.backgroundSecondary),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-                border = BorderStroke(1.dp, Colors.border.copy(alpha = 0.6f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Rate This Run", style = AppTextStyles.h4.copy(fontWeight = FontWeight.Bold), color = Colors.textPrimary)
-                    Text("Add ratings and badges here later.", style = AppTextStyles.body, color = Colors.textSecondary)
+                // Personal bests: the server's check, else the AI analysis's list
+                val serverPbs = data.personalBests.orEmpty()
+                val aiPbs = (analysisState as? AiAnalysisState.Comprehensive)?.analysis?.personalBests.orEmpty()
+                if (serverPbs.isNotEmpty()) {
+                    item { live.airuncoach.airuncoach.ui.components.RunPersonalBestsCard(serverPbs) }
+                } else if (aiPbs.isNotEmpty()) {
+                    item { PersonalBestsCardFlagship(aiPbs) }
                 }
+                if (data.nextUp.isNotEmpty()) {
+                    item { live.airuncoach.airuncoach.ui.components.NextUpCard(data.nextUp, onBadgeTap = { selectedBadge = it }) }
+                }
+                item { live.airuncoach.airuncoach.ui.components.BadgeCabinetLinkCard(data.summary, onOpen = onOpenCabinet) }
             }
         }
 
@@ -9192,6 +9223,13 @@ internal fun AchievementsTabFlagship(
         }
 
         item { Spacer(modifier = Modifier.height(Spacing.sm)) }
+    }
+    selectedBadge?.let { b ->
+        live.airuncoach.airuncoach.ui.components.BadgeDetailSheet(
+            badge = b,
+            onDismiss = { selectedBadge = null },
+            onViewRun = { id -> selectedBadge = null; onOpenRun(id) }
+        )
     }
 }
 

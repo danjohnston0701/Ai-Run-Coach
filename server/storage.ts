@@ -338,6 +338,8 @@ export class DatabaseStorage implements IStorage {
     // ── Phase 6: Social / membership data ────────────────────────────────────
     await tryCleanup('user_achievements',
       sql`DELETE FROM user_achievements WHERE user_id = ${userId}`);
+    await tryCleanup('user_badges',
+      sql`DELETE FROM user_badges WHERE user_id = ${userId}`);
     await tryCleanup('challenge_participants',
       sql`DELETE FROM challenge_participants WHERE user_id = ${userId}`);
     await tryCleanup('club_memberships',
@@ -770,6 +772,7 @@ export class DatabaseStorage implements IStorage {
     await tryCleanup('garmin_companion_sessions.run_id',   sql`UPDATE garmin_companion_sessions SET run_id = NULL           WHERE run_id = ${id}`);
     await tryCleanup('feed_activities.run_id',             sql`UPDATE feed_activities           SET run_id = NULL           WHERE run_id = ${id}`);
     await tryCleanup('user_achievements.run_id',           sql`UPDATE user_achievements         SET run_id = NULL           WHERE run_id = ${id}`);
+    await tryCleanup('user_badges.run_id',                 sql`UPDATE user_badges               SET run_id = NULL           WHERE run_id = ${id}`);
     await tryCleanup('planned_workouts.completed_run_id',  sql`UPDATE planned_workouts          SET completed_run_id = NULL WHERE completed_run_id = ${id}`);
 
     // Hard deletes for rows that exist solely to describe this run

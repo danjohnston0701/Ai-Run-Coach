@@ -223,5 +223,8 @@ function setupErrorHandler(app: express.Application) {
     // the sweeps send lifecycle emails and push notifications to real users.
     if (process.env.DISABLE_SCHEDULER === "1") log("scheduler disabled (DISABLE_SCHEDULER=1)");
     else startScheduler();
+    // Badges: award everyone's history once the server is up (idempotent; only writes
+    // user_badges rows, no notifications, so it runs on test servers too).
+    setTimeout(() => { import("./badges").then(m => m.backfillAllBadges()).catch(() => {}); }, 20_000);
   });
 })();

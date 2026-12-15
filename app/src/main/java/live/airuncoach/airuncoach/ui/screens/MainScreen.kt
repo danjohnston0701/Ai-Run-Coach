@@ -479,6 +479,7 @@ fun MainScreen(
                     onNavigateToPersonalDetails = { navController.navigate("personal_details") },
                     onNavigateToFitnessLevel = { navController.navigate("fitness_level") },
                     onNavigateToMyData = { navController.navigate("my_data") },
+                    onNavigateToBadges = { navController.navigate("badges") },
                     onNavigateToGoals = { navController.navigate("goals") },
                     onNavigateToDistanceScale = { navController.navigate("distance_scale") },
                     onNavigateToTour = { navController.navigate("onboarding_tour") },
@@ -953,6 +954,15 @@ fun MainScreen(
                     onNavigateToSubscription = {
                         navController.navigate("subscription")
                     },
+                    onNavigateToBadges = { navController.navigate("badges") },
+                    onNavigateToRun = { id -> navController.navigate("run_summary/$id") },
+                )
+            }
+            // Trophy cabinet (server/badges.ts)
+            composable("badges") {
+                BadgesScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenRun = { id -> navController.navigate("run_summary/$id") },
                 )
             }
             // Compare 2–3 runs (comma-separated IDs)

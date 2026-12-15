@@ -381,6 +381,18 @@ interface ApiService {
     @POST("/api/run-compare/analysis")
     suspend fun compareRunsAnalysis(@Body request: live.airuncoach.airuncoach.network.model.RunCompareRequest): live.airuncoach.airuncoach.network.model.RunCompareAnalysisResponse
 
+    /** Trophy cabinet: every badge with progress and rarity (server/routes-badges.ts). */
+    @GET("/api/badges")
+    suspend fun getBadges(): live.airuncoach.airuncoach.network.model.BadgeCabinetResponse
+
+    /** Badges this run earned, its personal bests and the closest badges still to get. */
+    @GET("/api/runs/{id}/badges")
+    suspend fun getRunBadges(@Path("id") runId: String): live.airuncoach.airuncoach.network.model.RunBadgesResponse
+
+    /** Clears the "new" flag on badges (all of them when badgeIds is null). */
+    @POST("/api/badges/seen")
+    suspend fun markBadgesSeen(@Body request: live.airuncoach.airuncoach.network.model.MarkBadgesSeenRequest)
+
     @PATCH("/api/runs/{id}/rename")
     suspend fun renameRun(
         @Path("id") runId: String,
