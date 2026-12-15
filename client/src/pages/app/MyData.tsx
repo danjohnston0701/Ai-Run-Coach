@@ -10,6 +10,7 @@ import { fmtClock, fmtDate, fmtHuman, fmtMs, fmtPace, titleCase } from "@/lib/fo
 import { Panel, PageHeader, Pill, SectionTitle, Segmented, Skeleton, StatTile } from "@/components/app/kit";
 import { ChartCard } from "@/components/app/charts";
 import { TrendCard } from "@/components/app/TrendCard";
+import { ZONE_BOUNDS } from "@/lib/analytics";
 
 const PERIODS = [
   { value: 30, label: "1M", long: "1 month" },
@@ -243,7 +244,7 @@ export default function MyData() {
 
   // HR zone gridlines, as the app draws them: max = observed max (at least 185 bpm).
   const hrMax = Math.max(185, ...((t?.hrTrend ?? []) as any[]).map((p) => Number(p.value) || 0));
-  const zoneLines = [0.6, 0.7, 0.8, 0.9].map((f, i) => ({ value: Math.trunc(f * hrMax), label: `Z${i + 2}` }));
+  const zoneLines = [1, 2, 3, 4].map((z) => ({ value: Math.trunc(ZONE_BOUNDS[z] * hrMax), label: `Z${z + 1}` }));
   const anyTrend = t && ["aerobicEfficiencyTrend", "paceTrend", "hrTrend", "cadenceTrend", "elevationTrend"].some((k) => (t[k] ?? []).length > 0);
 
   return (

@@ -60,6 +60,19 @@ export type RoutePoint = {
 
 export type KmSplit = { km: number; time: number; pace: string };
 
+/** One phase of a session as it was run (runs.session_phases; Android SessionPhaseRecord). */
+export type SessionPhaseRecord = {
+  label: string; // "Warm-up", "Rep 2", "Recovery 2", "Cool-down"
+  kind: string; // "warmup" | "work" | "recovery" | "cooldown" | "steady"
+  rep?: number | null;
+  startSec: number;
+  endSec: number;
+  startM: number;
+  endM: number;
+  targetPaceMinSec?: number | null;
+  targetPaceMaxSec?: number | null;
+};
+
 export type Weather = {
   temperature?: number | null;
   humidity?: number | null;
@@ -99,6 +112,7 @@ export type Run = {
   minHeartRate?: number | null;
   routePoints?: RoutePoint[];
   kmSplits?: KmSplit[];
+  sessionPhases?: SessionPhaseRecord[] | null;
   heartRateData?: number[] | null;
   paceData?: number[] | null;
   cadenceData?: number[] | null;

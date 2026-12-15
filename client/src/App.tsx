@@ -36,6 +36,7 @@ const CoachRun = lazy(() => import("@/pages/CoachRun"));
 const Dashboard = lazy(() => import("@/pages/app/Dashboard"));
 const Runs = lazy(() => import("@/pages/app/Runs"));
 const RunDetail = lazy(() => import("@/pages/app/RunDetail"));
+const RunCompare = lazy(() => import("@/pages/app/RunCompare"));
 const Training = lazy(() => import("@/pages/app/Training"));
 const PlanDetail = lazy(() => import("@/pages/app/PlanDetail"));
 const NewPlan = lazy(() => import("@/pages/app/NewPlan"));
@@ -115,6 +116,7 @@ function Router() {
         {/* Signed in */}
         <Route path="/dashboard">{() => <Private component={Dashboard} />}</Route>
         <Route path="/runs">{() => <Private component={Runs} />}</Route>
+        <Route path="/runs/compare">{() => <Private component={RunCompare} />}</Route>
         <Route path="/runs/:id">{() => <Private component={RunDetail} />}</Route>
         <Route path="/training">{() => <Private component={Training} />}</Route>
         <Route path="/training/new">{() => <Private component={NewPlan} />}</Route>

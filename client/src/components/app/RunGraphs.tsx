@@ -22,6 +22,7 @@ import {
   riegel,
   tanakaMaxHr,
   WALK_CADENCE,
+  ZONE_BOUNDS,
   weatherIndex,
 } from "@/lib/analytics";
 import { ChartCard, Donut, DualAxisChart, HrPaceScatter, MetricAreaChart, ScoreRing } from "./charts";
@@ -121,7 +122,7 @@ function HrZonesCard({ run }: { run: Run }) {
   const pre = [run.timeInZone1, run.timeInZone2, run.timeInZone3, run.timeInZone4, run.timeInZone5].map((v) => Number(v) || 0);
   const usePre = pre.some((v) => v > 0);
   const secsPerSample = hr.length ? (Number(run.duration) || 0) / 1000 / hr.length : 0;
-  const t = [0.6, 0.7, 0.8, 0.9].map((f) => Math.trunc(f * maxHr));
+  const t = [1, 2, 3, 4].map((z) => Math.trunc(ZONE_BOUNDS[z] * maxHr));
   const counts = usePre ? pre : [0, 1, 2, 3, 4].map((z) => hr.filter((h) => hrZoneOf(h, maxHr) === z + 1).length * secsPerSample);
   const total = counts.reduce((a, b) => a + b, 0);
   if (total <= 0) return null;

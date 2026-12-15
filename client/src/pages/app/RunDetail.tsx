@@ -48,7 +48,7 @@ import {
 import { validPoints } from "@/lib/series";
 import { ErrorState, KV, Loading, Panel, Pill, SectionTitle, StatTile, TabBar } from "@/components/app/kit";
 import { PaceLegend, RunMap } from "@/components/app/RunMap";
-import { ChartCard, MetricAreaChart, SplitBars } from "@/components/app/charts";
+import { ChartCard, MetricAreaChart } from "@/components/app/charts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -56,6 +56,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Markdown } from "@/components/app/Markdown";
 import { EffortScoreCard, GraphsTab } from "@/components/app/RunGraphs";
 import { consistencyFraction } from "@/lib/analytics";
+import { EffortTraceCard, hasReps, KmSplitBarsCard, phaseConsistency, PulseCard, RepLabCard, SessionBreakdownCard, VARIABLE_PACE_TYPES } from "@/components/app/SessionSummaryCards";
 
 type Tab = "insights" | "group" | "summary" | "graphs" | "dynamics" | "data";
 
@@ -456,6 +457,12 @@ function InsightsTab({ run, pbHere }: { run: Run; pbHere: PersonalBest[] }) {
           )}
         </Panel>
 
+        {/* As on the apps (2026-11-22/23): rep lab for sessions with reps, then effort trace and
+            pulse on every run; each hides itself without enough data. */}
+        <RepLabCard run={run} />
+        <EffortTraceCard run={run} />
+        <PulseCard run={run} />
+
         <CoachingNotes notes={run.aiCoachingNotes ?? []} />
       </div>
 
@@ -800,10 +807,14 @@ function SummaryTab({ run }: { run: Run }) {
     .filter((s) => s.paceSec > 0);
   const fastest = splits.length ? Math.min(...splits.map((s) => s.paceSec)) : null;
   const slowest = splits.length ? Math.max(...splits.map((s) => s.paceSec)) : null;
-  const avg = splits.length ? splits.reduce((a, s) => a + s.paceSec, 0) / splits.length : null;
   // Same score as the Run score ring and the app (RunMetricRingsRow).
-  const cf = consistencyFraction(run);
-  const consistency = cf != null ? Math.round(cf * 100) : null;
+  // A session with reps is judged rep against rep; another variable-pace type isn't scored on
+  // km splits at all (Android PaceConsistencyCard / Session Consistency).
+  const reps = hasReps(run.sessionPhases);
+  const variable = VARIABLE_PACE_TYPES.has((run.workoutType ?? "").toLowerCase());
+  const repC = reps ? phaseConsistency(run.sessionPhases!, "work") : null;
+  const cf = reps || variable ? null : consistencyFraction(run);
+  const consistency = repC ? repC.score : cf != null ? Math.round(cf * 100) : null;
   const firstHalf = splits.slice(0, Math.floor(splits.length / 2));
   const secondHalf = splits.slice(Math.ceil(splits.length / 2));
   const mean = (xs: typeof splits) => xs.reduce((a, s) => a + s.paceSec, 0) / Math.max(1, xs.length);
@@ -812,13 +823,14 @@ function SummaryTab({ run }: { run: Run }) {
   return (
     <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
       <div className="space-y-4">
-        <ChartCard title="Km splits" subtitle={avg ? `Average ${fmtPace(avg)}/km — cyan bars beat it` : undefined}>
-          {splits.length ? (
-            <SplitBars splits={splits.map((s) => ({ km: s.km, paceSec: s.paceSec, label: String(s.km) }))} />
-          ) : (
+        <SessionBreakdownCard run={run} />
+        {splits.length >= 2 ? (
+          <KmSplitBarsCard run={run} distanceKm={runKm(run)} />
+        ) : (
+          <ChartCard title="Km splits">
             <div className="py-8 text-center text-sm text-ink-3">No full kilometre splits for this session.</div>
-          )}
-        </ChartCard>
+          </ChartCard>
+        )}
         {splits.length > 0 && (
           <Panel className="overflow-hidden">
             <table className="w-full text-sm">
@@ -858,7 +870,14 @@ function SummaryTab({ run }: { run: Run }) {
             <div className="grid grid-cols-2 gap-3">
               <StatTile label="Fastest km" value={fmtPace(fastest)} unit="/km" tone="green" size="sm" />
               <StatTile label="Slowest km" value={fmtPace(slowest)} unit="/km" tone="orange" size="sm" />
-              <StatTile label="Consistency" value={consistency ?? "—"} unit={consistency != null ? "/100" : undefined} tone="cyan" size="sm" />
+              <StatTile
+                label={repC ? "Rep consistency" : "Consistency"}
+                value={consistency ?? "—"}
+                unit={consistency != null ? "/100" : undefined}
+                tone="cyan"
+                size="sm"
+                hint={repC ? repC.label : variable || reps ? "Not scored on km splits" : undefined}
+              />
               <StatTile label="Split" value={negative == null ? "—" : negative ? "Negative" : "Positive"} tone="violet" size="sm" hint={negative ? "Second half faster" : negative === false ? "Second half slower" : undefined} />
             </div>
           </Panel>

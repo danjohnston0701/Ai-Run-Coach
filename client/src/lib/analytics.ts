@@ -118,12 +118,18 @@ export function consistencyFraction(run: Run): number | null {
   return clamp(1 - cv * 5, 0, 1);
 }
 
+/**
+ * Lower bound of zones 1–5 and the top of zone 5, as fractions of max HR. The ONE zone model
+ * (server/heart-rate-zones.ts ZONE_BOUNDS, Android HeartRateZones.ZONE_BOUNDS, iOS
+ * HeartRateZoneModel.swift): change them all together, never write zone percentages elsewhere.
+ */
+export const ZONE_BOUNDS = [0.55, 0.68, 0.79, 0.87, 0.93, 1.0] as const;
+
 export function hrZoneOf(hr: number, maxHr: number) {
-  if (hr < maxHr * 0.6) return 1;
-  if (hr < maxHr * 0.7) return 2;
-  if (hr < maxHr * 0.8) return 3;
-  if (hr < maxHr * 0.9) return 4;
-  return 5;
+  if (maxHr <= 0) return 1;
+  const pct = hr / maxHr;
+  for (let z = 5; z >= 2; z--) if (pct >= ZONE_BOUNDS[z - 1]) return z;
+  return 1;
 }
 
 /* ── Multi-metric cards ───────────────────────────────────────────────────── */
