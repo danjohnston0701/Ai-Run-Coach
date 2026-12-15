@@ -1,0 +1,23 @@
+[
+  {
+    "kind": "change",
+    "title": "Badges & Awards: 79 badges decided on the server, new Run Summary tab, celebration and trophy cabinet",
+    "platforms": ["server", "android", "ios"],
+    "body": "## What changed\n- **One badge engine on the server** (`server/badges.ts`): 79 badges in 11 categories (Firsts, Distance, Consistency, Speed, Endurance, Climbing, Training, Time of Day, All Weather, Explorer, Special Days), tiers bronze / silver / gold / platinum / legendary = 10 / 25 / 50 / 100 / 250 points. Christmas and New Year's Day are secret until earned.\n- **History counts.** The engine replays each runner's runs in order, so every badge is pinned to the run that earned it, with that run's date. Live on Railway now: the backfill gave **396 badges to 39 runners** in production.\n- **Rarity is real**: \"Only 3% of runners have this\", from who actually holds each badge.\n- **Calibrated on our data**: the median runner has 2 runs, so the first tiers come in week one. No day-streak badges on purpose (plans never schedule three running days in a row).\n- **Run Summary → Badges tab** (both apps): badges this run unlocked with points, personal bests, \"Nearly there\" progress (e.g. Mountain Goat 248 / 250 m), link to the cabinet.\n- **Celebration**: full-screen reveal of each new badge (rays, spark burst, tier, points, rarity), once, after the PB and goal dialogs. \"Next badge\" / \"Skip\".\n- **Trophy cabinet** (Profile → Badges & Awards): progress ring, points and tier counts, recently earned, nearly there, filters, every category as a medal grid, detail sheet with earned date, rarity and \"See the run that earned it\".\n\n## Why\nAndroid's Badges tab was a placeholder. iOS worked badges out on the phone, never saved them, and some were wrong (\"Streak\" always earned; \"Early Bird\" meant before 8 am in one card and before 6 am in another). The old unsaved \"Rate This Run\" stars are gone from iOS too.\n\n## Builds\n- **Android 2.1.4 (146)**: `~/Downloads/airuncoach-2.1.4-146.aab` (also carries 2.1.3's Garmin open prompt without the notification).\n- **iOS 1.8.46 (118)**: build-verified, archive from Xcode.\n- Server: live on Railway (auto-deployed from `main`).\n\nTested end to end on a Neon branch with the Android emulator (screenshots). iOS not yet seen on a simulator or device.",
+    "images": [
+      { "path": "badges-celebration.png", "caption": "Celebration after a run (1 of 7)" },
+      { "path": "badges-run-summary.png", "caption": "Run Summary → Badges tab" },
+      { "path": "badges-cabinet.png", "caption": "Trophy cabinet" },
+      { "path": "badges-cabinet-grid.png", "caption": "Category grid with progress on locked badges" },
+      { "path": "badges-detail.png", "caption": "Badge detail: earned date, rarity, link to the run" },
+      { "path": "badges-profile.png", "caption": "Profile card (per-medal NEW pills since removed; the count stays)" }
+    ]
+  },
+  {
+    "kind": "test_request",
+    "title": "Try the new badges on Android 2.1.4 and iOS 1.8.46",
+    "platforms": ["android", "ios"],
+    "status": "open",
+    "body": "Once 2.1.4 (Android) and 1.8.46 (iOS) are on your phones:\n- **Profile**: the Badges & Awards card shows your count, points and latest medals. Open it: does the cabinet look right, and are the earned dates on the right runs?\n- **After your next run**: does the celebration appear on the Run Summary (after any PB dialog), and does the Badges tab list what the run unlocked?\n- **iOS especially**: these screens haven't been seen on a simulator or device yet. Check the medals draw properly and the celebration's Next / Skip work.\n- Anything that feels wrong, too easy or too hard to earn: say which badge."
+  }
+]
