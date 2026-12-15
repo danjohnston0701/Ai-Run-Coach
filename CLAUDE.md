@@ -266,7 +266,7 @@ One push to one runner (e.g. "we've replied to your support ticket", since Gmail
 
 **Git remote:** in this repo the GitHub remote is named `correct`, not `origin` (`git push correct main`). The iOS repo uses `origin` and works on the `pre-launch-fixes` branch.
 
-Backend is deployed via Replit (`.replit`: autoscale deployment, `npm run build` then `npm run start`, health check at `/health`) to `https://airuncoach.live`, backed by Neon PostgreSQL. Deploys are not automatically triggered by `git push` — after merging backend fixes that need to take effect in production (e.g. anything touching cache-computation logic), a Replit redeploy is a separate step.
+**Backend is on Railway as of 2026-12-15** (Replit retired; see `RAILWAY_CUTOVER_PLAN.md`, `railway.json`): service `ai-run-coach-production.up.railway.app`, US East, serving `https://airuncoach.live` through Cloudflare DNS, backed by Neon PostgreSQL. **Railway auto-deploys every push to `main`**, so pushing server code ships it to production within minutes: there is no separate redeploy step any more, and nothing goes to `main` that isn't ready for production. Secrets/env vars (`GARMIN_LATEST_VERSION`, `ANDROID_LATEST_VERSION_CODE`, …) are set in Railway, not Replit. Older notes below that say "needs the Replit redeploy" predate this: that work is live once it's on `main`.
 
 ## Current state / open items (as of 2026-10-14)
 
