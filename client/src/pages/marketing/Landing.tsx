@@ -161,6 +161,7 @@ export function Nav() {
     ["/#watches", "Watches"],
     ["/#together", "Run together"],
     ["/pricing", "Pricing"],
+    ["/blog", "Blog"],
   ];
   return (
     <header className={cn("fixed inset-x-0 top-0 z-50 transition-colors", scrolled || open ? "border-b border-line/60 bg-root/85 backdrop-blur-xl" : "bg-transparent")}>
@@ -523,6 +524,9 @@ export function Footer() {
           </Link>
           <Link href="/pricing" className="hover:text-ink">
             Pricing
+          </Link>
+          <Link href="/blog" className="hover:text-ink">
+            Blog
           </Link>
           <Link href="/support" className="hover:text-ink">
             Support
