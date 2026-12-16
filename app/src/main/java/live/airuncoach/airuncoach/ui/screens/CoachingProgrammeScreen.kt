@@ -464,6 +464,15 @@ fun PlanSummaryCard(
                 PlanStatChip(R.drawable.icon_clock_vector, "${plan.totalWeeks} weeks")
                 PlanStatChip(R.drawable.icon_trending_vector, plan.experienceLevel.replaceFirstChar { it.uppercase() })
             }
+            if (plan.isPaused) {
+                Spacer(modifier = Modifier.height(Spacing.sm))
+                val since = live.airuncoach.airuncoach.ui.components.formatPausedSince(plan.pausedAt)
+                Text(
+                    if (since != null) "Paused since $since · tap to resume" else "Paused · tap to resume",
+                    style = AppTextStyles.small.copy(fontWeight = FontWeight.SemiBold),
+                    color = Colors.warning
+                )
+            }
         }
     }
 }
@@ -500,6 +509,9 @@ fun TrainingPlanDashboardScreen(
     val nextBlockTriggering by viewModel.nextBlockTriggering.collectAsState()
 
     var showAbandonDialog by remember { mutableStateOf(false) }
+    var showPauseDialog by remember { mutableStateOf(false) }
+    var showResumeDialog by remember { mutableStateOf(false) }
+    val resumePreview by viewModel.resumePreview.collectAsState()
     var showAddInjuryDialog by remember { mutableStateOf(false) }
 
     // Reload plan detail every time this screen is RESUMED — this covers:
@@ -603,6 +615,8 @@ fun TrainingPlanDashboardScreen(
                 onClearError = { viewModel.clearActionError() },
                 onShowAbandonDialog = { showAbandonDialog = true },
                 onAddInjury = { showAddInjuryDialog = true },
+                onPause = { showPauseDialog = true },
+                onResume = { viewModel.loadResumePreview(planId); showResumeDialog = true },
                 onViewAdaptations = { onViewAdaptations(planId) },
                 modifier = Modifier.fillMaxSize(),
                 pendingAdaptationsCount = pendingAdaptationsCount,
@@ -652,6 +666,23 @@ fun TrainingPlanDashboardScreen(
     }
 
 
+
+    // Pause / resume (server/plan-pause.ts)
+    if (showPauseDialog) {
+        live.airuncoach.airuncoach.ui.components.PausePlanDialog(
+            loading = actionLoading,
+            onDismiss = { showPauseDialog = false },
+            onConfirm = { reason -> showPauseDialog = false; viewModel.pausePlan(planId, reason) }
+        )
+    }
+    if (showResumeDialog) {
+        live.airuncoach.airuncoach.ui.components.ResumePlanDialog(
+            preview = resumePreview,
+            loading = actionLoading,
+            onDismiss = { showResumeDialog = false },
+            onConfirm = { showResumeDialog = false; viewModel.resumePlan(planId) }
+        )
+    }
 
     // Add Injury Dialog with Re-assessment option
     if (showAddInjuryDialog && state is PlanDetailState.Success) {
@@ -804,6 +835,8 @@ fun PlanDashboardContent(
     onAddInjury: () -> Unit,
     onViewAdaptations: () -> Unit,
     modifier: Modifier = Modifier,
+    onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
     pendingAdaptationsCount: Int = 0,
     viewModel: TrainingPlanViewModel? = null,
     blockStatus: live.airuncoach.airuncoach.network.model.BlockStatus? = null,
@@ -947,6 +980,18 @@ fun PlanDashboardContent(
         val isActuallyToday = todayWorkout?.isToday == true
         val isOverdue = todayWorkout?.isOverdue == true
         when {
+            // ── Paused: nothing to start; the card explains and offers Resume ──
+            details.plan.isPaused -> {
+                item {
+                    live.airuncoach.airuncoach.ui.components.PausedPlanCard(
+                        pausedAt = details.plan.pausedAt,
+                        pauseReason = details.plan.pauseReason,
+                        onResume = onResume,
+                        loading = actionLoading
+                    )
+                    Spacer(modifier = Modifier.height(Spacing.lg))
+                }
+            }
             // ── Today's (or overdue) session is past a free-trial plan's free ones ─
             workout != null && workout.locked && !workout.isCompleted -> {
                 item {
@@ -1108,6 +1153,23 @@ fun PlanDashboardContent(
                 Text("Add Injury/Condition")
             }
             
+            Spacer(modifier = Modifier.height(Spacing.md))
+
+            // Pause (illness, injury, travel) — or Resume when it's already paused
+            OutlinedButton(
+                onClick = if (details.plan.isPaused) onResume else onPause,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !actionLoading,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Colors.primary)
+            ) {
+                Icon(
+                    painterResource(if (details.plan.isPaused) R.drawable.icon_play_vector else R.drawable.icon_pause_vector),
+                    null, modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(Spacing.sm))
+                Text(if (details.plan.isPaused) "Resume Plan" else "Pause Plan")
+            }
+
             Spacer(modifier = Modifier.height(Spacing.md))
             
             OutlinedButton(

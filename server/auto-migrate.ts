@@ -32,6 +32,20 @@ export async function runAutoMigrations(): Promise<void> {
       name: "training_plans.trial_session_cap",
       sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS trial_session_cap INTEGER",
     },
+    // Pause / resume (server/plan-pause.ts). In the Drizzle schema, so they must exist before
+    // anything selects from training_plans.
+    {
+      name: "training_plans.paused_at",
+      sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS paused_at TIMESTAMP",
+    },
+    {
+      name: "training_plans.pause_reason",
+      sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS pause_reason TEXT",
+    },
+    {
+      name: "training_plans.schedule_shift_days",
+      sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS schedule_shift_days INTEGER DEFAULT 0",
+    },
     // training_plans.next_block_generating_at — set while a next block is being generated, on
     // any instance (generateNextBlock claims it atomically so autoscale instances can't build the
     // same weeks twice; the apps show "building the rest of your plan" while it's set). Not in

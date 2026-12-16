@@ -153,8 +153,13 @@ data class TrainingPlanSummary(
     // JSON shape: { prerequisiteChecks: string[], stopCriteria: string[], progressionGates: string[], disclaimer: string }
     @SerializedName("safetyDisclaimer") val safetyDisclaimer: String? = null,
     // Free-trial plan: only this many sessions are unlocked (null = full plan)
-    @SerializedName("trialSessionCap") val trialSessionCap: Int? = null
-)
+    @SerializedName("trialSessionCap") val trialSessionCap: Int? = null,
+    // Paused plan (status "paused"): when and why (illness / injury / travel / other)
+    @SerializedName("pausedAt") val pausedAt: String? = null,
+    @SerializedName("pauseReason") val pauseReason: String? = null
+) {
+    val isPaused: Boolean get() = status == "paused"
+}
 
 /** Full plan returned from GET /api/training-plans/details/:planId */
 data class TrainingPlanDetails(
@@ -250,7 +255,21 @@ data class WorkoutDetails(
 data class TodayWorkoutResponse(
     @SerializedName("workout") val workout: WorkoutDetails?,
     @SerializedName("isToday") val isToday: Boolean,
-    @SerializedName("isOverdue") val isOverdue: Boolean = false
+    @SerializedName("isOverdue") val isOverdue: Boolean = false,
+    @SerializedName("paused") val paused: Boolean = false
+)
+
+/** POST /api/training-plans/:planId/pause */
+data class PausePlanRequest(@SerializedName("reason") val reason: String?)
+
+/** GET /api/training-plans/:planId/resume-preview and POST …/resume: what resuming does. */
+data class ResumePlanInfo(
+    @SerializedName("resumeWeek") val resumeWeek: Int? = null,
+    @SerializedName("firstSessionDate") val firstSessionDate: String? = null,
+    @SerializedName("easeBack") val easeBack: Boolean = false,
+    @SerializedName("skippedSessions") val skippedSessions: Int = 0,
+    @SerializedName("pausedDays") val pausedDays: Int = 0,
+    @SerializedName("message") val message: String? = null
 )
 
 /** GET /api/training-plans/:planId/progress */

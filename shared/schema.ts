@@ -1498,6 +1498,13 @@ export const trainingPlans = pgTable("training_plans", {
   // Free-trial plan: only the first N non-rest sessions are unlocked and later blocks aren't
   // generated until the runner has AI Plans (server/plan-trial-cap.ts). NULL = no cap.
   trialSessionCap: integer("trial_session_cap"),
+  // Pause / resume (server/plan-pause.ts): when the runner paused (status 'paused'), and why
+  // (illness / injury / travel / other). Cleared on resume.
+  pausedAt: timestamp("paused_at"),
+  pauseReason: text("pause_reason"),
+  // Days the schedule has been moved forward in total (resumes and missed-week shifts), so the
+  // week-1 Monday the apps count weeks from can be found from shifted weeks (planWeekOneAnchor).
+  scheduleShiftDays: integer("schedule_shift_days").default(0),
   // Injury/safety — populated by AI when active injuries are present at plan creation time.
   // Stored as a JSON string: { medicalClearanceRequired, prerequisiteChecks, stopCriteria, progressionGates, disclaimer }
   safetyDisclaimer: text("safety_disclaimer"),

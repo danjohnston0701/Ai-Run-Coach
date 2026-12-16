@@ -19,6 +19,8 @@ import live.airuncoach.airuncoach.network.model.TrainingPlanDetails
 import live.airuncoach.airuncoach.network.model.TrainingPlanProgress
 import live.airuncoach.airuncoach.network.model.TrainingPlanSummary
 import live.airuncoach.airuncoach.network.model.TodayWorkoutResponse
+import live.airuncoach.airuncoach.network.model.PausePlanRequest
+import live.airuncoach.airuncoach.network.model.ResumePlanInfo
 import live.airuncoach.airuncoach.network.model.WeekProgress
 import retrofit2.HttpException
 import javax.inject.Inject
@@ -394,6 +396,54 @@ class TrainingPlanViewModel @Inject constructor(
             } catch (e: Exception) {
                 Log.e("TrainingPlanVM", "❌ Failed to cancel plan: ${e.message}", e)
                 _actionError.value = "Failed to cancel plan: ${e.message}"
+            } finally {
+                _actionLoading.value = false
+            }
+        }
+    }
+
+    // ── Pause / resume ────────────────────────────────────────────────────────
+    private val _resumePreview = MutableStateFlow<ResumePlanInfo?>(null)
+    val resumePreview: StateFlow<ResumePlanInfo?> = _resumePreview.asStateFlow()
+
+    fun pausePlan(planId: String, reason: String?) {
+        viewModelScope.launch {
+            _actionLoading.value = true
+            try {
+                val response = apiService.pausePlan(planId, PausePlanRequest(reason))
+                if (!response.isSuccessful) throw Exception("Server returned ${response.code()}")
+                _infoMessage.value = "Plan paused. Nothing is scheduled until you resume."
+                loadPlanDetail(planId, silent = true)
+            } catch (e: Exception) {
+                Log.e("TrainingPlanVM", "Failed to pause plan: ${e.message}", e)
+                _actionError.value = "Couldn't pause your plan. Please try again."
+            } finally {
+                _actionLoading.value = false
+            }
+        }
+    }
+
+    /** What resuming today would do, for the Resume dialog (null while loading or on failure). */
+    fun loadResumePreview(planId: String) {
+        _resumePreview.value = null
+        viewModelScope.launch {
+            _resumePreview.value = try { apiService.getResumePreview(planId) } catch (e: Exception) {
+                Log.w("TrainingPlanVM", "Resume preview failed: ${e.message}")
+                ResumePlanInfo(message = "Your plan picks up on your usual days.")
+            }
+        }
+    }
+
+    fun resumePlan(planId: String) {
+        viewModelScope.launch {
+            _actionLoading.value = true
+            try {
+                val result = apiService.resumePlan(planId)
+                _infoMessage.value = result.message ?: "Welcome back. Your plan is active again."
+                loadPlanDetail(planId, silent = true)
+            } catch (e: Exception) {
+                Log.e("TrainingPlanVM", "Failed to resume plan: ${e.message}", e)
+                _actionError.value = "Couldn't resume your plan. Please try again."
             } finally {
                 _actionLoading.value = false
             }

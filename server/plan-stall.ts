@@ -66,6 +66,8 @@ export async function shiftStalledPlans(now: Date = new Date(), notify = true): 
         await tx.update(trainingPlans).set({
           nextBlockAt: plan.nextBlockAt ? new Date(new Date(plan.nextBlockAt).getTime() + 7 * DAY_MS) : null,
           currentWeek: overdue.weekNumber,
+          // Recorded so planWeekOneAnchor can count weeks from the moved weeks (plan-pause.ts).
+          scheduleShiftDays: (plan.scheduleShiftDays ?? 0) + 7,
           // A race plan absorbs the lost week in the blocks still to generate.
           ...(plan.targetDate && !fullyGenerated && plan.totalWeeks > (plan.generatedThroughWeek ?? 0) + 1
             ? { totalWeeks: plan.totalWeeks - 1 } : {}),

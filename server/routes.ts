@@ -117,6 +117,8 @@ import { registerGroupRunNowRoutes, notifyGroupRunInvite } from "./routes-group-
 import { registerTeamRoutes } from "./routes-teams";
 import { registerRunEndTrimRoutes } from "./routes-run-end-trim";
 import { registerRunCompareRoutes } from "./routes-run-compare";
+import { registerPlanPauseRoutes } from "./routes-plan-pause";
+import { pausePlan, resumePlan, PlanPauseError } from "./plan-pause";
 import { registerBadgeRoutes } from "./routes-badges";
 import { registerLifecycleEmailRoutes } from "./routes-lifecycle-emails";
 import { registerHowToVideoRoutes } from "./routes-how-to-videos";
@@ -208,6 +210,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerTeamRoutes(app); // teams + coach console (/join/:code, /coach) — see teams.ts
   registerRunEndTrimRoutes(app, transformRunForAndroid); // "forgot to stop" Run Summary trim
   registerRunCompareRoutes(app); // compare 2–3 runs: overlays + AI "why"
+  registerPlanPauseRoutes(app); // pause / resume a training plan (plan-pause.ts)
   registerBadgeRoutes(app); // badges: trophy cabinet + per-run badges (server/badges.ts)
   registerLifecycleEmailRoutes(app); // welcome / trial reminder emails: unsubscribe + admin preview
   registerHowToVideoRoutes(app); // Connected Devices "watch the demo" videos
@@ -17264,7 +17267,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         .where(
           and(
             eq(trainingPlans.userId, userId),
-            eq(trainingPlans.status, "active"),
+            or(eq(trainingPlans.status, "active"), eq(trainingPlans.status, "paused")),
             eq(trainingPlans.goalType, goalType),
           )
         )
@@ -17574,9 +17577,13 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // Normalise cancelled/abandoned: "cancelled" is the UI-facing status,
       // but older plans may still be stored as "abandoned".
       const statusFilter = String(status);
+      // A paused plan is still the runner's current plan: it's listed under Active, with its
+      // status ("paused") for the badge (plan-pause.ts).
       const statusWhere = statusFilter === 'cancelled'
         ? or(eq(trainingPlans.status, 'cancelled'), eq(trainingPlans.status, 'abandoned'))
-        : eq(trainingPlans.status, statusFilter);
+        : statusFilter === 'active'
+          ? or(eq(trainingPlans.status, 'active'), eq(trainingPlans.status, 'paused'))
+          : eq(trainingPlans.status, statusFilter);
 
       const plans = await db
         .select()
@@ -17793,7 +17800,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       }
       
       res.json({
-        plan: { ...plan[0], trialSessionCap, createdAt: planWeekOneAnchor(plan[0].createdAt, weeksWithWorkouts) },
+        plan: { ...plan[0], trialSessionCap, createdAt: planWeekOneAnchor(plan[0].createdAt, weeksWithWorkouts, plan[0].scheduleShiftDays ?? 0) },
         weeks: weeksWithWorkouts,
         trialCap,
         generatingNextBlock,
@@ -18333,6 +18340,10 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
       // session gets that one back (as overdue) instead of a "you've used your free sessions"
       // card while they still have some.
       const [capPlan] = await db.select().from(trainingPlans).where(eq(trainingPlans.id, planId)).limit(1);
+      // Paused plan: no session today (older apps show "No session today"; newer ones the paused card).
+      if (capPlan?.status === 'paused') {
+        return res.json({ workout: null, isToday: false, isOverdue: false, paused: true });
+      }
       const lockedIds = capPlan ? await lockedWorkoutIdsForPlan(capPlan) : new Set<string>();
       const withLock = (w: typeof plannedWorkouts.$inferSelect) => ({ ...w, locked: lockedIds.has(w.id) });
 
@@ -18691,7 +18702,18 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         return res.status(400).json({ error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
       }
 
-      await db.update(trainingPlans).set({ status: normalisedStatus }).where(eq(trainingPlans.id, planId));
+      // Pausing and resuming move the schedule (plan-pause.ts), so they never just flip the status.
+      if (normalisedStatus === 'paused' || (normalisedStatus === 'active' && plan[0].status === 'paused')) {
+        try {
+          if (normalisedStatus === 'paused') await pausePlan(planId, userId, req.body?.reason ?? null);
+          else await resumePlan(planId, userId);
+        } catch (e) {
+          if (e instanceof PlanPauseError) return res.status(e.status).json({ error: e.message, code: e.code });
+          throw e;
+        }
+      } else {
+        await db.update(trainingPlans).set({ status: normalisedStatus, ...(normalisedStatus !== 'active' ? { pausedAt: null, pauseReason: null } : {}) } as any).where(eq(trainingPlans.id, planId));
+      }
       res.status(200).json({ success: true });
     } catch (error: any) {
       res.status(500).json({ error: "Failed to update plan status" });
@@ -18726,7 +18748,18 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         return res.status(400).json({ error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
       }
 
-      await db.update(trainingPlans).set({ status: normalisedStatus }).where(eq(trainingPlans.id, planId));
+      // Pausing and resuming move the schedule (plan-pause.ts), so they never just flip the status.
+      if (normalisedStatus === 'paused' || (normalisedStatus === 'active' && plan[0].status === 'paused')) {
+        try {
+          if (normalisedStatus === 'paused') await pausePlan(planId, userId, req.body?.reason ?? null);
+          else await resumePlan(planId, userId);
+        } catch (e) {
+          if (e instanceof PlanPauseError) return res.status(e.status).json({ error: e.message, code: e.code });
+          throw e;
+        }
+      } else {
+        await db.update(trainingPlans).set({ status: normalisedStatus, ...(normalisedStatus !== 'active' ? { pausedAt: null, pauseReason: null } : {}) } as any).where(eq(trainingPlans.id, planId));
+      }
       // Return empty response since client expects Response<Unit>
       res.setHeader("Content-Type", "application/json");
       res.status(200).send();
@@ -20329,21 +20362,26 @@ function buildShareNotFoundPage(): string {
  * Monday or early Tuesday in every timezone) instead — installed apps then show the right week
  * with no update. For every other plan that is the creation week's Monday, the same week as before.
  */
-export function planWeekOneAnchor(createdAt: any, weeks: any[]): any {
+export function planWeekOneAnchor(createdAt: any, weeks: any[], shiftDays = 0): any {
   const created = createdAt ? new Date(createdAt) : null;
   if (!created || isNaN(created.getTime())) return createdAt;
-  for (const w of weeks ?? []) {
-    const wo = (w.workouts ?? []).find((x: any) => x?.scheduledDate);
-    if (!wo || !w.weekNumber) continue;
-    const d = new Date(wo.scheduledDate);
-    if (isNaN(d.getTime())) continue;
+  // Latest week first: a resumed (or missed-week-shifted) plan has moved its later weeks forward,
+  // and the apps must count weeks from where the plan is now. Earlier weeks are the fallback, so
+  // shifts made before schedule_shift_days existed keep the old answer.
+  for (const w of [...(weeks ?? [])].sort((a: any, b: any) => (b.weekNumber ?? 0) - (a.weekNumber ?? 0))) {
+    // The week's latest session: a session done before a pause stays on its old date while the
+    // rest of its week moves forward, so the earliest one can be weeks behind.
+    const dates = (w.workouts ?? []).map((x: any) => (x?.scheduledDate ? new Date(x.scheduledDate) : null))
+      .filter((x: Date | null): x is Date => !!x && !isNaN(x.getTime()));
+    if (!dates.length || !w.weekNumber) continue;
+    const d = new Date(Math.max(...dates.map((x: Date) => x.getTime())));
     // Workouts are stored at the runner's local midnight as UTC, so the UTC date is their date.
     const monday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7) - (w.weekNumber - 1) * 7, 12);
     // Sanity window: week 1 starts in the week of creation or the next one. Outside it (odd data),
     // keep the real createdAt. Inside it this is the true week-1 Monday, which also fixes Android
     // parsing createdAt's UTC wall-clock as local time (NZ Monday morning = Sunday UTC → a week off).
     const day = 24 * 3600 * 1000;
-    return monday >= created.getTime() - 8 * day && monday <= created.getTime() + 8 * day ? new Date(monday) : createdAt;
+    if (monday >= created.getTime() - 8 * day && monday <= created.getTime() + (8 + Math.max(0, shiftDays)) * day) return new Date(monday);
   }
   return createdAt;
 }

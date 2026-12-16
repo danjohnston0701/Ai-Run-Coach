@@ -579,6 +579,16 @@ interface ApiService {
     @DELETE("/api/training-plans/{planId}")
     suspend fun deleteTrainingPlan(@Path("planId") planId: String): Response<Unit>
 
+    // ── Pause / resume (server/plan-pause.ts) ─────────────────────────────────
+    @POST("/api/training-plans/{planId}/pause")
+    suspend fun pausePlan(@Path("planId") planId: String, @Body request: PausePlanRequest): Response<Unit>
+
+    @GET("/api/training-plans/{planId}/resume-preview")
+    suspend fun getResumePreview(@Path("planId") planId: String): ResumePlanInfo
+
+    @POST("/api/training-plans/{planId}/resume")
+    suspend fun resumePlan(@Path("planId") planId: String): ResumePlanInfo
+
     // ── Rolling block generation ──────────────────────────────────────────────
     @GET("/api/training-plans/{planId}/block-status")
     suspend fun getBlockStatus(@Path("planId") planId: String): BlockStatus
