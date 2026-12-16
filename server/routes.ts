@@ -118,6 +118,8 @@ import { registerTeamRoutes } from "./routes-teams";
 import { registerRunEndTrimRoutes } from "./routes-run-end-trim";
 import { registerRunCompareRoutes } from "./routes-run-compare";
 import { registerPlanPauseRoutes } from "./routes-plan-pause";
+import { registerReadinessRoutes } from "./routes-readiness";
+import { readinessBriefingContext } from "./readiness";
 import { pausePlan, resumePlan, PlanPauseError } from "./plan-pause";
 import { registerBadgeRoutes } from "./routes-badges";
 import { registerLifecycleEmailRoutes } from "./routes-lifecycle-emails";
@@ -211,6 +213,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerRunEndTrimRoutes(app, transformRunForAndroid); // "forgot to stop" Run Summary trim
   registerRunCompareRoutes(app); // compare 2–3 runs: overlays + AI "why"
   registerPlanPauseRoutes(app); // pause / resume a training plan (plan-pause.ts)
+  registerReadinessRoutes(app); // daily readiness check-in (readiness.ts)
   registerBadgeRoutes(app); // badges: trophy cabinet + per-run badges (server/badges.ts)
   registerLifecycleEmailRoutes(app); // welcome / trial reminder emails: unsubscribe + admin preview
   registerHowToVideoRoutes(app); // Connected Devices "watch the demo" videos
@@ -11708,6 +11711,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         runnerName: firstNameOf(req.body.runnerName || user?.name),
         fitnessLevel: user?.fitnessLevel || undefined,
         runnerProfile: (await getRunnerProfile(req.user!.userId).catch(() => null))?.profile ?? null,
+        readinessContext: await readinessBriefingContext(req.user!.userId),
         // Training plan context for personalized coaching
         trainingPlanId: trainingPlanId,
         planGoalType: planGoalType,
@@ -12030,6 +12034,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         runnerName: firstNameOf(req.body.runnerName || user?.name),
         fitnessLevel: user?.fitnessLevel || undefined,
         runnerProfile: (await getRunnerProfile(req.user!.userId).catch(() => null))?.profile ?? null,
+        readinessContext: await readinessBriefingContext(req.user!.userId),
         // Training plan context — enables workout-specific coaching briefings
         trainingPlanId,
         planGoalType,
@@ -12194,6 +12199,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         runnerName: firstNameOf(req.body.runnerName || user?.name),
         fitnessLevel: user?.fitnessLevel || undefined,
         runnerProfile: (await getRunnerProfile(req.user!.userId).catch(() => null))?.profile ?? null,
+        readinessContext: await readinessBriefingContext(req.user!.userId),
         // Training plan context — enables workout-specific coaching briefings
         trainingPlanId,
         planGoalType,

@@ -727,6 +727,21 @@ fun WorkoutDetailScreen(
 
                 Spacer(modifier = Modifier.height(Spacing.md))
 
+                // Daily readiness check-in (server/readiness.ts): only for a session that's due.
+                // A swap or undo changes the session itself, so go back to the plan (which
+                // reloads) and the runner opens the session as it now is.
+                if (live.airuncoach.airuncoach.ui.components.readinessCheckInApplies(workout)) {
+                    val readinessContext = androidx.compose.ui.platform.LocalContext.current
+                    live.airuncoach.airuncoach.ui.components.ReadinessCheckInCard(
+                        workout = workout,
+                        onSessionChanged = { msg ->
+                            android.widget.Toast.makeText(readinessContext, msg, android.widget.Toast.LENGTH_LONG).show()
+                            onNavigateBack()
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(Spacing.md))
+                }
+
                 // Commits the current live-tracking selection (flushing any unconfirmed
                 // pending email) into WorkoutHolder so MainScreen can fold it into the
                 // RunSetupConfig built when the workout is actually started.

@@ -42,6 +42,16 @@ export async function runAutoMigrations(): Promise<void> {
       name: "training_plans.pause_reason",
       sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS pause_reason TEXT",
     },
+    // Daily readiness check-ins (server/readiness.ts)
+    {
+      name: "readiness_checkins",
+      sql: `CREATE TABLE IF NOT EXISTS readiness_checkins (
+        id SERIAL PRIMARY KEY, user_id VARCHAR NOT NULL, checkin_date DATE NOT NULL,
+        sleep SMALLINT NOT NULL, legs SMALLINT NOT NULL, energy SMALLINT NOT NULL,
+        score REAL NOT NULL, level TEXT NOT NULL, planned_workout_id VARCHAR, action TEXT,
+        original_workout JSONB, created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW(), UNIQUE (user_id, checkin_date))`,
+    },
     {
       name: "training_plans.schedule_shift_days",
       sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS schedule_shift_days INTEGER DEFAULT 0",

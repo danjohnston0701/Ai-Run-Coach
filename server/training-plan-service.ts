@@ -3113,8 +3113,11 @@ These are NEW constraints not present in the original plan. Prioritise managing 
         const sessionTypeContext = userProfile?.defaultSessionType ? `
 ✓ ATHLETE PREFERENCE: This runner prefers ${userProfile.defaultSessionType} sessions. Maintain this preference in any plan adjustments.` : '';
 
+        // The runner's own daily check-ins (server/readiness.ts) — never Garmin wellness data.
+        const readinessTrend = await (await import("./readiness")).readinessTrendForReassessment(userId);
+
         // Build AI prompt for plan reassessment
-        const prompt = `As an expert running coach, reassess this training plan based on real session performance data including live coaching signals from the run.${prostheticContext}${newInjuryContext}${sessionTypeContext}
+        const prompt = `As an expert running coach, reassess this training plan based on real session performance data including live coaching signals from the run.${prostheticContext}${newInjuryContext}${sessionTypeContext}${readinessTrend}
 
 TRAINING PLAN DETAILS:
 - Goal: ${plan.goalType}
