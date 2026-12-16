@@ -70,6 +70,13 @@ export interface PlanChatResponse {
 /** Per-process record of calls — read by the provider comparison (tools). */
 export const planAiUsage: Array<{ task: string; provider: PlanAiProvider; model: string; ms: number; inputTokens: number; outputTokens: number }> = [];
 
+// Current Claude models think by default (adaptive thinking) and the thinking counts against
+// max_tokens. Callers size maxTokens for the reply alone (OpenAI has no thinking), so a small
+// budget was spent on thinking and the JSON cut off: Run Compare's 1800 left ~250 tokens of
+// reply on Sonnet 5.5 (2026-12-16). Only tokens used are billed; the call streams, so a larger
+// limit can't time out.
+const CLAUDE_THINKING_HEADROOM = 16000;
+
 const JSON_ONLY = "Respond with one valid JSON object only — no prose before or after it, no code fences.";
 
 /** The JSON object in a reply that may carry stray text or fences around it. */
@@ -101,7 +108,7 @@ async function planChatWith(provider: PlanAiProvider, req: PlanChatRequest): Pro
       .map(m => ({ role: m.role as "user" | "assistant", content: m.content }));
     // Streamed: long plan replies can exceed the SDK's non-streaming time limit.
     const msg = await anthropicClient.messages
-      .stream({ model: CLAUDE_PLAN_MODEL, max_tokens: req.maxTokens, system, messages })
+      .stream({ model: CLAUDE_PLAN_MODEL, max_tokens: req.maxTokens + CLAUDE_THINKING_HEADROOM, system, messages })
       .finalMessage();
     const text = msg.content.map(b => (b.type === "text" ? b.text : "")).join("");
     planAiUsage.push({

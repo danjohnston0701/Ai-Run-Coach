@@ -214,7 +214,17 @@ function CompareContent({ data, state, onRetry }: { data: CompareResponse; state
         <div className="grid gap-4 lg:grid-cols-2">
           <SeriesChart title="Pace" subtitle="Higher is faster · hover to compare at any point" shown={shown} maxKm={maxKm} value={(p) => p.pace} invertY format={(v) => `${fmtPace(Math.round(v))}/km`} />
           {shown.length >= 2 && shown.some((s) => s.run.gap.length > 0) && <GapChart shown={shown} reference={reference} maxKm={maxKm} />}
-          {withHr.length > 0 && <SeriesChart title="Heart rate" subtitle="Lower at the same pace = fitter" shown={withHr} maxKm={maxKm} value={(p) => p.hr} format={(v) => `${Math.round(v)} bpm`} />}
+          {withHr.length > 0 && (
+            <SeriesChart
+              title="Heart rate"
+              subtitle="Lower at the same pace = fitter"
+              shown={withHr}
+              maxKm={maxKm}
+              value={(p) => p.hr}
+              format={(v) => `${Math.round(v)} bpm`}
+              note={withHr.length < shown.length ? `No heart rate was recorded on ${shown.filter((s) => !withHr.includes(s)).map((s) => s.label).join(" or ")}.` : undefined}
+            />
+          )}
           {withAlt.length > 0 && <SeriesChart title="Elevation" subtitle="Altitude along each run" shown={withAlt} maxKm={maxKm} value={(p) => p.alt} format={(v) => `${Math.round(v)} m`} />}
         </div>
       ) : (
@@ -460,6 +470,7 @@ function SeriesChart({
   value,
   invertY = false,
   format,
+  note,
 }: {
   title: string;
   subtitle: string;
@@ -468,6 +479,7 @@ function SeriesChart({
   value: (p: ComparePoint) => number | null;
   invertY?: boolean;
   format: (v: number) => string;
+  note?: string;
 }) {
   const lines: Line[] = shown
     .map((s) => ({ color: s.color, label: s.label, pts: s.run.series.map((p) => [p.d / 1000, value(p)] as [number, number | null]).filter((x): x is [number, number] => x[1] != null) }))
@@ -482,6 +494,7 @@ function SeriesChart({
     <OverlayChart
       title={title}
       subtitle={subtitle}
+      note={note}
       maxKm={maxKm}
       yMin={lo - pad}
       yMax={hi + pad}
@@ -511,6 +524,8 @@ function GapChart({ shown, reference, maxKm }: { shown: Shown[]; reference: Show
       yMax={max + span * 0.1}
       lines={lines}
       baseline={0}
+      baselineColor={reference.color}
+      note={`${reference.label} is the flat line at 0: the run the others are measured against.`}
       readout={(km) =>
         lines.map((l) => {
           const v = nearest(l.pts, km);
@@ -549,6 +564,8 @@ function OverlayChart({
   baseline,
   readout,
   yLabel,
+  baselineColor = "#718096",
+  note,
 }: {
   title: string;
   subtitle: string;
@@ -560,6 +577,8 @@ function OverlayChart({
   baseline?: number;
   readout: (km: number) => { color: string; label: string; text: string }[];
   yLabel: (v: number) => string;
+  baselineColor?: string;
+  note?: string;
 }) {
   const [wrap, width] = useWidth<HTMLDivElement>();
   const [scrub, setScrub] = useState<number | null>(null);
@@ -589,6 +608,7 @@ function OverlayChart({
     <Panel className="panel-pad min-w-0">
       <div className="text-xs font-bold uppercase tracking-wide text-ink-3">{title}</div>
       <div className="mt-0.5 text-xs text-ink-3">{subtitle}</div>
+      {note && <div className="mt-0.5 text-xs text-ink-2">{note}</div>}
       <div className="mt-2 flex h-6 flex-wrap items-center gap-x-3 text-xs">
         {values && scrub != null ? (
           <>
@@ -632,7 +652,7 @@ function OverlayChart({
               {Math.round(k)}
             </text>
           ))}
-          {baseline != null && <line x1={left} x2={width} y1={y(baseline)} y2={y(baseline)} stroke="#718096" strokeWidth={1.5} strokeDasharray="8 6" />}
+          {baseline != null && <line x1={left} x2={width} y1={y(baseline)} y2={y(baseline)} stroke={baselineColor} strokeWidth={1.5} strokeDasharray="8 6" />}
           {lines.map((l) => {
             let d = "";
             let prev = -1;

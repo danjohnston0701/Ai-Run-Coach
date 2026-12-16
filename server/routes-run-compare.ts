@@ -393,9 +393,11 @@ export function registerRunCompareRoutes(app: Express) {
         maxTokens: 1800,
       });
       let parsed: any;
+      const content = reply.choices[0]?.message?.content ?? "{}";
       try {
-        parsed = JSON.parse(reply.choices[0]?.message?.content ?? "{}");
-      } catch {
+        parsed = JSON.parse(content);
+      } catch (e: any) {
+        console.warn(`[RunCompare] bad JSON from ${reply.provider}/${reply.model} (finish ${reply.choices[0]?.finish_reason}, ${content.length} chars): ${e?.message}\n--- start: ${content.slice(0, 300)}\n--- end: ${content.slice(-300)}`);
         throw new Error("AI reply wasn't valid JSON");
       }
       const analysis = { ...cleanAnalysis(parsed, ids), generatedAt: new Date().toISOString() };

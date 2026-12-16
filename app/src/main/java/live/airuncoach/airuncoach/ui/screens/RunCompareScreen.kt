@@ -169,6 +169,7 @@ private fun CompareContent(
             }
             if (shown.any { r -> r.run.series.any { it.hr != null } }) {
                 Spacer(Modifier.height(Spacing.md))
+                val noHr = shown.filter { r -> r.run.series.none { it.hr != null } }
                 ChartCard(
                     title = "Heart rate",
                     subtitle = "Lower at the same pace = fitter",
@@ -176,7 +177,10 @@ private fun CompareContent(
                     maxKm = maxKm,
                     value = { p -> p.hr?.toDouble() },
                     invertY = false,
-                    format = { "${it.roundToInt()} bpm" }
+                    format = { "${it.roundToInt()} bpm" },
+                    note = noHr.takeIf { it.isNotEmpty() }?.let { runs ->
+                        "No heart rate was recorded on ${runs.joinToString(" or ") { it.label }}."
+                    }
                 )
             }
             if (shown.any { r -> r.run.series.count { it.alt != null } > 5 }) {
@@ -492,7 +496,8 @@ private fun ChartCard(
     maxKm: Double,
     value: (live.airuncoach.airuncoach.network.model.ComparePoint) -> Double?,
     invertY: Boolean,
-    format: (Double) -> String
+    format: (Double) -> String,
+    note: String? = null
 ) {
     val lines = shown.map { s -> s to s.run.series.mapNotNull { p -> value(p)?.let { (p.d / 1000.0) to it } } }
         .filter { it.second.size >= 2 }
@@ -511,7 +516,8 @@ private fun ChartCard(
         readout = { km ->
             lines.map { (s, pts) -> Triple(s.color, s.label, nearest(pts, km)?.let(format) ?: "–") }
         },
-        yLabel = format
+        yLabel = format,
+        note = note
     )
 }
 
@@ -531,6 +537,9 @@ private fun GapChartCard(shown: List<ShownRun>, reference: ShownRun, maxKm: Doub
         invertY = false,
         lines = lines.map { (s, pts) -> s.color to pts },
         baseline = 0.0,
+        baselineColor = reference.color,
+        // With two runs there's one line: the earlier run is the flat line it's measured against.
+        note = "${reference.label} is the flat line at 0: the run the others are measured against.",
         readout = { km ->
             lines.map { (s, pts) ->
                 Triple(s.color, s.label, nearest(pts, km)?.let { v ->
@@ -554,7 +563,9 @@ private fun OverlayChart(
     lines: List<Pair<Color, List<Pair<Double, Double>>>>,
     baseline: Double?,
     readout: (Double) -> List<Triple<Color, String, String>>,
-    yLabel: (Double) -> String
+    yLabel: (Double) -> String,
+    baselineColor: Color = Colors.textMuted,
+    note: String? = null
 ) {
     var scrubKm by remember { mutableStateOf<Double?>(null) }
     val measurer = rememberTextMeasurer()
@@ -562,6 +573,7 @@ private fun OverlayChart(
 
     SectionCard(title.uppercase()) {
         Text(subtitle, style = AppTextStyles.caption, color = Colors.textMuted)
+        note?.let { Text(it, style = AppTextStyles.caption, color = Colors.textSecondary) }
         Spacer(Modifier.height(Spacing.sm))
         val values = scrubKm?.let(readout)
         Row(Modifier.fillMaxWidth().height(22.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -623,7 +635,7 @@ private fun OverlayChart(
                 k += step
             }
             baseline?.let { b ->
-                drawLine(Colors.textMuted, Offset(left, y(b)), Offset(size.width, y(b)), 1.5f,
+                drawLine(baselineColor, Offset(left, y(b)), Offset(size.width, y(b)), 1.5f,
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
             }
             lines.forEach { (color, pts) ->
