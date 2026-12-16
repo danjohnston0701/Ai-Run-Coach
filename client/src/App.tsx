@@ -10,6 +10,7 @@ import { AppShell } from "@/components/app/AppShell";
 import { Loading } from "@/components/app/kit";
 import NotFound from "@/pages/not-found";
 import type { PageKey } from "@/seo/pages";
+import { TOPIC_PATHS } from "@/seo/topics";
 
 /**
  * A lazy page that can be loaded ahead of the first render. main.tsx preloads the
@@ -35,6 +36,7 @@ const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
 const PrivacyPolicy = preloadable(() => import("@/pages/PrivacyPolicy"));
 const TermsOfUse = preloadable(() => import("@/pages/TermsOfUse"));
 const Support = preloadable(() => import("@/pages/Support"));
+const TopicPage = preloadable(() => import("@/pages/marketing/TopicPage"));
 const ObserveLive = lazy(() => import("@/pages/ObserveLive"));
 const RunVideoShare = lazy(() => import("@/pages/RunVideoShare"));
 const AdminHub = lazy(() => import("@/pages/AdminHub"));
@@ -69,7 +71,10 @@ const Settings = lazy(() => import("@/pages/app/Settings"));
 function ScrollToTop() {
   const [location] = useLocation();
   useEffect(() => {
-    window.scrollTo(0, 0);
+    // Links like /#faq (the nav on the topic pages) land on their section.
+    const target = window.location.hash ? document.getElementById(window.location.hash.slice(1)) : null;
+    if (target) target.scrollIntoView();
+    else window.scrollTo(0, 0);
   }, [location]);
   return null;
 }
@@ -114,6 +119,9 @@ function Router() {
         <Route path="/privacy" component={PrivacyPolicy} />
         <Route path="/terms" component={TermsOfUse} />
         <Route path="/support" component={Support} />
+        {TOPIC_PATHS.map((p) => (
+          <Route key={p} path={p} component={TopicPage} />
+        ))}
         <Route path="/observe/:code" component={ObserveLive} />
         <Route path="/run-video/:id" component={RunVideoShare} />
         <Route path="/admin" component={AdminHub} />
@@ -171,6 +179,7 @@ export const PAGE_LOADERS: Record<PageKey, () => Promise<unknown>> = {
   privacy: PrivacyPolicy.preload,
   terms: TermsOfUse.preload,
   support: Support.preload,
+  topic: TopicPage.preload,
 };
 
 export default function App() {

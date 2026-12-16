@@ -22,6 +22,7 @@ import {
 import { APP_STORE_URL, GARMIN_STORE_URL, Logo, PLAY_STORE_URL } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { LANDING_FAQS, TOPICS } from "@/seo/topics";
 
 /* ── Store badges ─────────────────────────────────────────────────────────── */
 
@@ -145,7 +146,7 @@ function LiveCueDemo() {
 
 /* ── Page ─────────────────────────────────────────────────────────────────── */
 
-function Nav() {
+export function Nav() {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
@@ -155,11 +156,11 @@ function Nav() {
     return () => window.removeEventListener("scroll", on);
   }, []);
   const links = [
-    ["#coach", "Live coaching"],
-    ["#plans", "Training plans"],
-    ["#insights", "Insights"],
-    ["#watches", "Watches"],
-    ["#together", "Run together"],
+    ["/#coach", "Live coaching"],
+    ["/#plans", "Training plans"],
+    ["/#watches", "Watches"],
+    ["/#together", "Run together"],
+    ["/pricing", "Pricing"],
   ];
   return (
     <header className={cn("fixed inset-x-0 top-0 z-50 transition-colors", scrolled || open ? "border-b border-line/60 bg-root/85 backdrop-blur-xl" : "bg-transparent")}>
@@ -179,7 +180,7 @@ function Nav() {
             <Link href="/login">Sign in</Link>
           </Button>
           <Button asChild>
-            <a href="#download">Get the app</a>
+            <a href="/#download">Get the app</a>
           </Button>
         </div>
         <button className="rounded-lg p-2 text-ink-2 sm:hidden" onClick={() => setOpen((o) => !o)} aria-label="Menu">
@@ -198,7 +199,7 @@ function Nav() {
               <Link href="/login">Sign in</Link>
             </Button>
             <Button asChild className="flex-1">
-              <a href="#download" onClick={() => setOpen(false)}>
+              <a href="/#download" onClick={() => setOpen(false)}>
                 Get the app
               </a>
             </Button>
@@ -455,6 +456,26 @@ export default function Landing() {
         </div>
       </Section>
 
+      {/* Questions */}
+      <Section id="faq" className="py-20">
+        <h2 className="text-center text-3xl font-extrabold tracking-tight sm:text-5xl">Questions runners ask</h2>
+        <div className="mx-auto mt-10 max-w-3xl divide-y divide-line rounded-2xl border border-line">
+          {LANDING_FAQS.map((f) => (
+            <div key={f.q} className="p-5 sm:p-6">
+              <h3 className="font-semibold text-ink">{f.q}</h3>
+              <p className="mt-2 leading-relaxed text-ink-2">{f.a}</p>
+            </div>
+          ))}
+        </div>
+        <p className="mt-6 text-center text-sm text-ink-3">
+          More answers on the{" "}
+          <Link href="/support" className="text-brand hover:underline">
+            support page
+          </Link>
+          .
+        </p>
+      </Section>
+
       {/* Download */}
       <Section id="download" className="py-24 text-center">
         <img src="/marketing/app-icon.png" alt="" className="mx-auto h-20 w-20 rounded-[22px] shadow-[0_0_60px_-8px_rgba(0,212,255,0.7)]" />
@@ -470,9 +491,27 @@ export default function Landing() {
   );
 }
 
+const FOOTER_GROUPS = ["Watches", "Training plans", "Compare"] as const;
+
 export function Footer() {
   return (
     <footer className="border-t border-line/60">
+      <div className="mx-auto grid max-w-6xl gap-8 px-4 pt-10 sm:grid-cols-3 sm:px-6">
+        {FOOTER_GROUPS.map((g) => (
+          <div key={g}>
+            <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">{g}</div>
+            <ul className="mt-3 space-y-2 text-sm">
+              {TOPICS.filter((t) => t.group === g).map((t) => (
+                <li key={t.path}>
+                  <Link href={t.path} className="text-ink-2 hover:text-ink">
+                    {t.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div>
           <Logo compact />
@@ -481,6 +520,9 @@ export function Footer() {
         <nav className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-ink-2">
           <Link href="/login" className="hover:text-ink">
             Sign in
+          </Link>
+          <Link href="/pricing" className="hover:text-ink">
+            Pricing
           </Link>
           <Link href="/support" className="hover:text-ink">
             Support

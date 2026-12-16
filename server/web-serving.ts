@@ -9,6 +9,9 @@ import * as path from "node:path";
 // it only gets the wrong status code, so keep this in step with App.tsx.
 const SPA_ROUTES: RegExp[] = [
   /^\/(login|forgot-password|reset-password|privacy|terms|support|features)$/,
+  // Topic pages (client/src/seo/topics.ts; a test checks this list covers them).
+  /^\/(pricing|garmin|apple-watch|galaxy-watch|couch-to-5k|10k-training-plan|half-marathon-training-plan|marathon-training-plan|walking)$/,
+  /^\/compare\/(runna|strava|nike-run-club)$/,
   /^\/observe\/[^/]+$/,
   /^\/run-video\/[^/]+$/,
   /^\/admin(\/(ai-config|costs|dev-updates|push))?$/,

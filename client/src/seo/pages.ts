@@ -8,9 +8,12 @@
  * PerplexityBot…) see the real page. Every other route gets the plain SPA shell
  * with `X-Robots-Tag: noindex`.
  *
- * Adding a public page: add it here and to `PAGE_LOADERS` in App.tsx.
+ * Adding a public page: add it here and to `PAGE_LOADERS` in App.tsx. Device, goal,
+ * pricing and comparison pages are data in seo/topics.ts and need nothing else
+ * here; they still need their path in SPA_ROUTES (server/web-serving.ts).
  */
 import { APP_STORE_URL, GARMIN_STORE_URL, PLAY_STORE_URL } from "@/components/brand/Logo";
+import { TOPICS, topicByPath } from "@/seo/topics";
 
 export const SITE_URL = "https://airuncoach.live";
 export const SITE_NAME = "Ai Run Coach";
@@ -39,7 +42,7 @@ export const KEYWORDS = [
   "Galaxy Watch running app",
 ];
 
-export type PageKey = "landing" | "privacy" | "terms" | "support";
+export type PageKey = "landing" | "privacy" | "terms" | "support" | "topic";
 
 export interface SeoPage {
   path: string;
@@ -85,6 +88,16 @@ export const SEO_PAGES: SeoPage[] = [
     changefreq: "yearly",
     priority: 0.3,
   },
+  ...TOPICS.map(
+    (t): SeoPage => ({
+      path: t.path,
+      page: "topic",
+      title: t.title,
+      description: t.description,
+      changefreq: "monthly",
+      priority: t.group === "Compare" ? 0.7 : 0.8,
+    }),
+  ),
 ];
 
 const organization = {
@@ -146,8 +159,20 @@ export function structuredData(page: SeoPage, faqs?: { q: string; a: string }[])
     name: page.title,
     description: page.description,
     isPartOf: { "@id": `${SITE_URL}/#website` },
-    ...(page.page === "landing" ? { about: { "@id": `${SITE_URL}/#app` } } : {}),
+    ...(page.page === "landing" || page.page === "topic" ? { about: { "@id": `${SITE_URL}/#app` } } : {}),
   });
+  const topic = page.page === "topic" ? topicByPath(page.path) : undefined;
+  if (topic) {
+    graph.push(app);
+    graph.push({
+      "@type": "BreadcrumbList",
+      "@id": `${url}#breadcrumb`,
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: SITE_NAME, item: `${SITE_URL}/` },
+        { "@type": "ListItem", position: 2, name: topic.name, item: url },
+      ],
+    });
+  }
   if (faqs?.length) {
     graph.push({
       "@type": "FAQPage",

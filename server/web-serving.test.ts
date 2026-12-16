@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import express from "express";
-import { configureWebServing } from "./web-serving";
+import { configureWebServing, isSpaRoute } from "./web-serving";
+import { TOPIC_PATHS } from "../client/src/seo/topics";
 
 const html = '<html><div id="root">Ai Run Coach web app</div></html>';
 const prerenderedSupport = '<html><div id="root" data-prerendered="/support">Support FAQ</div></html>';
@@ -110,12 +111,16 @@ test("app routes get the app shell, marked noindex", async () => {
 });
 
 test("unknown pages are real 404s that still load the app's not-found page", async () => {
-  for (const path of ["/pricing", "/robots.php", "/runs/a/b"]) {
+  for (const path of ["/plans-and-prices", "/robots.php", "/runs/a/b"]) {
     const response = await fetch(base + path);
     assert.equal(response.status, 404, path);
     assert.equal(await response.text(), html);
     assert.equal(response.headers.get("x-robots-tag"), "noindex");
   }
+});
+
+test("every topic page in client/src/seo/topics.ts is a web route", () => {
+  for (const p of TOPIC_PATHS) assert.ok(isSpaRoute(p), `${p} missing from SPA_ROUTES`);
 });
 
 test("robots.txt is served as text, not the app", async () => {
