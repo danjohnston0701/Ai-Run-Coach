@@ -288,9 +288,9 @@ export default function ObserveLive() {
     if (live && session) {
       document.title = `${session.distanceCovered.toFixed(2)} km · ${runnerName} — Live`;
     } else if (ended) {
-      document.title = `${runnerName}'s run has finished — AI Run Coach`;
+      document.title = `${runnerName}'s run has finished — Ai Run Coach`;
     } else {
-      document.title = `Watch ${runnerName}'s live run — AI Run Coach`;
+      document.title = `Watch ${runnerName}'s live run — Ai Run Coach`;
     }
   }, [live, ended, session?.distanceCovered, runnerName]);
 
@@ -308,7 +308,7 @@ export default function ObserveLive() {
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 pb-6 flex flex-col">
         {phase === "loading" || (phase === "ready" && !session && !endedWithoutSession) ? (
           failures > 2 ? (
-            <CenteredMessage icon={<WifiOff className="w-10 h-10 text-muted-foreground" />} title="Can't reach AI Run Coach"
+            <CenteredMessage icon={<WifiOff className="w-10 h-10 text-muted-foreground" />} title="Can't reach Ai Run Coach"
               body="Check your connection. This page keeps trying automatically." />
           ) : (
             <CenteredMessage icon={<Loader2 className="w-10 h-10 text-primary animate-spin" />} title="Loading live run…" />
@@ -346,7 +346,7 @@ function Header({ runnerName, live, paused, watching }: { runnerName: string; li
       <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3">
         <a href="/" className="flex items-center gap-2 shrink-0">
           <img src="/logo-runner.png" alt="" className="w-8 h-8" />
-          <span className="font-display text-xl tracking-wide hidden sm:inline">AI RUN COACH</span>
+          <span className="font-display text-xl tracking-wide hidden sm:inline">Ai Run Coach</span>
         </a>
         <div className="flex-1 min-w-0 text-right sm:text-left sm:pl-4">
           <p className="font-display text-xl sm:text-2xl leading-none truncate">{runnerName}'s run</p>

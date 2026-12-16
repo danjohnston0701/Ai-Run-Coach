@@ -7,7 +7,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 
 // ─── Brand colours ────────────────────────────────────────────────────────────
-const TEAL       = "#00BFFF";   // hsl(190 100% 50%) – AI Run Coach primary
+const TEAL       = "#00BFFF";   // hsl(190 100% 50%) – Ai Run Coach primary
 const TEAL_GLOW  = "rgba(0,191,255,0.35)";
 const WHITE      = "#ffffff";
 

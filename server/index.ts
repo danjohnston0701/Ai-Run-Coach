@@ -182,7 +182,7 @@ function setupErrorHandler(app: express.Application) {
 
   // Healthcheck endpoint — registered BEFORE routes so Replit's probe always gets 200
   app.get(["/health", "/api/health"], (_req, res) => {
-    res.json({ status: "ok", service: "AI Run Coach API" });
+    res.json({ status: "ok", service: "Ai Run Coach API" });
   });
 
   // Deep health check: also proves the database answers. Used by the new host's deploy

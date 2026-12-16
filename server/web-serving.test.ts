@@ -7,7 +7,8 @@ import type { Server } from "node:http";
 import express from "express";
 import { configureWebServing } from "./web-serving";
 
-const html = '<html><div id="root">AI Run Coach web app</div></html>';
+const html = '<html><div id="root">Ai Run Coach web app</div></html>';
+const prerenderedSupport = '<html><div id="root" data-prerendered="/support">Support FAQ</div></html>';
 let root: string;
 let server: Server;
 let base: string;
@@ -25,6 +26,10 @@ before(async () => {
   writeFileSync(join(root, "static-build/ios/manifest.json"), '{"retiredExpoManifest":true}');
   writeFileSync(join(root, "assets/guide.txt"), "native app guide");
   writeFileSync(join(root, "attached_assets/generated_images/logo.txt"), "logo");
+  mkdirSync(join(root, "dist/public/_pages"), { recursive: true });
+  writeFileSync(join(root, "dist/public/_pages/support.html"), prerenderedSupport);
+  writeFileSync(join(root, "dist/public/_pages/manifest.json"), JSON.stringify({ "/support": "support.html" }));
+  writeFileSync(join(root, "dist/public/robots.txt"), "User-agent: *");
 
   const app = express();
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
@@ -80,7 +85,44 @@ test("retired manifest endpoint reports Gone", async () => {
 
 test("leftover testing files are not exposed", async () => {
   const response = await fetch(base + "/ios/manifest.json");
+  assert.equal(response.status, 404);
   assert.equal(await response.text(), html);
+});
+
+test("pre-rendered public pages are served as indexable HTML", async () => {
+  for (const path of ["/support", "/support/"]) {
+    const response = await fetch(base + path, { headers: { "user-agent": "GPTBot/1.0" } });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), prerenderedSupport);
+    assert.equal(response.headers.get("x-robots-tag"), null);
+  }
+  assert.equal((await fetch(base + "/_pages/support.html")).status, 404);
+  assert.equal((await fetch(base + "/_pages/manifest.json")).status, 404);
+});
+
+test("app routes get the app shell, marked noindex", async () => {
+  for (const path of ["/dashboard", "/runs/abc", "/coach/t1/players/u1", "/join/CODE"]) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200, path);
+    assert.equal(await response.text(), html);
+    assert.equal(response.headers.get("x-robots-tag"), "noindex");
+  }
+});
+
+test("unknown pages are real 404s that still load the app's not-found page", async () => {
+  for (const path of ["/pricing", "/robots.php", "/runs/a/b"]) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 404, path);
+    assert.equal(await response.text(), html);
+    assert.equal(response.headers.get("x-robots-tag"), "noindex");
+  }
+});
+
+test("robots.txt is served as text, not the app", async () => {
+  const response = await fetch(base + "/robots.txt");
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type")!, /text\/plain/);
+  assert.equal(await response.text(), "User-agent: *");
 });
 
 test("registered APIs still work and unknown APIs remain JSON 404s", async () => {

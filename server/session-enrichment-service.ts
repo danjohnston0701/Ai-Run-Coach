@@ -171,7 +171,7 @@ export async function enrichWorkoutBlock(
   const hasHeartRateSource = await userHasHeartRateSource(userId);
 
   // Load recent runs — include ALL sources (Garmin, Strava, native) for enrichment
-  // enrichment needs the best possible data, not just AI Run Coach runs
+  // enrichment needs the best possible data, not just Ai Run Coach runs
   const recentRuns = await db
     .select({
       avgPace: runs.avgPace,

@@ -244,7 +244,7 @@ export async function checkAndEnforceLimit(
     res.status(402).json({
       error: "trial_expired",
       message:
-        `Your ${FREE_TRIAL_DAYS}-day free trial has ended. Upgrade to a paid plan to continue using AI Run Coach.`,
+        `Your ${FREE_TRIAL_DAYS}-day free trial has ended. Upgrade to a paid plan to continue using Ai Run Coach.`,
       upgradeRequired: true,
     });
     return false;

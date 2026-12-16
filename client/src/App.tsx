@@ -9,15 +9,32 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppShell } from "@/components/app/AppShell";
 import { Loading } from "@/components/app/kit";
 import NotFound from "@/pages/not-found";
+import type { PageKey } from "@/seo/pages";
+
+/**
+ * A lazy page that can be loaded ahead of the first render. main.tsx preloads the
+ * page a pre-rendered URL needs (see seo/pages.ts), so React replaces the static
+ * HTML with the same page directly instead of flashing the Suspense fallback.
+ */
+function preloadable(load: () => Promise<{ default: ComponentType<any> }>) {
+  let loaded: ComponentType<any> | null = null;
+  const preload = () => load().then((m) => (loaded = m.default));
+  const Lazy = lazy(() => load().then((m) => ((loaded = m.default), m)));
+  const Page = (props: any) => {
+    const C = loaded;
+    return C ? <C {...props} /> : <Lazy {...props} />;
+  };
+  return Object.assign(Page, { preload });
+}
 
 // Public pages
-const Landing = lazy(() => import("@/pages/marketing/Landing"));
+const Landing = preloadable(() => import("@/pages/marketing/Landing"));
 const Login = lazy(() => import("@/pages/marketing/Login"));
 const ForgotPassword = lazy(() => import("@/pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
-const PrivacyPolicy = lazy(() => import("@/pages/PrivacyPolicy"));
-const TermsOfUse = lazy(() => import("@/pages/TermsOfUse"));
-const Support = lazy(() => import("@/pages/Support"));
+const PrivacyPolicy = preloadable(() => import("@/pages/PrivacyPolicy"));
+const TermsOfUse = preloadable(() => import("@/pages/TermsOfUse"));
+const Support = preloadable(() => import("@/pages/Support"));
 const ObserveLive = lazy(() => import("@/pages/ObserveLive"));
 const RunVideoShare = lazy(() => import("@/pages/RunVideoShare"));
 const AdminHub = lazy(() => import("@/pages/AdminHub"));
@@ -147,6 +164,14 @@ function Router() {
     </Suspense>
   );
 }
+
+/** Pages that have pre-rendered HTML, by seo/pages.ts `page` key. */
+export const PAGE_LOADERS: Record<PageKey, () => Promise<unknown>> = {
+  landing: Landing.preload,
+  privacy: PrivacyPolicy.preload,
+  terms: TermsOfUse.preload,
+  support: Support.preload,
+};
 
 export default function App() {
   return (

@@ -1,0 +1,36 @@
+# Ai Run Coach
+
+> Ai Run Coach is an AI running coach app. It talks to you in real time during every run or walk — about pace, heart-rate zones, hills, cadence, turns and your target time — then explains each run afterwards and builds adaptive training plans from your first 5K to a marathon. Available on iPhone and Android, with apps for Apple Watch, Garmin and Galaxy Watch (Wear OS). 30-day free trial, no card needed.
+
+The name is written "Ai Run Coach". People also search for it as AI Run Coach, AiRunCoach, Run Coach AI or AI Running Coach; these all mean this app (website: airuncoach.live).
+
+## What it does
+
+- **Live voice coaching:** a coach in your ear that reacts to what is happening on the run (pace against target, heart-rate zone, upcoming hills, cadence, km splits, the final stretch), not a pre-recorded script. You choose the coach's voice, accent and personality, from zen to tough love.
+- **Adaptive AI training plans:** plans for 5K, 10K, half marathon, marathon and ultra, plus goals that aren't races (getting fitter, losing weight, building endurance, coming back from injury, consistency). Plans start from the runner's own last 30 days of running, follow safe progression rules (weekly volume, long-run growth, rest days, at most two quality sessions a week), and move when a week is missed.
+- **One-off AI sessions:** intervals, hill repeats, fartlek (including heart-rate fartlek), tempo, easy and long runs, walk-run and walking sessions, each with phase-by-phase coaching.
+- **Post-run insights:** splits, pace, heart-rate zones, elevation, running dynamics, a written AI review of pacing and effort, personal bests, race predictions and long-term trends. Run Compare explains why one run was faster than another.
+- **Routes:** generated running routes with turn-by-turn voice navigation, and recognition of routes you run often.
+- **Watches:** start a coached session from Apple Watch (included with the iPhone app), Garmin (free on the Connect IQ Store: Forerunner, Fēnix, Venu, vívoactive and more) or Galaxy Watch / Wear OS (included with the Android app). The watch's own sensors drive the coaching.
+- **Together:** group runs with friends (coached individually, shared results) and live run sharing — friends and family follow your run on a map in their browser, no app needed.
+- **Web app:** review runs, trends, personal bests, plans, goals and group runs at https://airuncoach.live.
+- **Health data:** connects with Garmin, Apple Health and Health Connect; imports past runs, including a Strava data export.
+
+## Who it's for
+
+New runners doing their first 5K, regular runners training for a race, walkers, and runners returning from injury — anyone who wants coaching during the run rather than just numbers afterwards.
+
+## Pricing
+
+Free to download with a 30-day free trial (no card needed). After the trial there are Lite and Standard subscriptions, monthly or annual, priced per country in the App Store and Google Play.
+
+## Links
+
+- [Website](https://airuncoach.live/)
+- [Ai Run Coach on the App Store (iPhone, Apple Watch)](https://apps.apple.com/nz/app/ai-run-coach/id6762181649)
+- [Ai Run Coach on Google Play (Android, Galaxy Watch)](https://play.google.com/store/apps/details?id=live.airuncoach.airuncoach)
+- [Ai Run Coach on the Garmin Connect IQ Store](https://apps.garmin.com/en-NZ/apps/91452a05-d077-4707-a9a3-0e98277f6017)
+- [Support and FAQ](https://airuncoach.live/support)
+- [Privacy policy](https://airuncoach.live/privacy)
+- [Terms of use](https://airuncoach.live/terms)
+- Contact: support@airuncoach.live

@@ -12,14 +12,14 @@ import { useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 
-const FAQS = [
+export const FAQS = [
   {
     q: "How do I reset my password?",
-    a: "Open the AI Run Coach app and tap 'Sign In'. Below the sign-in form, tap 'Forgot Password?', enter the email address linked to your account, and we'll send you a reset link. The link expires after 1 hour. You can also visit airuncoach.live/forgot-password on the web.",
+    a: "Open the Ai Run Coach app and tap 'Sign In'. Below the sign-in form, tap 'Forgot Password?', enter the email address linked to your account, and we'll send you a reset link. The link expires after 1 hour. You can also visit airuncoach.live/forgot-password on the web.",
   },
   {
     q: "Why isn't GPS tracking working during my run?",
-    a: "Make sure Location Services are enabled for AI Run Coach. On iPhone go to Settings → Privacy & Security → Location Services → AI Run Coach → set to 'While Using' or 'Always'. On Android go to Settings → Apps → AI Run Coach → Permissions → Location. Also ensure you start your run outdoors with a clear view of the sky to get a GPS fix before beginning.",
+    a: "Make sure Location Services are enabled for Ai Run Coach. On iPhone go to Settings → Privacy & Security → Location Services → Ai Run Coach → set to 'While Using' or 'Always'. On Android go to Settings → Apps → Ai Run Coach → Permissions → Location. Also ensure you start your run outdoors with a clear view of the sky to get a GPS fix before beginning.",
   },
   {
     q: "How do I sync my Garmin watch?",
@@ -27,7 +27,7 @@ const FAQS = [
   },
   {
     q: "The AI coach isn't speaking — how do I fix it?",
-    a: "Check that your phone isn't on silent or Do Not Disturb and that the AI Run Coach app has permission to play audio. In the app go to Settings → Coach Settings and make sure 'Voice Coaching' is enabled. If you're using Bluetooth headphones, try reconnecting them before starting your run. If the issue persists, restart the app.",
+    a: "Check that your phone isn't on silent or Do Not Disturb and that the Ai Run Coach app has permission to play audio. In the app go to Settings → Coach Settings and make sure 'Voice Coaching' is enabled. If you're using Bluetooth headphones, try reconnecting them before starting your run. If the issue persists, restart the app.",
   },
   {
     q: "How do I delete my account and data?",
@@ -35,7 +35,7 @@ const FAQS = [
   },
   {
     q: "How do I cancel my subscription?",
-    a: "Subscriptions are managed through the App Store (iOS) or Google Play (Android). To cancel: on iPhone, go to Settings → your name → Subscriptions → AI Run Coach → Cancel Subscription. On Android, open Google Play → tap your profile → Payments & subscriptions → Subscriptions → AI Run Coach → Cancel. Cancelling stops future renewals; you retain access until the end of your billing period.",
+    a: "Subscriptions are managed through the App Store (iOS) or Google Play (Android). To cancel: on iPhone, go to Settings → your name → Subscriptions → Ai Run Coach → Cancel Subscription. On Android, open Google Play → tap your profile → Payments & subscriptions → Subscriptions → Ai Run Coach → Cancel. Cancelling stops future renewals; you retain access until the end of your billing period.",
   },
 ];
 
@@ -151,7 +151,7 @@ export default function Support() {
           </Button>
           <div>
             <h1 className="text-2xl font-display font-bold uppercase tracking-tight">Support</h1>
-            <p className="text-xs text-muted-foreground">AI Run Coach Help Center</p>
+            <p className="text-xs text-muted-foreground">Ai Run Coach Help Center</p>
           </div>
         </div>
       </div>
@@ -430,7 +430,7 @@ export default function Support() {
 
         {/* Footer note */}
         <p className="text-center text-xs text-muted-foreground pb-8">
-          AI Run Coach · <a href="/privacy" className="hover:text-primary transition-colors">Privacy Policy</a> · <a href="/terms" className="hover:text-primary transition-colors">Terms of Use</a>
+          Ai Run Coach · <a href="/privacy" className="hover:text-primary transition-colors">Privacy Policy</a> · <a href="/terms" className="hover:text-primary transition-colors">Terms of Use</a>
         </p>
       </div>
     </div>

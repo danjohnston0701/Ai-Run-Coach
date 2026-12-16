@@ -57,7 +57,7 @@ export async function sendSupportEmail(opts: {
 
   // Notify the support team
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to: notifyEmail,
     replyTo: opts.email,
     subject: `[Support] ${subjectLine}`,
@@ -65,7 +65,7 @@ export async function sendSupportEmail(opts: {
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #0A0A1A; color: #ffffff; border-radius: 12px; overflow: hidden;">
         <div style="background: linear-gradient(135deg, #00D4FF 0%, #0099CC 100%); padding: 32px; text-align: center;">
-          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">AI Run Coach — Support Request</h1>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">Ai Run Coach — Support Request</h1>
         </div>
         <div style="padding: 40px 32px;">
           <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
@@ -103,13 +103,13 @@ async function sendSupportAutoReply(
 ): Promise<void> {
   const opts = { name, email, message };
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to: opts.email,
-    subject: "We've received your support request — AI Run Coach",
+    subject: "We've received your support request — Ai Run Coach",
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #0A0A1A; color: #ffffff; border-radius: 12px; overflow: hidden;">
         <div style="background: linear-gradient(135deg, #00D4FF 0%, #0099CC 100%); padding: 32px; text-align: center;">
-          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">AI Run Coach</h1>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">Ai Run Coach</h1>
         </div>
         <div style="padding: 40px 32px;">
           <h2 style="margin: 0 0 16px; font-size: 20px; color: #ffffff;">Hi ${opts.name},</h2>
@@ -119,11 +119,11 @@ async function sendSupportAutoReply(
             <p style="margin: 0; color: #e2e8f0; font-size: 14px; line-height: 1.6; white-space: pre-wrap;">${opts.message}</p>
           </div>
           <p style="margin: 0; color: #94a3b8; font-size: 14px; line-height: 1.6;">While you wait, you may find an answer in our <a href="https://airuncoach.live/support" style="color: #00D4FF;">Help Centre</a>.</p>
-          <p style="margin: 24px 0 0; color: #64748b; font-size: 13px;">The AI Run Coach Team</p>
+          <p style="margin: 24px 0 0; color: #64748b; font-size: 13px;">The Ai Run Coach Team</p>
         </div>
       </div>
     `,
-    text: `Hi ${opts.name},\n\nThanks for reaching out! We've received your support request and will get back to you within 24 hours.\n\nYour message:\n${opts.message}\n\nThe AI Run Coach Team`,
+    text: `Hi ${opts.name},\n\nThanks for reaching out! We've received your support request and will get back to you within 24 hours.\n\nYour message:\n${opts.message}\n\nThe Ai Run Coach Team`,
   });
 }
 
@@ -143,7 +143,7 @@ export async function sendInterestRegistrationEmail(opts: {
 
   // Notify the team
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to: notifyEmail,
     replyTo: opts.email,
     subject: `[Interest Registration] ${opts.name} from ${opts.country}`,
@@ -167,24 +167,24 @@ export async function sendInterestRegistrationEmail(opts: {
 
   // Confirmation to the user
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to: opts.email,
-    subject: "You're on the list — AI Run Coach",
+    subject: "You're on the list — Ai Run Coach",
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #0A0A1A; color: #ffffff; border-radius: 12px; overflow: hidden;">
         <div style="background: linear-gradient(135deg, #00D4FF 0%, #0099CC 100%); padding: 32px; text-align: center;">
-          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">AI Run Coach</h1>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">Ai Run Coach</h1>
         </div>
         <div style="padding: 40px 32px;">
           <h2 style="margin: 0 0 16px; font-size: 20px; color: #ffffff;">Hi ${opts.name}, you're on the list! 🏃</h2>
-          <p style="margin: 0 0 16px; color: #94a3b8; line-height: 1.6;">Thanks for registering your interest in AI Run Coach. We'll keep you updated on our development progress and let you know as soon as the app is ready to download.</p>
+          <p style="margin: 0 0 16px; color: #94a3b8; line-height: 1.6;">Thanks for registering your interest in Ai Run Coach. We'll keep you updated on our development progress and let you know as soon as the app is ready to download.</p>
           <p style="margin: 0 0 24px; color: #94a3b8; line-height: 1.6;">In the meantime, feel free to explore our website to learn more about the features we're building for you.</p>
-          <a href="https://airuncoach.live" style="display: inline-block; background: #00D4FF; color: #0A0A1A; font-weight: 700; font-size: 14px; padding: 14px 32px; border-radius: 999px; text-decoration: none; letter-spacing: 1px; text-transform: uppercase;">Visit AI Run Coach</a>
-          <p style="margin: 32px 0 0; color: #64748b; font-size: 13px;">The AI Run Coach Team</p>
+          <a href="https://airuncoach.live" style="display: inline-block; background: #00D4FF; color: #0A0A1A; font-weight: 700; font-size: 14px; padding: 14px 32px; border-radius: 999px; text-decoration: none; letter-spacing: 1px; text-transform: uppercase;">Visit Ai Run Coach</a>
+          <p style="margin: 32px 0 0; color: #64748b; font-size: 13px;">The Ai Run Coach Team</p>
         </div>
       </div>
     `,
-    text: `Hi ${opts.name},\n\nThanks for registering your interest in AI Run Coach! We'll keep you updated on development progress and let you know when the app is available to download.\n\nThe AI Run Coach Team`,
+    text: `Hi ${opts.name},\n\nThanks for registering your interest in Ai Run Coach! We'll keep you updated on development progress and let you know when the app is available to download.\n\nThe Ai Run Coach Team`,
   });
 }
 
@@ -193,13 +193,13 @@ export async function sendPasswordResetEmail(to: string, resetToken: string): Pr
   const resetUrl = `https://airuncoach.live/reset-password?token=${resetToken}`;
 
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to,
-    subject: "Reset your AI Run Coach password",
+    subject: "Reset your Ai Run Coach password",
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #0A0A1A; color: #ffffff; border-radius: 12px; overflow: hidden;">
         <div style="background: linear-gradient(135deg, #00D4FF 0%, #0099CC 100%); padding: 32px; text-align: center;">
-          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">AI Run Coach</h1>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">Ai Run Coach</h1>
         </div>
         <div style="padding: 40px 32px;">
           <h2 style="margin: 0 0 16px; font-size: 20px; color: #ffffff;">Reset your password</h2>
@@ -210,7 +210,7 @@ export async function sendPasswordResetEmail(to: string, resetToken: string): Pr
         </div>
       </div>
     `,
-    text: `Reset your AI Run Coach password\n\nClick this link to reset your password (expires in 1 hour):\n${resetUrl}\n\nIf you didn't request this, you can safely ignore this email.`,
+    text: `Reset your Ai Run Coach password\n\nClick this link to reset your password (expires in 1 hour):\n${resetUrl}\n\nIf you didn't request this, you can safely ignore this email.`,
   });
 }
 
@@ -246,7 +246,7 @@ export async function sendObserverInvitationEmail(
          </div>`;
 
     await client.emails.send({
-      from: `AI Run Coach <${fromEmail}>`,
+      from: `Ai Run Coach <${fromEmail}>`,
       to: email,
       subject: `${runnerName} invited you to watch their run`,
       html: `
@@ -265,11 +265,11 @@ export async function sendObserverInvitationEmail(
             ${codeDisplayHtml}
             <p style="margin: 24px 0 0; color: #64748b; font-size: 12px;">This link will expire in 7 days.</p>
             <hr style="border: none; border-top: 1px solid #1a1a2e; margin: 32px 0; opacity: 0.5;" />
-            <p style="margin: 0; color: #64748b; font-size: 12px;">AI Run Coach — Your personal running coach</p>
+            <p style="margin: 0; color: #64748b; font-size: 12px;">Ai Run Coach — Your personal running coach</p>
           </div>
         </div>
       `,
-      text: `${runnerName} invited you to watch their run!\n\nFollow their live location, route and stats right in your browser. No app to download and no account needed:\n${webLink}\n\nAlready have the Ai Run Coach app? Tap "Observe Live Run" on the login screen and enter the code ${inviteCode} (or open ${deepLink}).\n\nThis link will expire in 7 days.\n\n---\nAI Run Coach — Your personal running coach`,
+      text: `${runnerName} invited you to watch their run!\n\nFollow their live location, route and stats right in your browser. No app to download and no account needed:\n${webLink}\n\nAlready have the Ai Run Coach app? Tap "Observe Live Run" on the login screen and enter the code ${inviteCode} (or open ${deepLink}).\n\nThis link will expire in 7 days.\n\n---\nAi Run Coach — Your personal running coach`,
     });
 
     console.log(`[Email] Observer invitation sent to ${email} for session ${sessionId} (code: ${inviteCode || 'MISSING'})`);
@@ -306,7 +306,7 @@ export async function sendFriendLiveRunInvitationEmail(
       : '';
 
     await client.emails.send({
-      from: `AI Run Coach <${fromEmail}>`,
+      from: `Ai Run Coach <${fromEmail}>`,
       to: email,
       subject: `${runnerName} invited you to watch their run`,
       html: `
@@ -325,11 +325,11 @@ export async function sendFriendLiveRunInvitationEmail(
             ${codeHtml}
             <p style="margin: 24px 0 0; color: #64748b; font-size: 12px; text-align: center;">You may also receive a push notification in the app</p>
             <hr style="border: none; border-top: 1px solid #1a1a2e; margin: 32px 0; opacity: 0.5;" />
-            <p style="margin: 0; color: #64748b; font-size: 12px;">AI Run Coach — Your personal running coach</p>
+            <p style="margin: 0; color: #64748b; font-size: 12px;">Ai Run Coach — Your personal running coach</p>
           </div>
         </div>
       `,
-      text: `${runnerName} invited you to watch their run!\n\nFollow their live location, route and stats right in your browser, no app needed:\n${webLink}\n\nPrefer the app? Open Ai Run Coach, tap "Observe Live Run" and enter the code ${inviteCode} (or open ${appLink}).\n\n---\nAI Run Coach — Your personal running coach`,
+      text: `${runnerName} invited you to watch their run!\n\nFollow their live location, route and stats right in your browser, no app needed:\n${webLink}\n\nPrefer the app? Open Ai Run Coach, tap "Observe Live Run" and enter the code ${inviteCode} (or open ${appLink}).\n\n---\nAi Run Coach — Your personal running coach`,
     });
 
     console.log(`[Email] Friend live-run invitation sent to ${email} from ${runnerName} (code: ${inviteCode || 'MISSING'})`);
@@ -347,7 +347,7 @@ export async function sendFriendLiveRunInvitationEmail(
 export async function sendInternalEmail(opts: { subject: string; html: string; text: string; to?: string | null }): Promise<void> {
   const { client, fromEmail } = await getResendClient();
   const to = opts.to || process.env.SUPPORT_NOTIFICATION_EMAIL || "support@airuncoach.live";
-  await client.emails.send({ from: `AI Run Coach <${fromEmail}>`, to, subject: opts.subject, html: opts.html, text: opts.text });
+  await client.emails.send({ from: `Ai Run Coach <${fromEmail}>`, to, subject: opts.subject, html: opts.html, text: opts.text });
 }
 
 export async function sendAccountDeletionNotification(opts: {
@@ -363,7 +363,7 @@ export async function sendAccountDeletionNotification(opts: {
 
   // Notify the support team about the deletion
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to: notifyEmail,
     subject: `[Account Deletion] User requested account removal`,
     html: `
@@ -401,28 +401,28 @@ export async function sendEmailVerificationEmail(opts: {
   const { client, fromEmail } = await getResendClient();
 
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to: opts.email,
-    subject: "Verify your AI Run Coach account",
+    subject: "Verify your Ai Run Coach account",
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #0A0A1A; color: #ffffff; border-radius: 12px; overflow: hidden;">
         <div style="background: linear-gradient(135deg, #00D4FF 0%, #0099CC 100%); padding: 32px; text-align: center;">
-          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">AI Run Coach</h1>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0A0A1A;">Ai Run Coach</h1>
         </div>
         <div style="padding: 40px 32px;">
           <h2 style="margin: 0 0 16px; font-size: 20px; color: #ffffff;">Verify your email, ${opts.name} 🏃</h2>
-          <p style="margin: 0 0 24px; color: #94a3b8; line-height: 1.6;">Welcome to AI Run Coach! Enter the 6-digit code below in the app to verify your email address. This code expires in <strong style="color: #ffffff;">24 hours</strong>.</p>
+          <p style="margin: 0 0 24px; color: #94a3b8; line-height: 1.6;">Welcome to Ai Run Coach! Enter the 6-digit code below in the app to verify your email address. This code expires in <strong style="color: #ffffff;">24 hours</strong>.</p>
           <div style="text-align: center; margin: 32px 0;">
             <div style="display: inline-block; background: #111827; border: 2px solid #00D4FF; border-radius: 12px; padding: 20px 40px;">
               <span style="font-size: 36px; font-weight: 800; letter-spacing: 12px; color: #00D4FF; font-family: monospace;">${opts.otp}</span>
             </div>
           </div>
           <p style="margin: 0 0 8px; color: #64748b; font-size: 13px; text-align: center;">If you didn't create an account, you can safely ignore this email.</p>
-          <p style="margin: 0; color: #64748b; font-size: 13px; text-align: center;">The AI Run Coach Team</p>
+          <p style="margin: 0; color: #64748b; font-size: 13px; text-align: center;">The Ai Run Coach Team</p>
         </div>
       </div>
     `,
-    text: `Welcome to AI Run Coach, ${opts.name}!\n\nYour email verification code is: ${opts.otp}\n\nThis code expires in 24 hours.\n\nIf you didn't create an account, you can safely ignore this email.\n\nThe AI Run Coach Team`,
+    text: `Welcome to Ai Run Coach, ${opts.name}!\n\nYour email verification code is: ${opts.otp}\n\nThis code expires in 24 hours.\n\nIf you didn't create an account, you can safely ignore this email.\n\nThe Ai Run Coach Team`,
   });
 
   console.log(`[Email] Email verification OTP sent to ${opts.email}`);
@@ -467,7 +467,7 @@ export async function sendUsageThresholdAlert(opts: {
     : `Your allowance resets on the 1st of next month, or upgrade now for more headroom.`;
 
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to: opts.email,
     subject: `You've used ${pct}% of your ${label} this month`,
     html: `
@@ -481,16 +481,16 @@ export async function sendUsageThresholdAlert(opts: {
           <div style="background: #1a1a2e; border-radius: 8px; padding: 20px; border-left: 3px solid #00E5FF;">
             <p style="margin: 0; color: #e2e8f0; font-size: 14px;">${nudge}</p>
           </div>
-          <p style="margin: 24px 0 0; color: #64748b; font-size: 12px;">Open AI Run Coach → Profile → Subscription to see your usage or change plan.</p>
+          <p style="margin: 24px 0 0; color: #64748b; font-size: 12px;">Open Ai Run Coach → Profile → Subscription to see your usage or change plan.</p>
         </div>
       </div>
     `,
-    text: `Hi ${firstName},\n\nYou've used ${usedStr}${unit} of ${opts.limit}${unit} ${label} on your ${tierLabel} this month (${pct}%).\n\n${nudge}\n\nOpen AI Run Coach → Profile → Subscription to see your usage or change plan.`,
+    text: `Hi ${firstName},\n\nYou've used ${usedStr}${unit} of ${opts.limit}${unit} ${label} on your ${tierLabel} this month (${pct}%).\n\n${nudge}\n\nOpen Ai Run Coach → Profile → Subscription to see your usage or change plan.`,
   });
 
   // Internal copy — deliberately terse; this can fire for many users near month-end.
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to: notifyEmail,
     subject: `[Usage ${pct}%] ${opts.email} — ${label} (${opts.tier})`,
     text: `User ${opts.userId} (${opts.email}, ${opts.name}) reached ${pct}% of ${label} on tier "${opts.tier}" for ${opts.yearMonth}: ${usedStr}${unit} / ${opts.limit}${unit}. Resets ${opts.resetMonth}.`,
@@ -500,7 +500,7 @@ export async function sendUsageThresholdAlert(opts: {
 }
 
 /**
- * Sent once, the first time we see a user genuinely using a watch with AI Run Coach (see
+ * Sent once, the first time we see a user genuinely using a watch with Ai Run Coach (see
  * watch-onboarding.ts). The single most common mismatch between expectation and experience is
  * a runner who assumes the watch coaches on its own, leaves the phone at home, and gets no live
  * coaching — so this spells out both ways to run, framing watch-only as a real option (full
@@ -524,17 +524,17 @@ export async function sendWatchWelcomeEmail(opts: {
     </tr>`;
 
   await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to: opts.email,
-    subject: `Getting the most from AI Run Coach on your ${opts.watchLabel}`,
+    subject: `Getting the most from Ai Run Coach on your ${opts.watchLabel}`,
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #0A0A1A; color: #ffffff; border-radius: 12px; overflow: hidden;">
         <div style="background: linear-gradient(135deg, #00E5FF 0%, #0099CC 100%); padding: 32px; text-align: center;">
-          <h1 style="margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: #0A0A1A;">Your watch + AI Run Coach</h1>
+          <h1 style="margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: #0A0A1A;">Your watch + Ai Run Coach</h1>
         </div>
         <div style="padding: 36px 32px;">
           <p style="margin: 0 0 16px; color: #e2e8f0; line-height: 1.6;">Hi ${firstName},</p>
-          <p style="margin: 0 0 24px; color: #94a3b8; line-height: 1.6;">Great to see you running with AI Run Coach on your ${opts.watchLabel}. There are two ways to use it — here's how each works so you get exactly the experience you want.</p>
+          <p style="margin: 0 0 24px; color: #94a3b8; line-height: 1.6;">Great to see you running with Ai Run Coach on your ${opts.watchLabel}. There are two ways to use it — here's how each works so you get exactly the experience you want.</p>
 
           <div style="background: #1a1a2e; border-radius: 8px; padding: 20px; border-left: 3px solid #00E5FF; margin-bottom: 16px;">
             <p style="margin: 0 0 8px; color: #00E5FF; font-weight: 700;">Watch + ${phone}: live AI coaching</p>
@@ -550,19 +550,19 @@ export async function sendWatchWelcomeEmail(opts: {
             <p style="margin: 0 0 8px; color: #00E676; font-weight: 700;">Watch only: full analysis afterwards</p>
             <table style="border-collapse: collapse;">
               ${step(1, `Leave your ${phone} at home and press Start on your watch`)}
-              ${step(2, "Your run syncs to AI Run Coach when you're back")}
+              ${step(2, "Your run syncs to Ai Run Coach when you're back")}
             </table>
             <p style="margin: 10px 0 0; color: #94a3b8; font-size: 13px; line-height: 1.5;">You still get the full post-run AI analysis — just no real-time coaching during the session.</p>
           </div>
 
-          <p style="margin: 24px 0 0; color: #94a3b8; font-size: 14px; line-height: 1.6;">Tip: if you open AI Run Coach on your watch and see <strong style="color:#ffffff;">“Prepare on your phone”</strong>, that's your cue — prepare the session on your ${phone} for live coaching, or choose “Continue without coaching” for a watch-only session.</p>
+          <p style="margin: 24px 0 0; color: #94a3b8; font-size: 14px; line-height: 1.6;">Tip: if you open Ai Run Coach on your watch and see <strong style="color:#ffffff;">“Prepare on your phone”</strong>, that's your cue — prepare the session on your ${phone} for live coaching, or choose “Continue without coaching” for a watch-only session.</p>
           <p style="margin: 24px 0 0; color: #64748b; font-size: 12px;">You can find this any time in the app under Profile → Connected Devices. Happy running!</p>
         </div>
       </div>
     `,
     text:
       `Hi ${firstName},\n\n` +
-      `Great to see you running with AI Run Coach on your ${opts.watchLabel}. There are two ways to use it:\n\n` +
+      `Great to see you running with Ai Run Coach on your ${opts.watchLabel}. There are two ways to use it:\n\n` +
       `WATCH + ${phone.toUpperCase()}: LIVE AI COACHING\n` +
       `1. Prepare your session on your ${phone}\n` +
       `2. Keep your ${phone} with you for the whole session\n` +
@@ -570,7 +570,7 @@ export async function sendWatchWelcomeEmail(opts: {
       `Your coaching is created on your ${phone} and plays through its speaker or your headphones — the watch can't coach on its own.\n\n` +
       `WATCH ONLY: FULL ANALYSIS AFTERWARDS\n` +
       `1. Leave your ${phone} at home and press Start on your watch\n` +
-      `2. Your run syncs to AI Run Coach when you're back\n` +
+      `2. Your run syncs to Ai Run Coach when you're back\n` +
       `You still get the full post-run AI analysis — just no real-time coaching during the session.\n\n` +
       `Tip: if your watch shows "Prepare on your phone", prepare the session on your ${phone} for live coaching, or choose "Continue without coaching" for a watch-only session.\n\n` +
       `You can find this any time under Profile → Connected Devices. Happy running!`,

@@ -585,13 +585,13 @@ export async function generateTrainingPlan(
       .orderBy(desc(runs.completedAt))
       .limit(100); // Fetch more to filter for GPS data
     
-    // Filter: ONLY use runs from AI Run Coach app (exclude all Garmin-synced activities)
+    // Filter: ONLY use runs from Ai Run Coach app (exclude all Garmin-synced activities)
     // Garmin synced runs have significantly less data and taint the AI analysis
     // We only use them for personal best tracking in My Data
     const aiRunCoachRuns = allRecentRuns.filter(r => {
       // Include runs that:
-      // 1. Have NO externalSource (native AI Run Coach runs)
-      // 2. Have externalSource === 'airuncoach' (explicit AI Run Coach source)
+      // 1. Have NO externalSource (native Ai Run Coach runs)
+      // 2. Have externalSource === 'airuncoach' (explicit Ai Run Coach source)
       // Exclude ALL runs where externalSource === 'garmin' (even with GPS data)
       return !r.externalSource || r.externalSource === 'airuncoach';
     });
