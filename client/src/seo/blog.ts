@@ -50,6 +50,111 @@ const DANIEL = { name: "Daniel Johnston", role: "Founder of Ai Run Coach" };
 
 const POSTS: Omit<BlogPost, "path">[] = [
   {
+    slug: "how-much-to-increase-running-each-week",
+    title: "How much should you increase your running each week?",
+    description:
+      "The 10% rule didn't prevent injuries when it was tested. What a study of 5,205 runners found instead, and a safer way to build your running.",
+    h1: "How much should you increase your running each week?",
+    lead:
+      "Build up gradually, but watch your longest run more closely than your weekly total. In a study of 5,205 runners, injury risk rose when a single run was more than 10% longer than the longest run of the previous 30 days, while the classic “10% a week” rule didn't reduce injuries when it was tested on new runners.",
+    published: "2026-12-17",
+    author: DANIEL,
+    tags: ["Training", "Injury prevention", "Training plans"],
+    sections: [
+      {
+        heading: "The 10% rule, and what happened when it was tested",
+        paragraphs: [
+          "The best-known advice is to add no more than 10% to your weekly distance each week. It's simple and it sounds safe, but it was never built on much evidence.",
+          "When Dutch researchers put it to the test, 532 new runners training for a 6.7 km event were split into two groups. One followed a standard 8-week programme. The other followed a 13-week programme that grew by 10% a week. **20.8%** of the gradual group got injured, against **20.3%** of the standard group: no difference ([Buist et al., 2008](https://research.rug.nl/en/publications/no-effect-of-a-graded-training-program-on-the-number-of-running-r/)).",
+          "That doesn't mean big jumps are fine. It means the weekly total may be the wrong thing to watch.",
+        ],
+      },
+      {
+        heading: "What 5,205 runners showed: it's the single long run",
+        paragraphs: [
+          "In 2025 a team led by Aarhus University followed 5,205 runners from 87 countries for 18 months, using the data from their Garmin watches: almost 590,000 runs ([Frandsen et al., British Journal of Sports Medicine, 2025](https://pmc.ncbi.nlm.nih.gov/articles/PMC12421110/)). Instead of weekly totals, they compared each run with the longest run that runner had done in the previous 30 days.",
+          "Runs more than 10% longer than that went with a clearly higher rate of overuse injury:",
+        ],
+        table: {
+          caption: "Injury rate for a run longer than your longest run of the last 30 days (Frandsen et al., 2025)",
+          columns: ["How much longer", "Injury rate compared with runs within 10%"],
+          rows: [
+            ["10–30% longer", "about 64% higher"],
+            ["30–100% longer", "about 52% higher"],
+            ["More than twice as long", "about 128% higher"],
+          ],
+        },
+      },
+      {
+        heading: "The study's limits",
+        paragraphs: ["It's the biggest study of its kind, but it has limits worth knowing:"],
+        bullets: [
+          "It's an observational study, so it shows that longer-than-usual runs and injuries go together, not that one causes the other.",
+          "Injuries were reported by the runners themselves.",
+          "The researchers argue that weekly build-up ratios, as shown by many sports watches, matter less than single runs. That's their reading of the data, and not yet a settled consensus.",
+        ],
+      },
+      {
+        heading: "A practical way to build up",
+        bullets: [
+          "**Know your longest run of the last 30 days.** That's your reference point, not the longest run you've ever done.",
+          "**Keep any single run within about 10% of it.** If your longest recent run is 8 km, keep the next long one under about 8.8 km.",
+          "**Grow the week by spreading it out.** Add a short easy run, or a kilometre or two to your easy days, rather than piling it all onto one run.",
+          "**Keep most of it easy.** Hard sessions add more strain than their distance suggests. Two a week is plenty for most runners, and not on back-to-back days.",
+          "**Leave gaps.** Three running days in a row is a lot for most people who run three or four times a week.",
+          "**Ease off every few weeks.** A lighter week, shorter in total and in its long run, lets your body catch up with the training.",
+        ],
+        table: {
+          caption: "Keeping any single run within about 10% of your longest run of the last 30 days",
+          columns: ["Longest run in the last 30 days", "Keep your next run to about"],
+          rows: [
+            ["30 min", "33 min"],
+            ["5 km", "5.5 km"],
+            ["8 km", "8.8 km"],
+            ["10 km", "11 km"],
+            ["15 km", "16.5 km"],
+            ["Half marathon (21.1 km)", "23 km"],
+          ],
+        },
+      },
+      {
+        heading: "Coming back after a break",
+        paragraphs: [
+          "Because the reference is the last 30 days, a break lowers it. After two weeks off, last month's long run isn't your starting point any more: build back from what you've actually run lately, a little at a time.",
+          "I found this out myself: a parkrun after ten days off and a few thin weeks came out 1:46 slower than a month earlier, and the gap in training was the main reason. [Here's how I worked that out](/blog/why-was-my-run-faster).",
+        ],
+      },
+      {
+        heading: "How Ai Run Coach builds your plan",
+        paragraphs: [
+          "Every training plan in Ai Run Coach is checked against a set of load rules before you see it, whatever your level:",
+        ],
+        bullets: [
+          "**It starts from your real running.** Your weekly distance and longest run come from your runs over the last 30 days. If you've only logged a couple, it uses what your chosen fitness level means as well, and never makes up a figure.",
+          "**Your long run is measured against your longest so far**, and so is each week's total, so neither can jump out of nowhere.",
+          "**Sessions are spread out.** Plans of four days or fewer never put three running days in a row, there are at most two hard sessions a week, and hard days are never back to back.",
+          "**Lighter weeks are really lighter**: both the total and the long run come down.",
+          "**Miss a week and the plan moves back a week**, instead of asking you to catch up on what you missed.",
+        ],
+      },
+    ],
+    faqs: [
+      {
+        q: "Is the 10% rule a myth?",
+        a: "It isn't harmful, but it didn't reduce injuries when it was tested on new runners. A large 2025 study suggests the size of your longest single run, compared with your longest of the last 30 days, matters more than the weekly total.",
+      },
+      {
+        q: "How much can I increase my long run?",
+        a: "Keeping any single run within about 10% of your longest run of the last 30 days is a sensible limit. Runs more than 10% longer went with a higher injury rate in a study of 5,205 runners.",
+      },
+      {
+        q: "How should I start again after a week or two off?",
+        a: "Start from what you've run in the last 30 days, not from before the break, and keep single runs within about 10% of your longest recent run while you build back.",
+      },
+    ],
+    related: ["/blog/why-was-my-run-faster", "/blog/zone-2-heart-rate-running", "/10k-training-plan", "/half-marathon-training-plan"],
+  },
+  {
     slug: "why-was-my-run-faster",
     title: "Why was my run faster or slower than last time?",
     description:
