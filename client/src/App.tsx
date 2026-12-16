@@ -11,6 +11,7 @@ import { Loading } from "@/components/app/kit";
 import NotFound from "@/pages/not-found";
 import type { PageKey } from "@/seo/pages";
 import { TOPIC_PATHS } from "@/seo/topics";
+import { BLOG_PATHS } from "@/seo/blog";
 
 /**
  * A lazy page that can be loaded ahead of the first render. main.tsx preloads the
@@ -37,6 +38,8 @@ const PrivacyPolicy = preloadable(() => import("@/pages/PrivacyPolicy"));
 const TermsOfUse = preloadable(() => import("@/pages/TermsOfUse"));
 const Support = preloadable(() => import("@/pages/Support"));
 const TopicPage = preloadable(() => import("@/pages/marketing/TopicPage"));
+const BlogIndex = preloadable(() => import("@/pages/marketing/BlogIndex"));
+const BlogPostPage = preloadable(() => import("@/pages/marketing/BlogPost"));
 const ObserveLive = lazy(() => import("@/pages/ObserveLive"));
 const RunVideoShare = lazy(() => import("@/pages/RunVideoShare"));
 const AdminHub = lazy(() => import("@/pages/AdminHub"));
@@ -122,6 +125,10 @@ function Router() {
         {TOPIC_PATHS.map((p) => (
           <Route key={p} path={p} component={TopicPage} />
         ))}
+        <Route path="/blog" component={BlogIndex} />
+        {BLOG_PATHS.map((p) => (
+          <Route key={p} path={p} component={BlogPostPage} />
+        ))}
         <Route path="/observe/:code" component={ObserveLive} />
         <Route path="/run-video/:id" component={RunVideoShare} />
         <Route path="/admin" component={AdminHub} />
@@ -180,6 +187,8 @@ export const PAGE_LOADERS: Record<PageKey, () => Promise<unknown>> = {
   terms: TermsOfUse.preload,
   support: Support.preload,
   topic: TopicPage.preload,
+  blog: BlogIndex.preload,
+  blogPost: BlogPostPage.preload,
 };
 
 export default function App() {

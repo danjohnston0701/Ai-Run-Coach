@@ -7,6 +7,7 @@ import type { Server } from "node:http";
 import express from "express";
 import { configureWebServing, isSpaRoute } from "./web-serving";
 import { TOPIC_PATHS } from "../client/src/seo/topics";
+import { BLOG_PATHS } from "../client/src/seo/blog";
 
 const html = '<html><div id="root">Ai Run Coach web app</div></html>';
 const prerenderedSupport = '<html><div id="root" data-prerendered="/support">Support FAQ</div></html>';
@@ -121,6 +122,13 @@ test("unknown pages are real 404s that still load the app's not-found page", asy
 
 test("every topic page in client/src/seo/topics.ts is a web route", () => {
   for (const p of TOPIC_PATHS) assert.ok(isSpaRoute(p), `${p} missing from SPA_ROUTES`);
+});
+
+test("the blog and every post are web routes, unknown posts are not", () => {
+  assert.ok(isSpaRoute("/blog"));
+  assert.ok(BLOG_PATHS.length > 0);
+  for (const p of BLOG_PATHS) assert.ok(isSpaRoute(p), `${p} is not a web route`);
+  assert.equal(isSpaRoute("/blog/no-such-post"), false);
 });
 
 test("robots.txt is served as text, not the app", async () => {

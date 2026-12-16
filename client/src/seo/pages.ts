@@ -10,10 +10,12 @@
  *
  * Adding a public page: add it here and to `PAGE_LOADERS` in App.tsx. Device, goal,
  * pricing and comparison pages are data in seo/topics.ts and need nothing else
- * here; they still need their path in SPA_ROUTES (server/web-serving.ts).
+ * here; they still need their path in SPA_ROUTES (server/web-serving.ts). Blog posts
+ * are data in seo/blog.ts and need nothing else anywhere.
  */
 import { APP_STORE_URL, GARMIN_STORE_URL, PLAY_STORE_URL } from "@/components/brand/Logo";
 import { PRICES_USD, TOPICS, topicByPath } from "@/seo/topics";
+import { BLOG_INDEX, BLOG_POSTS, postByPath } from "@/seo/blog";
 
 export const SITE_URL = "https://airuncoach.live";
 export const SITE_NAME = "Ai Run Coach";
@@ -42,7 +44,7 @@ export const KEYWORDS = [
   "Galaxy Watch running app",
 ];
 
-export type PageKey = "landing" | "privacy" | "terms" | "support" | "topic";
+export type PageKey = "landing" | "privacy" | "terms" | "support" | "topic" | "blog" | "blogPost";
 
 export interface SeoPage {
   path: string;
@@ -54,6 +56,8 @@ export interface SeoPage {
   /** Left out of sitemap.xml (duplicates). */
   sitemap?: boolean;
   changefreq?: "weekly" | "monthly" | "yearly";
+  /** sitemap.xml lastmod (ISO date); the build date when missing. */
+  lastmod?: string;
   priority?: number;
 }
 
@@ -96,6 +100,26 @@ export const SEO_PAGES: SeoPage[] = [
       description: t.description,
       changefreq: "monthly",
       priority: t.group === "Compare" ? 0.7 : 0.8,
+    }),
+  ),
+  {
+    path: BLOG_INDEX.path,
+    page: "blog",
+    title: BLOG_INDEX.title,
+    description: BLOG_INDEX.description,
+    changefreq: "weekly",
+    priority: 0.6,
+    lastmod: BLOG_POSTS.map((p) => p.updated ?? p.published).sort().at(-1),
+  },
+  ...BLOG_POSTS.map(
+    (p): SeoPage => ({
+      path: p.path,
+      page: "blogPost",
+      title: `${p.title} | Ai Run Coach`,
+      description: p.description,
+      changefreq: "monthly",
+      priority: 0.6,
+      lastmod: p.updated ?? p.published,
     }),
   ),
 ];
@@ -185,6 +209,44 @@ export function structuredData(page: SeoPage, faqs?: { q: string; a: string }[])
         { "@type": "ListItem", position: 2, name: topic.name, item: url },
       ],
     });
+  }
+  if (page.page === "blog") {
+    graph.push({
+      "@type": "Blog",
+      "@id": `${url}#blog`,
+      url,
+      name: "The Ai Run Coach blog",
+      publisher: { "@id": `${SITE_URL}/#organization` },
+      blogPost: BLOG_POSTS.map((p) => ({ "@type": "BlogPosting", headline: p.h1, url: SITE_URL + p.path, datePublished: p.published })),
+    });
+  }
+  const post = page.page === "blogPost" ? postByPath(page.path) : undefined;
+  if (post) {
+    graph.push({
+      "@type": "BlogPosting",
+      "@id": `${url}#article`,
+      headline: post.h1,
+      description: post.description,
+      url,
+      mainEntityOfPage: { "@id": `${url}#webpage` },
+      datePublished: post.published,
+      dateModified: post.updated ?? post.published,
+      author: { "@type": "Person", name: post.author.name, jobTitle: post.author.role, worksFor: { "@id": `${SITE_URL}/#organization` } },
+      publisher: { "@id": `${SITE_URL}/#organization` },
+      image: OG_IMAGE,
+      keywords: post.tags.join(", "),
+      about: { "@id": `${SITE_URL}/#app` },
+    });
+    graph.push({
+      "@type": "BreadcrumbList",
+      "@id": `${url}#breadcrumb`,
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: SITE_NAME, item: `${SITE_URL}/` },
+        { "@type": "ListItem", position: 2, name: "Blog", item: `${SITE_URL}/blog` },
+        { "@type": "ListItem", position: 3, name: post.h1, item: url },
+      ],
+    });
+    graph.push(app);
   }
   if (faqs?.length) {
     graph.push({

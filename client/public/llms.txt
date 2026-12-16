@@ -34,6 +34,7 @@ Free to download with a 30-day free trial (no card needed). After the trial, in 
 - [Garmin](https://airuncoach.live/garmin), [Apple Watch](https://airuncoach.live/apple-watch), [Galaxy Watch](https://airuncoach.live/galaxy-watch)
 - [Couch to 5K](https://airuncoach.live/couch-to-5k), [10K plan](https://airuncoach.live/10k-training-plan), [Half marathon plan](https://airuncoach.live/half-marathon-training-plan), [Marathon plan](https://airuncoach.live/marathon-training-plan), [Walking](https://airuncoach.live/walking)
 - Compared with [Runna](https://airuncoach.live/compare/runna), [Strava](https://airuncoach.live/compare/strava), [Nike Run Club](https://airuncoach.live/compare/nike-run-club)
+- [Blog](https://airuncoach.live/blog) ([RSS](https://airuncoach.live/rss.xml)): [Zone 2 heart rate for running, by age](https://airuncoach.live/blog/zone-2-heart-rate-running), [Why "speed up" isn't coaching](https://airuncoach.live/blog/what-a-running-coach-should-say-mid-run)
 - [Support and FAQ](https://airuncoach.live/support)
 - [Privacy policy](https://airuncoach.live/privacy)
 - [Terms of use](https://airuncoach.live/terms)

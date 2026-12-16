@@ -2,6 +2,7 @@ import express from "express";
 import type { Application } from "express";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { BLOG_PATHS } from "../client/src/seo/blog";
 
 // Routes the web app (client/src/App.tsx) handles. Anything else gets the app's
 // own 404 page with a real 404 status, so search engines don't index made-up URLs.
@@ -12,6 +13,7 @@ const SPA_ROUTES: RegExp[] = [
   // Topic pages (client/src/seo/topics.ts; a test checks this list covers them).
   /^\/(pricing|garmin|apple-watch|galaxy-watch|couch-to-5k|10k-training-plan|half-marathon-training-plan|marathon-training-plan|walking)$/,
   /^\/compare\/(runna|strava|nike-run-club)$/,
+  /^\/blog$/,
   /^\/observe\/[^/]+$/,
   /^\/run-video\/[^/]+$/,
   /^\/admin(\/(ai-config|costs|dev-updates|push))?$/,
@@ -30,7 +32,7 @@ const SPA_ROUTES: RegExp[] = [
 
 export function isSpaRoute(p: string) {
   const clean = p.length > 1 ? p.replace(/\/+$/, "") : p;
-  return clean === "/" || SPA_ROUTES.some((r) => r.test(clean));
+  return clean === "/" || BLOG_PATHS.includes(clean) || SPA_ROUTES.some((r) => r.test(clean));
 }
 
 // One web server path for every device and environment. There is no Expo
