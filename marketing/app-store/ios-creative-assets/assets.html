@@ -190,6 +190,108 @@ V["ph-4"] = () => { size(1270, 760); return `
   ${iphone("ios-run-rings.png", 720, 50, 660)}
   <div class="abs" style="left:990px;top:380px;width:${250 * 416 / 496 + 28}px;height:${250 + 28}px;padding:14px;border-radius:64px;background:linear-gradient(145deg,#4a4e55,#1d1f23 45%,#0f1013 70%,#3a3e45);box-shadow:0 20px 50px rgba(0,0,0,.6)"><img src="screens/watch-apple.png" style="display:block;width:100%;height:100%;border-radius:50px"></div>`; };
 
+// ── Instagram / Facebook carousels, 1080x1350 (4:5). Built from the blog posts
+// (client/src/seo/blog.ts); figures must match them. ─────────────────────────────────────
+const igFoot = (n, of) => `
+  <div class="abs" style="left:80px;right:80px;bottom:56px;display:flex;align-items:center;justify-content:space-between">
+    <div style="display:flex;align-items:center;gap:16px">${icon(52)}<span style="font-size:28px;font-weight:700">Ai Run Coach</span></div>
+    <span style="font-size:24px;color:var(--muted);font-weight:600">${n} / ${of}</span>
+  </div>`;
+const igHead = (k, a, b, top = 120) => `
+  <div class="abs" style="left:80px;right:80px;top:${top}px">
+    <div class="kicker" style="font-size:28px">${k}</div>
+    <h1 style="font-size:84px;margin-top:20px">${a}${b ? `<br><span class="grad">${b}</span>` : ""}</h1>
+  </div>`;
+const Z2 = [[20, 194, "132–153"], [25, 191, "130–151"], [30, 187, "127–148"], [35, 184, "125–145"], [40, 180, "122–142"], [45, 177, "120–140"],
+  [50, 173, "118–137"], [55, 170, "116–134"], [60, 166, "113–131"], [65, 163, "111–129"], [70, 159, "108–126"]];
+V["ig-z2-1"] = () => { size(1080, 1350); return `
+  ${rings(900, 1080, 110, 18, .16)}
+  <div class="abs" style="left:80px;right:80px;top:0;bottom:300px;display:flex;flex-direction:column;justify-content:center">
+    <div class="kicker" style="font-size:30px">Heart rate · Easy running</div>
+    <h1 style="font-size:132px;margin-top:28px">What is<br><span class="grad">Zone 2?</span></h1>
+    <div class="sub" style="font-size:44px;margin-top:40px;color:#fff">For running, about <b>68–79%</b> of your maximum heart rate.</div>
+    <div class="sub" style="font-size:34px;margin-top:28px">Find your range by age →</div>
+  </div>
+  ${igFoot(1, 5)}`; };
+V["ig-z2-2"] = () => { size(1080, 1350); return `
+  ${igHead("Zone 2 by age", "Your easy-run", "heart rate.", 100)}
+  <div class="abs" style="left:80px;right:80px;top:390px;border:1px solid rgba(255,255,255,.12);border-radius:28px;overflow:hidden;background:rgba(255,255,255,.03)">
+    <div style="display:grid;grid-template-columns:1fr 1.4fr 1.6fr;padding:18px 32px;font-size:24px;font-weight:700;color:var(--text2);background:rgba(255,255,255,.05)"><span>Age</span><span>Max HR</span><span style="text-align:right">Zone 2</span></div>
+    ${Z2.map(([a, m, z], i) => `<div style="display:grid;grid-template-columns:1fr 1.4fr 1.6fr;padding:11px 32px;font-size:32px;border-top:1px solid rgba(255,255,255,.07);font-variant-numeric:tabular-nums">
+      <span style="font-weight:700">${a}</span><span style="color:var(--text2)">${m}</span><span style="text-align:right;font-weight:700;color:var(--mint)">${z} bpm</span></div>`).join("")}
+  </div>
+  <div class="abs sub" style="left:80px;right:80px;top:1150px;font-size:22px">Max heart rate estimated with 208 − 0.7 × age. Yours may be 10+ beats different: your hardest race finishes are the best guide.</div>
+  ${igFoot(2, 5)}`; };
+V["ig-z2-3"] = () => { size(1080, 1350);
+  const X = (p) => 80 + (p - 50) / 50 * 920; // 50–100% of max HR across the slide
+  const bar = (y, a, b, col, label) => `
+    <div class="abs" style="left:80px;top:${y - 46}px;font-size:28px;font-weight:700;color:${col}">${label}</div>
+    <div class="abs" style="left:80px;width:920px;top:${y}px;height:44px;border-radius:22px;background:rgba(255,255,255,.06)"></div>
+    <div class="abs" style="left:${X(a)}px;width:${X(b) - X(a)}px;top:${y}px;height:44px;border-radius:22px;background:${col}"></div>
+    <div class="abs" style="left:${X(a)}px;top:${y + 54}px;font-size:24px;color:var(--text2)">${a}–${b}%</div>`;
+  return `
+  ${igHead("Why charts disagree", "Many charts set", "Zone 2 too low.", 100)}
+  ${bar(560, 60, 70, "#718096", "Generic fitness zones")}
+  ${bar(740, 68, 79, "var(--mint)", "Running easy band (Ai Run Coach)")}
+  <div class="abs" style="left:${X(67)}px;width:${X(86) - X(67)}px;top:920px;height:44px;border-radius:22px;border:3px dashed var(--cyan)"></div>
+  <div class="abs" style="left:${X(77) - 3}px;top:906px;width:6px;height:72px;background:var(--cyan);border-radius:3px"></div>
+  <div class="abs" style="left:80px;top:874px;font-size:28px;font-weight:700;color:var(--cyan)">Our runners' easiest runs</div>
+  <div class="abs" style="left:${X(67)}px;top:974px;font-size:24px;color:var(--text2)">67–86%, median ~77%</div>
+  <div class="abs sub" style="left:80px;right:80px;top:1060px;font-size:34px;color:#fff">With a 60–70% Zone 2, almost every genuinely easy run counts as Zone 3, and your app keeps telling you to slow down.</div>
+  ${igFoot(3, 5)}`; };
+V["ig-z2-4"] = () => { size(1080, 1350);
+  const items = [["You can talk.", "Full sentences, not one word between breaths."], ["It feels too slow at first.", "Often a minute or more per km slower than your 5K pace."],
+    ["It drifts.", "Heat, hills and late in a long run push heart rate up. A few beats over is fine."], ["You finish wanting more.", "Ready for the next session, not needing a day off."]];
+  return `
+  ${igHead("The feel test", "How Zone 2", "should feel.", 100)}
+  <div class="abs" style="left:80px;right:80px;top:420px;display:flex;flex-direction:column;gap:30px">
+    ${items.map(([h, t]) => `<div style="display:flex;gap:28px;align-items:flex-start;padding:30px 32px;border-radius:28px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1)">
+      <div style="flex:none;width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,var(--cyan),var(--mint));color:#06121c;font-size:28px;font-weight:900;display:flex;align-items:center;justify-content:center">✓</div>
+      <div><div style="font-size:38px;font-weight:800">${h}</div><div class="sub" style="font-size:29px;margin-top:8px">${t}</div></div></div>`).join("")}
+  </div>
+  ${igFoot(4, 5)}`; };
+V["ig-z2-5"] = () => { size(1080, 1350); const ph = 860; return `
+  ${rings(940, 260, 80, 14, .2)}
+  <div class="abs" style="left:80px;top:120px;width:500px">
+    <div class="kicker" style="font-size:28px">Ai Run Coach</div>
+    <h1 style="font-size:76px;margin-top:20px">Keeps your<br>easy runs<br><span class="grad">easy.</span></h1>
+    <div class="sub" style="font-size:31px;margin-top:34px">Zones from your age and your own runs. Live coaching tells you when an easy run drifts too hard.</div>
+    <div style="font-size:30px;font-weight:700;margin-top:44px">Full guide: airuncoach.live/blog</div>
+    <div class="sub" style="font-size:27px;margin-top:12px">30-day free trial · iPhone &amp; Android</div>
+  </div>
+  ${iphone("ios-run-coach.png", 1080 - 80 - phoneW(ph), 200, ph)}
+  ${igFoot(5, 5)}`; };
+
+// Run Compare carousel: real Android captures (Daniel's own runs, 1080x2274 with the system
+// button bar cropped off), in a plain phone frame. ─────────────────────────────────────────
+function aphone(src, x, y, h) {
+  const w = h * 1080 / 2274 * 1.045;
+  return `<div class="iphone" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;font-size:${h}px;border-radius:9% / 4.3%"><img src="${S(src)}" style="border-radius:7.6% / 3.6%"></div>`;
+}
+const aphoneW = (h) => h * 1080 / 2274 * 1.045;
+const igSide = (n, of, k, a, b, s, img) => { size(1080, 1350); const pw = 640; const ph = pw / (1080 / 2274 * 1.045); return `
+  <div class="abs" style="left:80px;right:80px;top:64px;display:flex;align-items:center;justify-content:space-between">
+    <div style="display:flex;align-items:center;gap:14px">${icon(44)}<span style="font-size:25px;font-weight:700">Ai Run Coach</span></div>
+    <span style="font-size:22px;color:var(--muted);font-weight:600">${n} / ${of}</span>
+  </div>
+  <div class="abs" style="left:80px;right:80px;top:160px">
+    <div class="kicker" style="font-size:24px">${k}</div>
+    <h1 style="font-size:66px;margin-top:14px">${a} <span class="grad">${b}</span></h1>
+    <div class="sub" style="font-size:29px;margin-top:18px">${s}</div>
+  </div>
+  ${aphone(img, (1080 - pw) / 2, 470, ph)}
+  <div class="abs" style="left:0;right:0;bottom:0;height:120px;background:linear-gradient(180deg,rgba(6,10,18,0),rgba(6,10,18,.85))"></div>`; };
+V["ig-rc-1"] = () => igSide(1, 5, "Run Compare", "Why was I", "1:46 slower?",
+  "Every app showed me both times. None could tell me why. So I built Run Compare into Ai Run Coach.", "android-compare-analysis.png");
+V["ig-rc-2"] = () => igSide(2, 5, "The gap line", "See where the", "time went.",
+  "Your runs lined up by distance. The line shows how far ahead or behind you were at every point.", "android-compare-gap.png");
+V["ig-rc-3"] = () => igSide(3, 5, "Km by km", "The opening km", "decided it.",
+  "35 seconds lost in the first kilometre alone, at almost the same heart rate.", "android-compare-where.png");
+V["ig-rc-4"] = () => igSide(4, 5, "The why", "Fitness, heat", "or pacing?",
+  "It weighs your training in the weeks before, the weather, heart-rate efficiency and pacing, and tells you what mattered most.", "android-compare-why.png");
+V["ig-rc-5"] = () => igSide(5, 5, "Ai Run Coach", "Know why,", "not just how fast.",
+  "In the app on iPhone and Android, and on the web. 30-day free trial. <span style='color:#fff;font-weight:700'>These are my own runs. Daniel, founder</span>", "android-compare-side.png");
+
 st.innerHTML = (V[A] || V.header)();
 </script>
 </body>
