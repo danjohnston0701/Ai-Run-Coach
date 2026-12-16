@@ -50,6 +50,98 @@ const DANIEL = { name: "Daniel Johnston", role: "Founder of Ai Run Coach" };
 
 const POSTS: Omit<BlogPost, "path">[] = [
   {
+    slug: "why-was-my-run-faster",
+    title: "Why was my run faster or slower than last time?",
+    description:
+      "Heat, hills, wind, pacing, stops and the days before all change your pace. How to compare two runs properly, and how to tell fitness from a good day.",
+    h1: "Why was my run faster, or slower, than last time?",
+    lead:
+      "A run is usually faster or slower than the last one for a handful of concrete reasons: the temperature, the hills and wind, how fast you started, how long you stopped, and how much you'd run in the days before. Lining the two runs up kilometre by kilometre usually shows which it was, and where the time was won or lost.",
+    published: "2026-12-17",
+    author: DANIEL,
+    tags: ["Pacing", "Training", "Run Compare"],
+    sections: [
+      {
+        heading: "Two minutes faster, and no idea why",
+        paragraphs: [
+          "One week I ran two minutes faster than the week before. Every app I had showed me both times, the splits and a map. None of them could tell me why. Was I fitter? Was it cooler? Had I just started slower and finished stronger?",
+          "That question is a big part of why I built Ai Run Coach. Here's what usually explains the difference, and how to find out which applies to your run.",
+        ],
+      },
+      {
+        heading: "The usual reasons",
+        bullets: [
+          "**Heat and humidity.** In warm weather your body spends effort on cooling, so heart rate is higher at the same pace. A summer run feeling harder at the same speed is normal, not lost fitness.",
+          "**Hills.** A climb costs more time than the matching descent gives back, so a hillier route is slower overall even if it starts and finishes at the same height.",
+          "**Wind.** The same applies: a headwind costs more on the way out than a tailwind returns on the way home.",
+          "**How you started.** Going out too fast is the most common reason for a slow finish. If the second half was much slower than the first, the start probably cost you.",
+          "**Stops.** Traffic lights, a shoelace or a drink add up. Check how long you were stopped before comparing times.",
+          "**The days before.** A long run two days earlier, a hard interval session or a big week leaves tired legs. So does a stretch of no running at all, in a different way.",
+          "**Sleep, stress, illness and food.** Hard to measure, but real. A poor night shows up as a higher heart rate at the same pace.",
+          "**GPS.** Tall buildings, tree cover and tight bends can add or remove distance. On a familiar route, the total time is often more reliable than the average pace.",
+        ],
+      },
+      {
+        heading: "How to compare two runs properly",
+        paragraphs: [
+          "Comparing the averages is where most apps stop, and it hides the answer. A fairer comparison works through the run in order:",
+        ],
+        bullets: [
+          "**Compare like with like.** If both runs were the same distance, compare the total time. If not, compare the time at the distance both runs covered: your time at 5 km in a 5 km run and a 7 km run.",
+          "**Find where the gap opened.** Plot how far ahead or behind you were at each point. Two minutes can be thirty seconds a kilometre for four kilometres, or one bad kilometre up a hill.",
+          "**Compare the halves.** A second half slower than the first means you faded; quicker means you held back early.",
+          "**Look at heart rate for the pace.** Divide your speed by your heart rate to get the metres you cover with each heartbeat. More metres per beat at a similar effort means you were running more efficiently.",
+          "**Check heart rate drift.** If heart rate climbed through the run while pace stayed the same or dropped, heat, dehydration or fatigue was costing you.",
+          "**Check the conditions and the week before.** Temperature, wind, climbing, time stopped, and how much you'd run in the previous 7 days.",
+        ],
+      },
+      {
+        heading: "Fitness, or just a good day?",
+        paragraphs: [
+          "One fast run doesn't prove you're fitter. Weather, terrain and how rested you were explain most swings from one run to the next.",
+          "Fitness shows up as a pattern across several runs: the same pace at a lower heart rate, or a faster pace at the same heart rate, on similar routes in similar conditions. If your metres per beat keep rising over a few weeks, that's real progress. Easy runs are the best place to see it, because the effort is steady. Our [Zone 2 guide](/blog/zone-2-heart-rate-running) explains what easy should be.",
+        ],
+      },
+      {
+        heading: "How Run Compare in Ai Run Coach does it",
+        paragraphs: [
+          "Run Compare does all of the above for you. Pick two or three runs from your history and it lines them up by distance, not time, so every graph matches point for point.",
+        ],
+        bullets: [
+          "**A gap line** that shows how far ahead or behind you were at every point, so you see exactly where the time went.",
+          "**Pace, heart rate, cadence and elevation** overlaid, with kilometre splits side by side.",
+          "**The factors:** first and second half pace, how even your kilometres were, metres per beat, heart rate drift, time stopped, climbing, the weather, and your training in the weeks before each run.",
+          "**An AI explanation** in plain words of why one run was faster than the other, using all of that at once.",
+        ],
+      },
+      {
+        heading: "Try it on your own runs",
+        paragraphs: [
+          "Run Compare is in the Ai Run Coach apps for iPhone and Android and on the website once you're signed in. It works on runs recorded with the app or with your [Garmin](/garmin), [Apple Watch](/apple-watch) or [Galaxy Watch](/galaxy-watch). Every new account gets a [30-day free trial](/pricing) with no card needed.",
+        ],
+      },
+    ],
+    faqs: [
+      {
+        q: "Why am I running slower than usual?",
+        a: "Usually heat, hills, wind, tiredness from recent training, poor sleep, or starting too fast. Check whether your heart rate was higher than normal at the same pace: if it was, conditions or fatigue are the likely cause, not lost fitness.",
+      },
+      {
+        q: "Why was my run faster today?",
+        a: "Common reasons are cooler weather, a flatter route or a tailwind, more even pacing, fewer stops, or being well rested. Compare where the time was gained kilometre by kilometre to see which applies.",
+      },
+      {
+        q: "Does heat make you run slower?",
+        a: "Yes. In warm, humid weather your body spends effort on cooling, so your heart rate is higher at the same pace and the same effort produces a slower pace.",
+      },
+      {
+        q: "How do I know if I'm getting fitter at running?",
+        a: "Look for a pattern over several runs: the same pace at a lower heart rate, or a faster pace at the same heart rate, on similar routes and in similar conditions. Rising metres per heartbeat on easy runs is a good sign.",
+      },
+    ],
+    related: ["/blog/zone-2-heart-rate-running", "/blog/what-a-running-coach-should-say-mid-run", "/garmin", "/pricing"],
+  },
+  {
     slug: "zone-2-heart-rate-running",
     title: "Zone 2 heart rate for running: chart by age",
     description:
@@ -140,7 +232,7 @@ const POSTS: Omit<BlogPost, "path">[] = [
         a: "Most of it. Many training approaches keep around 80% of weekly running easy and the rest for harder sessions like tempo runs and intervals.",
       },
     ],
-    related: ["/blog/what-a-running-coach-should-say-mid-run", "/half-marathon-training-plan", "/garmin", "/apple-watch"],
+    related: ["/blog/why-was-my-run-faster", "/blog/what-a-running-coach-should-say-mid-run", "/half-marathon-training-plan", "/garmin"],
   },
   {
     slug: "what-a-running-coach-should-say-mid-run",
