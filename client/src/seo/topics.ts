@@ -9,7 +9,8 @@
  * Writing rules:
  * - Open with one quotable sentence that answers the page's question.
  * - Only claim what the apps really do (CLAUDE.md is the reference). Allowances
- *   mirror `server/tier-limits.ts`; change them together.
+ *   mirror `server/tier-limits.ts`; change them together. Prices (`PRICES_USD`)
+ *   are the US store prices Daniel gave on 2026-12-16; update them with the stores.
  * - Comparisons stay factual and fair, describe other apps by approach rather than
  *   by price or feature lists that go stale, and carry an "as of" month.
  */
@@ -39,7 +40,7 @@ export interface Topic {
   /** The quotable answer, first thing on the page. */
   lead: string;
   sections: TopicSection[];
-  table?: TopicTable;
+  tables?: TopicTable[];
   faqs: { q: string; a: string }[];
   /** Paths of related pages to link at the bottom. */
   related: string[];
@@ -49,6 +50,17 @@ export interface Topic {
 
 const TRIAL = "Every new account gets a 30-day free trial with no card needed.";
 
+/** US App Store / Google Play prices. Other countries are priced locally by the stores. */
+export const PRICES_USD = {
+  lite: { monthly: "6.49", annual: "64.99" },
+  liteNoPlans: { monthly: "4.39", annual: "43.99" },
+  standard: { monthly: "12.99", annual: "129.99" },
+  standardNoPlans: { monthly: "9.99", annual: "99.99" },
+} as const;
+const P = PRICES_USD;
+const perMonth = (annual: string) => `$${(Number(annual) / 12).toFixed(2)} a month`;
+const PRICE_LINE = `Lite costs US$${P.lite.monthly} a month or US$${P.lite.annual} a year, and Standard US$${P.standard.monthly} a month or US$${P.standard.annual} a year. Without AI training plans, Lite is US$${P.liteNoPlans.monthly} a month (US$${P.liteNoPlans.annual} a year) and Standard US$${P.standardNoPlans.monthly} a month (US$${P.standardNoPlans.annual} a year).`;
+
 export const TOPICS: Topic[] = [
   /* ── Pricing ─────────────────────────────────────────────────────────── */
   {
@@ -56,11 +68,10 @@ export const TOPICS: Topic[] = [
     group: "Pricing",
     name: "Pricing",
     title: "Ai Run Coach pricing — free trial, Lite and Standard plans",
-    description:
-      "Ai Run Coach is free to download with a 30-day free trial and no card needed. After the trial, choose Lite or Standard, monthly or yearly, with or without AI training plans.",
+    description: `Ai Run Coach is free to download with a 30-day free trial, no card needed. Then Lite from US$${P.liteNoPlans.monthly} a month or Standard from US$${P.standardNoPlans.monthly} a month, with or without AI training plans.`,
     eyebrow: "Pricing",
     h1: "Ai Run Coach pricing",
-    lead: "Ai Run Coach is free to download and every new account gets a 30-day free trial with no card needed. After the trial you choose a Lite or Standard subscription, billed monthly or yearly, with or without AI training plans.",
+    lead: `Ai Run Coach is free to download and every new account gets a 30-day free trial with no card needed. After that, Lite costs US$${P.lite.monthly} a month and Standard US$${P.standard.monthly} a month, or less without AI training plans (from US$${P.liteNoPlans.monthly} a month), and paying yearly saves about 17%.`,
     sections: [
       {
         heading: "How the free trial works",
@@ -74,7 +85,7 @@ export const TOPICS: Topic[] = [
         paragraphs: [
           "Lite suits runners who run a few times a week. Standard is for higher mileage, several plans a year and more routes. Both include every feature; they differ in how much AI coaching, analysis and planning you get each month.",
           "Each comes in two versions: with AI training plans, or without them for runners who follow their own plan or a club's and only want the live coaching and analysis. The version without AI plans costs less.",
-          "Prices are shown in the app in your local currency before you subscribe. Subscriptions are billed through the App Store or Google Play and can be cancelled there at any time.",
+          "The prices on this page are US prices. In other countries the App Store and Google Play set the price in your local currency, and the app shows it before you subscribe. Subscriptions are billed through the store and can be cancelled there at any time.",
         ],
       },
       {
@@ -87,7 +98,18 @@ export const TOPICS: Topic[] = [
         ],
       },
     ],
-    table: {
+    tables: [
+      {
+        caption: "Prices (US dollars)",
+        columns: ["", "Monthly", "Yearly", "Yearly works out at"],
+        rows: [
+          ["Lite", `$${P.lite.monthly}`, `$${P.lite.annual}`, perMonth(P.lite.annual)],
+          ["Lite without AI plans", `$${P.liteNoPlans.monthly}`, `$${P.liteNoPlans.annual}`, perMonth(P.liteNoPlans.annual)],
+          ["Standard", `$${P.standard.monthly}`, `$${P.standard.annual}`, perMonth(P.standard.annual)],
+          ["Standard without AI plans", `$${P.standardNoPlans.monthly}`, `$${P.standardNoPlans.annual}`, perMonth(P.standardNoPlans.annual)],
+        ],
+      },
+      {
       caption: "Monthly allowances by plan (with AI training plans)",
       columns: ["", "Free trial (30 days)", "Lite", "Standard"],
       rows: [
@@ -97,9 +119,11 @@ export const TOPICS: Topic[] = [
         ["Post-run AI analysis", "15", "20 a month", "75 a month"],
         ["AI-designed one-off sessions", "4", "5 a month", "15 a month"],
       ],
-    },
+      },
+    ],
     faqs: [
       { q: "Is Ai Run Coach free?", a: `Ai Run Coach is free to download. ${TRIAL} After that, the AI coaching, plans and analysis need a Lite or Standard subscription. Recording runs, your history and the watch apps stay free.` },
+      { q: "How much does Ai Run Coach cost?", a: `${PRICE_LINE} Every account starts with a 30-day free trial, no card needed. Outside the US, the App Store and Google Play set the price in local currency.` },
       { q: "Do I need a credit card for the free trial?", a: "No. The 30-day trial is handled on our side and never asks for payment details, so you can't be charged when it ends." },
       { q: "What is the difference between Lite and Standard?", a: "Both include every feature. Standard gives four times the AI-coached distance of Lite (400 km a month versus 100 km), three training plans a month instead of one, and more routes, analyses and one-off sessions." },
       { q: "Can I subscribe without AI training plans?", a: "Yes. Lite and Standard both come in a cheaper version without AI training plans, for runners who already follow a plan and want the live coaching and post-run analysis." },
@@ -441,7 +465,7 @@ export const TOPICS: Topic[] = [
     ],
     faqs: [
       { q: "Is Ai Run Coach a good Runna alternative?", a: "Yes, especially if you want a coach that talks to you during the run. Ai Run Coach builds personalised plans like Runna, and adds live AI voice coaching that reacts to your pace, heart rate and terrain, plus walking coaching and a Galaxy Watch app." },
-      { q: "Which is cheaper, Ai Run Coach or Runna?", a: "Prices vary by country and change over time, so compare them in each app. Ai Run Coach offers a 30-day free trial with no card needed and a cheaper subscription without AI plans." },
+      { q: "Which is cheaper, Ai Run Coach or Runna?", a: `Ai Run Coach costs US$${P.lite.monthly} a month for Lite or US$${P.standard.monthly} for Standard (from US$${P.liteNoPlans.monthly} without AI plans), after a 30-day free trial with no card needed. Runna's price varies by country and changes over time, so check it in the Runna app.` },
       { q: "Can I use Ai Run Coach with Garmin like Runna?", a: "Yes. Ai Run Coach has its own free Garmin Connect IQ app: send a session to the watch, run it there, and hear the coaching through your phone." },
     ],
     related: ["/compare/strava", "/compare/nike-run-club", "/half-marathon-training-plan", "/pricing"],

@@ -63,14 +63,14 @@ export default function TopicPage() {
           </section>
         ))}
 
-        {topic.table && (
-          <section className="mt-14">
-            <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{topic.table.caption}</h2>
+        {topic.tables?.map((table) => (
+          <section key={table.caption} className="mt-14">
+            <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{table.caption}</h2>
             <div className="mt-5 overflow-x-auto rounded-2xl border border-line">
               <table className="w-full min-w-[520px] text-left text-sm">
                 <thead className="bg-surface-2 text-ink">
                   <tr>
-                    {topic.table.columns.map((c, i) => (
+                    {table.columns.map((c, i) => (
                       <th key={i} scope="col" className="px-4 py-3 font-semibold">
                         {c}
                       </th>
@@ -78,7 +78,7 @@ export default function TopicPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {topic.table.rows.map((r) => (
+                  {table.rows.map((r) => (
                     <tr key={r[0]} className="border-t border-line">
                       {r.map((cell, i) =>
                         i === 0 ? (
@@ -97,7 +97,7 @@ export default function TopicPage() {
               </table>
             </div>
           </section>
-        )}
+        ))}
 
         <section className="mt-14">
           <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Questions</h2>

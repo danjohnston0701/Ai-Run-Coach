@@ -13,7 +13,7 @@
  * here; they still need their path in SPA_ROUTES (server/web-serving.ts).
  */
 import { APP_STORE_URL, GARMIN_STORE_URL, PLAY_STORE_URL } from "@/components/brand/Logo";
-import { TOPICS, topicByPath } from "@/seo/topics";
+import { PRICES_USD, TOPICS, topicByPath } from "@/seo/topics";
 
 export const SITE_URL = "https://airuncoach.live";
 export const SITE_NAME = "Ai Run Coach";
@@ -143,8 +143,21 @@ const app = {
     "Apple Watch, Garmin and Galaxy Watch apps",
     "Group runs and live run sharing",
   ],
-  // Free to download with a 30-day free trial; subscriptions are priced per store and country.
-  offers: { "@type": "Offer", price: "0", priceCurrency: "USD", description: "Free download with a 30-day free trial, no card needed." },
+  // Free download with a 30-day trial, then subscriptions (US prices; other countries are priced by the stores).
+  offers: [
+    { "@type": "Offer", name: "Free trial", price: "0", priceCurrency: "USD", description: "Free download with a 30-day free trial, no card needed." },
+    ...(
+      [
+        ["Lite", PRICES_USD.lite],
+        ["Lite without AI training plans", PRICES_USD.liteNoPlans],
+        ["Standard", PRICES_USD.standard],
+        ["Standard without AI training plans", PRICES_USD.standardNoPlans],
+      ] as const
+    ).flatMap(([name, p]) => [
+      { "@type": "Offer", name: `${name} (monthly)`, price: p.monthly, priceCurrency: "USD", url: `${SITE_URL}/pricing` },
+      { "@type": "Offer", name: `${name} (yearly)`, price: p.annual, priceCurrency: "USD", url: `${SITE_URL}/pricing` },
+    ]),
+  ],
 };
 
 /** JSON-LD graph for a page. FAQ entries become an FAQPage where given. */
