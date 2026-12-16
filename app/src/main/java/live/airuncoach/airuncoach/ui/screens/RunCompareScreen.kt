@@ -521,25 +521,28 @@ private fun ChartCard(
     )
 }
 
+/**
+ * The race "worm": one line per run, each its time ahead of (+) or behind (−) a steady par pace
+ * at every point, par being the runs' average pace over the distance they all covered. A fast
+ * start that fades begins high and sinks; an even run climbs; lines cross where one run overtakes
+ * the other, and the gap between two lines is the time between those runs there.
+ * Line-for-line with iOS GapChartCard (RunCompareScreen.swift) and web GapChart (RunCompare.tsx).
+ */
 @Composable
 private fun GapChartCard(shown: List<ShownRun>, reference: ShownRun, maxKm: Double) {
-    val lines = shown.filter { it !== reference && it.run.gap.isNotEmpty() }
-        .map { s -> s to s.run.gap.map { (it.d / 1000.0) to it.sec.toDouble() } }
-    if (lines.isEmpty()) return
+    val worm = raceWorm(shown) ?: return
+    val (parSecPerKm, lines) = worm
     val values = lines.flatMap { l -> l.second.map { it.second } } + 0.0
     val span = maxOf(values.max() - values.min(), 10.0)
     OverlayChart(
         title = "Time ahead / behind",
-        subtitle = "Seconds ahead of ${reference.label} at each point (above the line = ahead)",
+        subtitle = "Against an even ${formatPace(parSecPerKm.roundToInt())}/km (the average of these runs). Where the lines cross, one run overtook the other.",
         maxKm = maxKm,
         yMin = values.min() - span * 0.1,
         yMax = values.max() + span * 0.1,
         invertY = false,
         lines = lines.map { (s, pts) -> s.color to pts },
         baseline = 0.0,
-        baselineColor = reference.color,
-        // With two runs there's one line: the earlier run is the flat line it's measured against.
-        note = "${reference.label} is the flat line at 0: the run the others are measured against.",
         readout = { km ->
             lines.map { (s, pts) ->
                 Triple(s.color, s.label, nearest(pts, km)?.let { v ->
@@ -550,6 +553,37 @@ private fun GapChartCard(shown: List<ShownRun>, reference: ShownRun, maxKm: Doub
         },
         yLabel = { v -> (if (v > 0) "+" else if (v < 0) "−" else "") + formatDuration(abs(v.roundToInt())) }
     )
+}
+
+/** Elapsed seconds at [d] metres along a run, interpolated between its resampled points. */
+private fun timeAtMetres(series: List<live.airuncoach.airuncoach.network.model.ComparePoint>, d: Double): Double? {
+    if (series.isEmpty()) return null
+    if (d <= 0) return 0.0
+    var prevD = 0.0; var prevT = 0.0
+    for (p in series) {
+        if (p.d >= d) {
+            val span = p.d - prevD
+            return if (span <= 0) p.t.toDouble() else prevT + (p.t - prevT) * (d - prevD) / span
+        }
+        prevD = p.d.toDouble(); prevT = p.t.toDouble()
+    }
+    return null
+}
+
+/** Par pace (s/km) and each run's (km, seconds ahead of par) line, over the distance all covered. */
+private fun raceWorm(shown: List<ShownRun>): Pair<Double, List<Pair<ShownRun, List<Pair<Double, Double>>>>>? {
+    val runs = shown.filter { it.run.series.size >= 2 }
+    if (runs.size < 2) return null
+    val sharedM = runs.minOf { r -> r.run.series.maxOf { it.d } }.toDouble()
+    if (sharedM < 400) return null
+    val ends = runs.map { timeAtMetres(it.run.series, sharedM) ?: return null }
+    val parPerM = ends.average() / sharedM
+    val lines = runs.map { r ->
+        r to (listOf(0.0 to 0.0) + r.run.series.filter { it.d <= sharedM }.map { p ->
+            (p.d / 1000.0) to (p.d * parPerM - p.t)
+        })
+    }
+    return parPerM * 1000 to lines
 }
 
 @Composable

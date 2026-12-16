@@ -506,11 +506,50 @@ function SeriesChart({
   );
 }
 
-function GapChart({ shown, reference, maxKm }: { shown: Shown[]; reference: Shown; maxKm: number }) {
-  const lines: Line[] = shown
-    .filter((s) => s !== reference && s.run.gap.length > 0)
-    .map((s) => ({ color: s.color, label: s.label, pts: s.run.gap.map((g) => [g.d / 1000, g.sec] as [number, number]) }));
-  if (!lines.length) return null;
+/** Elapsed seconds at `d` metres along a run, interpolated between its resampled points. */
+function timeAtMetres(series: ComparePoint[], d: number): number | null {
+  if (!series.length) return null;
+  if (d <= 0) return 0;
+  let prevD = 0;
+  let prevT = 0;
+  for (const p of series) {
+    if (p.d >= d) {
+      const span = p.d - prevD;
+      return span <= 0 ? p.t : prevT + ((p.t - prevT) * (d - prevD)) / span;
+    }
+    prevD = p.d;
+    prevT = p.t;
+  }
+  return null;
+}
+
+/** Par pace (s/km) and each run's [km, seconds ahead of par] line, over the distance all covered. */
+function raceWorm(shown: Shown[]): { parSecPerKm: number; lines: Line[] } | null {
+  const runs = shown.filter((s) => s.run.series.length >= 2);
+  if (runs.length < 2) return null;
+  const sharedM = Math.min(...runs.map((r) => Math.max(...r.run.series.map((p) => p.d))));
+  if (sharedM < 400) return null;
+  const ends = runs.map((r) => timeAtMetres(r.run.series, sharedM));
+  if (ends.some((t) => t == null)) return null;
+  const parPerM = (ends as number[]).reduce((a, b) => a + b, 0) / ends.length / sharedM;
+  const lines: Line[] = runs.map((r) => ({
+    color: r.color,
+    label: r.label,
+    pts: [[0, 0] as [number, number], ...r.run.series.filter((p) => p.d <= sharedM).map((p) => [p.d / 1000, p.d * parPerM - p.t] as [number, number])],
+  }));
+  return { parSecPerKm: parPerM * 1000, lines };
+}
+
+/**
+ * The race "worm": one line per run, each its time ahead of (+) or behind (−) a steady par pace
+ * at every point, par being the runs' average pace over the distance they all covered. A fast
+ * start that fades begins high and sinks; an even run climbs; lines cross where one run overtakes
+ * the other. Line-for-line with Android GapChartCard and iOS GapChartCard.
+ */
+function GapChart({ shown, maxKm }: { shown: Shown[]; reference?: Shown; maxKm: number }) {
+  const worm = raceWorm(shown);
+  if (!worm) return null;
+  const { lines, parSecPerKm } = worm;
   const values = [...lines.flatMap((l) => l.pts.map((p) => p[1])), 0];
   const min = Math.min(...values);
   const max = Math.max(...values);
@@ -518,14 +557,12 @@ function GapChart({ shown, reference, maxKm }: { shown: Shown[]; reference: Show
   return (
     <OverlayChart
       title="Time ahead / behind"
-      subtitle={`Seconds ahead of ${reference.label} at each point (above the line = ahead)`}
+      subtitle={`Against an even ${fmtPace(Math.round(parSecPerKm))}/km (the average of these runs). Where the lines cross, one run overtook the other.`}
       maxKm={maxKm}
       yMin={min - span * 0.1}
       yMax={max + span * 0.1}
       lines={lines}
       baseline={0}
-      baselineColor={reference.color}
-      note={`${reference.label} is the flat line at 0: the run the others are measured against.`}
       readout={(km) =>
         lines.map((l) => {
           const v = nearest(l.pts, km);
