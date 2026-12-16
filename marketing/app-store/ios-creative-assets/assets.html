@@ -162,6 +162,34 @@ DUO.forEach((d, i) => {
     ${d.watch ? watch("watch-apple.png", W - 560 * u, 1640 * u, 520 * u) : ""}`; };
 }));
 
+// ── Product Hunt gallery, 1270x760 (rendered at 2x). Leads with the point of difference:
+// real-time generative AI coaching plus plans that adapt, in one app. ───────────────────
+const phText = (k, a, b, s, w = 560) => `
+  <div class="abs" style="left:80px;top:0;bottom:0;width:${w}px;display:flex;flex-direction:column;justify-content:center">
+    <div class="kicker" style="font-size:17px">${k}</div>
+    <h1 style="font-size:56px;margin-top:14px">${a}<br><span class="grad">${b}</span></h1>
+    <div class="sub" style="font-size:22px;margin-top:20px">${s}</div>
+  </div>`;
+V["ph-1"] = () => { size(1270, 760); return `
+  ${rings(1110, 640, 90, 14, .2)}
+  <div class="abs" style="left:80px;top:0;bottom:0;width:660px;display:flex;flex-direction:column;justify-content:center">
+    ${icon(110)}
+    <h1 style="font-size:68px;margin-top:30px">Ai Run Coach</h1>
+    <div class="sub" style="font-size:28px;margin-top:16px;color:#fff">Real-time AI coaching for every run,<br><span class="grad" style="font-weight:700">plus plans that adapt.</span></div>
+    <div class="sub" style="font-size:19px;margin-top:22px">iPhone · Android · Apple Watch · Garmin · Galaxy Watch</div>
+  </div>
+  ${iphone("ios-run-coach.png", 820, 50, 660)}`; };
+V["ph-2"] = () => { size(1270, 760); return `
+  ${phText("Not stock cues", "Coaching that reacts", "to your run.", "Most apps say “speed up” or “slow down”. Ai Run Coach’s AI reads your live pace, heart rate, hills and route, and talks you through what’s actually happening.")}
+  ${iphone("ios-run-coach.png", 840, 50, 660)}`; };
+V["ph-3"] = () => { size(1270, 760); const ph = 620; const w = phoneW(ph); const x = 1270 - 60 - 2 * w - 24; return `
+  ${phText("Adaptive plans", "Every run explained.", "Every plan adjusted.", "After each run the AI explains what went well and why. Your plan is built from your own running and adapts as you train, from couch to 5K to marathon.", x - 120)}
+  ${iphone("ios-ai-review.png", x, 70, ph)}${iphone("ios-summary.png", x + w + 24, 70, ph)}`; };
+V["ph-4"] = () => { size(1270, 760); return `
+  ${phText("Your watch", "Runs with", "your watch.", "Apple Watch, more than 80 Garmin watches and Galaxy Watch. Your watch records the run, your phone does the coaching.")}
+  ${iphone("ios-run-rings.png", 720, 50, 660)}
+  <div class="abs" style="left:990px;top:380px;width:${250 * 416 / 496 + 28}px;height:${250 + 28}px;padding:14px;border-radius:64px;background:linear-gradient(145deg,#4a4e55,#1d1f23 45%,#0f1013 70%,#3a3e45);box-shadow:0 20px 50px rgba(0,0,0,.6)"><img src="screens/watch-apple.png" style="display:block;width:100%;height:100%;border-radius:50px"></div>`; };
+
 st.innerHTML = (V[A] || V.header)();
 </script>
 </body>

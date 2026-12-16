@@ -52,3 +52,13 @@ developer's account.
   Xcode 26.6, so these frame real iPhone screens rather than the Duo's own inner-display layout.
   Re-capture natively once an iOS 27 SDK with a Duo simulator is available.
 - Duo screenshots don't replace the required 6.9"/6.3" iPhone sets; they're an addition.
+
+## Product Hunt gallery (`out-producthunt/`)
+
+Four 1270×760 slides rendered at 2x (2540×1520) for the Product Hunt launch (scheduled 2026-12-19). Variants `ph-1`…`ph-4` in `assets.html`; they lead with the point of difference: real-time generative AI coaching plus plans that adapt, in one app. Render one with:
+
+```bash
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+  --force-device-scale-factor=2 --window-size=1270,760 --allow-file-access-from-files \
+  --screenshot="$PWD/out-producthunt/producthunt-1-2540x1520.png" "file://$PWD/assets.html?a=ph-1"
+```
