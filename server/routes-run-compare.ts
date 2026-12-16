@@ -27,7 +27,7 @@ import {
 } from "./run-compare";
 
 /** Bump when the prompt or the numbers it's given change, to regenerate cached analyses. */
-const COMPARE_ANALYSIS_VERSION = 3;
+const COMPARE_ANALYSIS_VERSION = 4; // 4: Garmin Connect wellness no longer in the prompt
 
 class CompareError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -200,11 +200,9 @@ function describeRun(r: CompareRun, all: CompareRun[]): string {
       `${t.runs28d} runs / ${t.km28d} km in the 28 days before, ${t.avgWeeklyKm42d} km/week average over the 6 weeks before, longest ${t.longestKm28d} km in the 28 days before, ` +
       `${t.daysSinceLastRun != null ? `${t.daysSinceLastRun} days since the previous run` : "no earlier run on record"}`);
   }
-  if (r.wellness) {
-    const w = r.wellness;
-    lines.push(`  Wellness that day (watch): ${[w.sleepHours != null ? `${w.sleepHours} h sleep` : null, w.sleepScore != null ? `sleep score ${w.sleepScore}` : null,
-      w.stress != null ? `stress ${w.stress}` : null, w.bodyBattery != null ? `body battery high ${w.bodyBattery}` : null, w.hrv != null ? `HRV ${w.hrv} ms` : null].filter(Boolean).join(", ")}`);
-  }
+  // Wellness (sleep, stress, body battery, HRV) comes from the Garmin Connect API, whose terms
+  // bar it from AI processing: it's shown on the compare screen but never sent to the model
+  // (same rule as the pre-run briefing, ai-service.ts "POLICY: Garmin Connect data excluded").
   if (r.splits.length) {
     lines.push("  Km splits (pace@HR, climb): " + r.splits.map(s =>
       `km${s.km}${s.distanceM < 950 ? `(${s.distanceM}m)` : ""} ${fmtPace(s.paceSec)}${s.hr ? `@${s.hr}` : ""}${s.climbM ? ` +${s.climbM}m` : ""}${s.descentM ? ` -${s.descentM}m` : ""}`,
