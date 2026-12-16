@@ -1579,6 +1579,8 @@ class RunTrackingService : Service(), SensorEventListener {
 
     // Interval midpoint tracking — fires a live AI midpoint cue once per work rep
     private var lastRepMidpointFiredAtRep: Int = -1
+    // Timeline entries whose SegmentHeadsUp warning has played (or been tried) this session.
+    private val headsUpFiredEntries = mutableSetOf<Int>()
 
     // A phase transition that couldn't be spoken on the tick it happened (previous cue still
     // playing / inside the 15 s gap) is retried on later ticks instead of being dropped — the
@@ -1919,6 +1921,7 @@ class RunTrackingService : Service(), SensorEventListener {
                     dynamicTimelineAnchorMin = 0.0
                     dynamicTimelineAnchorKm = 0.0
                     hrAtTimelineEntryStart = null
+                    headsUpFiredEntries.clear()
                     dynamicCurrentPhase = null
                     _phaseStrip.value = null
                     recordedPhases.clear()
@@ -4146,6 +4149,7 @@ class RunTrackingService : Service(), SensorEventListener {
                                         dynamicTimelineAnchorMin = 0.0
                                         dynamicTimelineAnchorKm = 0.0
                                         recordedPhases.clear()
+                                        headsUpFiredEntries.clear()
                                     } else {
                                         dynamicTimelineAnchorMin = (dynamicTimelineAnchorMin - creditMin).coerceAtLeast(0.0)
                                         val creditSec = (idleMs / 1000L).toInt()
@@ -8837,39 +8841,37 @@ class RunTrackingService : Service(), SensorEventListener {
             return
         }
 
-        // ── Phase-end warning ────────────────────────────────────────────────
-        if (!hasCoachingFiredThisTick) {
-            val nearPhaseEnd = when {
-                usesTime(entry) -> {
-                    val secsToEnd = (dynamicTimelineAnchorMin + entry.durationMin - elapsedMinutes) * 60.0
-                    secsToEnd in 5.0..12.0
-                }
-                entry.distKm > 0 -> {
-                    val distToEnd = dynamicTimelineAnchorKm + entry.distKm - currentDistanceKm
-                    distToEnd in 0.05..0.10
-                }
-                else -> false
-            }
-
-            if (nearPhaseEnd) {
-                val phaseEndTrigger = plan.triggers.firstOrNull { t ->
-                    t.type == "phase_end" &&
-                    (t.condition.contains(resolvedPhase.name) || t.id.contains(resolvedPhase.name)) &&
-                    if (t.frequency == "once") !triggerFiredOnce.contains(t.id) else true
-                }
-                if (phaseEndTrigger != null && canFireCoaching(bypassDistanceGate = true)) {
-                    val msg = pickTriggerMessage(
-                        phaseEndTrigger, repNumber, totalReps,
-                        phaseHRMin = resolvedPhase.targetHRMin,
-                        phaseHRMax = resolvedPhase.targetHRMax,
-                        phasePaceMin = resolvedPhase.targetPaceMin,
-                        phasePaceMax = resolvedPhase.targetPaceMax,
-                    )
-                    if (phaseEndTrigger.frequency == "once") triggerFiredOnce.add(phaseEndTrigger.id)
-                    fireDynamicTrigger(msg, "phase_end", resolvedPhaseName)
-                }
+        // ── Heads-up before the next segment (SegmentHeadsUp) ────────────────
+        // Built from the timeline, not the plan's AI-written phase_end triggers (most plans had
+        // none, so most transitions came with no warning: Ravi's fartlek, 2026-12-09). Spoken
+        // verbatim, once per timeline entry, only when the slot is free: on time or not at all.
+        if (!hasCoachingFiredThisTick && resolvedEntryIdx < expanded.lastIndex &&
+            resolvedEntryIdx !in headsUpFiredEntries) {
+            val current = headsUpSegment(entry, isIntervalPlan)
+            val next = headsUpSegment(expanded[resolvedEntryIdx + 1], isIntervalPlan)
+            val remainingSec = if (usesTime(entry)) (dynamicTimelineAnchorMin + entry.durationMin - elapsedMinutes) * 60.0 else null
+            val remainingM = if (!usesTime(entry) && entry.distKm > 0) (dynamicTimelineAnchorKm + entry.distKm - currentDistanceKm) * 1000.0 else null
+            if (live.airuncoach.airuncoach.utils.SegmentHeadsUp.isDue(current, next, remainingSec, remainingM) &&
+                canFireCoaching(bypassDistanceGate = true)) {
+                headsUpFiredEntries.add(resolvedEntryIdx)
+                val msg = live.airuncoach.airuncoach.utils.SegmentHeadsUp.message(current, next, isWalk = currentActivityType == "walk")
+                fireDynamicTrigger(msg, "phase_end", resolvedPhaseName)
             }
         }
+    }
+
+    /** Timeline entry → SegmentHeadsUp's view of it (timed if it ends on time, else distance). */
+    private fun headsUpSegment(e: ExpandedPhase, isIntervalPlan: Boolean): live.airuncoach.airuncoach.utils.SegmentHeadsUp.Segment {
+        val timed = timelineUsesTime(e, isIntervalPlan)
+        return live.airuncoach.airuncoach.utils.SegmentHeadsUp.Segment(
+            name = e.phase.name,
+            isWork = !isRecoveryPhaseName(e.phase.name),
+            repNum = e.repNumber,
+            totalReps = e.totalReps,
+            durationSec = if (timed) e.durationMin * 60.0 else 0.0,
+            distanceM = if (!timed && e.distKm > 0) e.distKm * 1000.0 else 0.0,
+            isHr = isHrPhase(e),
+        )
     }
 
     /**

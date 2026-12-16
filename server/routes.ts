@@ -15631,8 +15631,12 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       
       // Validate inputs — must match all options the Android/iOS apps offer
       const validGenders = ['male', 'female'];
+      // The nine accents both apps offer (server/polly-service.ts VOICES), plus older values
+      // still saved on some accounts. Indian, South African and Singaporean were added to the
+      // apps on 2026-12-01 but not here, so choosing one failed with a 400 (Ravi, 2026-12-15).
       const validAccents = [
         'British', 'American', 'Australian', 'Irish', 'Scottish', 'New Zealand',
+        'Indian', 'South African', 'Singaporean',
         'Canadian', 'Welsh', 'Caribbean', 'Scandinavian'
       ];
       const validTones = [
@@ -15644,8 +15648,9 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         return res.status(400).json({ error: 'Invalid coach gender' });
       }
       
-      const normalizedAccent = coachAccent?.toLowerCase();
-      if (coachAccent && !validAccents.some(a => a.toLowerCase() === normalizedAccent)) {
+      // "south_african", "South African" and "south african" are the same accent.
+      const accentKey = (v: string) => v.trim().toLowerCase().replace(/[\s_-]+/g, " ");
+      if (coachAccent && !validAccents.some(a => accentKey(a) === accentKey(String(coachAccent)))) {
         return res.status(400).json({ error: `Invalid coach accent: ${coachAccent}. Valid options: ${validAccents.join(', ')}` });
       }
       
