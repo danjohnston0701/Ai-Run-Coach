@@ -7,6 +7,16 @@ FROM node:20-bookworm-slim
 
 WORKDIR /app
 
+# Fonts for the share images: share-image-service.ts draws them as SVG and sharp
+# (librsvg) renders the text with system fonts. The slim image has none, so every
+# label and number came out blank after the move from Replit (whose Nix env had them).
+# Inter is the SVGs' first available family; DejaVu covers other Latin/symbols;
+# Noto CJK covers Japanese/Chinese/Korean runner names.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends fontconfig fonts-inter fonts-dejavu-core fonts-noto-cjk \
+  && fc-cache -f \
+  && rm -rf /var/lib/apt/lists/*
+
 # Install dependencies first so this layer is cached between code-only changes.
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
