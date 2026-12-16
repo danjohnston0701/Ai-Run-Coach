@@ -630,7 +630,7 @@ private fun TrialExpiredBanner() {
                     color = Color(0xFFEF4444)
                 )
                 Text(
-                    text = "Upgrade now to continue using AI Run Coach",
+                    text = "Upgrade now to continue using Ai Run Coach",
                     fontSize = 13.sp,
                     color = Colors.textSecondary
                 )

@@ -846,7 +846,7 @@ fun FriendCard(friend: Friend, onRemove: () -> Unit = {}) {
 }
 
 /**
- * Extracts the userId from an AI Run Coach invite link.
+ * Extracts the userId from an Ai Run Coach invite link.
  * Supports formats like:
  *   https://airuncoach.live/invite/{userId}
  *   airuncoach://invite/{userId}
@@ -972,10 +972,10 @@ fun FriendInviteLinkCard(context: android.content.Context) {
                     onClick = {
                         val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_SUBJECT, "Join me on AI Run Coach!")
+                            putExtra(android.content.Intent.EXTRA_SUBJECT, "Join me on Ai Run Coach!")
                             putExtra(
                                 android.content.Intent.EXTRA_TEXT,
-                                "Hey! I'm using AI Run Coach to track my runs and get AI coaching. " +
+                                "Hey! I'm using Ai Run Coach to track my runs and get AI coaching. " +
                                 "Click this link to add me as a friend: $inviteUrl"
                             )
                         }

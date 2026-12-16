@@ -9771,11 +9771,11 @@ private fun shareRunText(context: Context, session: RunSession?) {
 }
 
 private fun buildShareMessage(session: RunSession?): String {
-    if (session == null) return "Tracked with AI Run Coach!"
+    if (session == null) return "Tracked with Ai Run Coach!"
     val distance = String.format(Locale.US, "%.2f", session.getDistanceInKm())
     val duration = formatDuration(session.duration)
     val pace = session.averagePace?.replace("/km", "") ?: "--:--"
-    return "I just completed a $distance km run in $duration! Average pace: $pace/km. Tracked with AI Run Coach!"
+    return "I just completed a $distance km run in $duration! Average pace: $pace/km. Tracked with Ai Run Coach!"
 }
 
 /**

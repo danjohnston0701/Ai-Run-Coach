@@ -412,7 +412,7 @@ class RunSessionViewModel @Inject constructor(
     }
 
     // ── Watch companion (Garmin or Samsung/Wear OS) ───────────────────────────
-    /** True when the AI Run Coach app is confirmed installed on either paired watch brand. */
+    /** True when the Ai Run Coach app is confirmed installed on either paired watch brand. */
     val isWatchCompanionInstalled: StateFlow<Boolean> =
         combine(garminWatchManager.isCompanionAppInstalled, samsungWatchManager.isCompanionAppInstalled) { g, s -> g || s }
             .stateIn(viewModelScope, SharingStarted.Lazily, false)

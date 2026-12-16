@@ -115,7 +115,7 @@ fun MapMyRunSetupScreen(
         aiCoachEnabled: Boolean,
         session: ChosenSession
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
-    /** Opens the "Run with AI Run Coach on Your Garmin" install screen. */
+    /** Opens the "Run with Ai Run Coach on Your Garmin" install screen. */
     onGetGarminWatchApp: () -> Unit = {}
 ) {
     val context = LocalContext.current

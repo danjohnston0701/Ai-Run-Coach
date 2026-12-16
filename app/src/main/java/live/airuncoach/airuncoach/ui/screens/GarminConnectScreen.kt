@@ -248,7 +248,7 @@ fun GarminConnectScreen(
             // Privacy notice
             item {
                 Text(
-                    "By connecting, you authorise AI Run Coach to access your Garmin Connect activity data for display purposes only. Your Garmin data is never shared with AI models. You can disconnect at any time.",
+                    "By connecting, you authorise Ai Run Coach to access your Garmin Connect activity data for display purposes only. Your Garmin data is never shared with AI models. You can disconnect at any time.",
                     style = AppTextStyles.caption,
                     color = Colors.textMuted,
                     modifier = Modifier.padding(horizontal = 8.dp),

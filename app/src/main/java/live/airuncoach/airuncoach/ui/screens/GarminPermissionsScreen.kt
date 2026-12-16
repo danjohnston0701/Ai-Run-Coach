@@ -228,7 +228,7 @@ fun GarminPermissionsScreenWrapper(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    "You can manage and update your permissions using the Garmin Connect app. Under your profile, go to Settings, click on Connected Apps, then click AI Run Coach. You can update permissions there.",
+                                    "You can manage and update your permissions using the Garmin Connect app. Under your profile, go to Settings, click on Connected Apps, then click Ai Run Coach. You can update permissions there.",
                                     style = AppTextStyles.caption,
                                     color = Colors.textSecondary,
                                     lineHeight = 16.sp

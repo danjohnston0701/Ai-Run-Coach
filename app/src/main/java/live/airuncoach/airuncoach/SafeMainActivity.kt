@@ -22,7 +22,7 @@ class SafeMainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         
         val diagnostics = StringBuilder()
-        diagnostics.append("AI Run Coach - Diagnostics\n\n")
+        diagnostics.append("Ai Run Coach - Diagnostics\n\n")
         
         try {
             // Check 1: Google Play Services

@@ -1,4 +1,4 @@
-// AI Run Coach - Start / Landing Screen
+// Ai Run Coach - Start / Landing Screen
 // Two-mode UI:
 //   Coached  - phone has sent a preparedRun message (route/training/free coached)
 //   Basic    - authenticated but no prepared run; plain free-run
@@ -155,7 +155,7 @@ class StartView extends Ui.View {
         // App wordmark in champagne gold
         dc.setColor(0xD4AF37, Gfx.COLOR_TRANSPARENT);
         dc.drawText(centerX, (height * 0.14).toNumber(), Gfx.FONT_TINY,
-            "AI RUN COACH", Gfx.TEXT_JUSTIFY_CENTER);
+            "Ai Run Coach", Gfx.TEXT_JUSTIFY_CENTER);
 
         // Gold divider
         dc.setColor(0x3A2E00, Gfx.COLOR_TRANSPARENT);
@@ -188,7 +188,7 @@ class StartView extends Ui.View {
 
         dc.setColor(Gfx.COLOR_DK_GRAY, Gfx.COLOR_TRANSPARENT);
         dc.drawText(centerX, centerY + 10, Gfx.FONT_TINY,
-            "Open AI Run Coach", Gfx.TEXT_JUSTIFY_CENTER);
+            "Open Ai Run Coach", Gfx.TEXT_JUSTIFY_CENTER);
 
         dc.setColor(Gfx.COLOR_DK_GRAY, Gfx.COLOR_TRANSPARENT);
         dc.drawText(centerX, height * 0.74, Gfx.FONT_TINY,

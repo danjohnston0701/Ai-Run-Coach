@@ -406,7 +406,7 @@ fun WatchSyncBanner() {
                     fontSize = 13.sp
                 )
                 Text(
-                    text = "Open the AI Run Coach watch app to sync your run",
+                    text = "Open the Ai Run Coach watch app to sync your run",
                     color = Colors.textSecondary,
                     fontSize = 11.sp
                 )

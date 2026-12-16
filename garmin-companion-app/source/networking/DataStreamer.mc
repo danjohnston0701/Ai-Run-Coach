@@ -317,7 +317,7 @@ class DataStreamer {
         _startSessionRetryTimer.start(method(:startSession), START_SESSION_RETRY_MS, false);
     }
 
-    // End session on backend — creates a permanent run record in AI Run Coach
+    // End session on backend — creates a permanent run record in Ai Run Coach
     function endSession(summary) {
         if (_authToken == null || _sessionId == null) {
             Sys.println("DataStreamer.endSession: no auth or session");
@@ -383,7 +383,7 @@ class DataStreamer {
 
     function onSessionEnded(responseCode as Lang.Number, data as Lang.Dictionary or Lang.String or Null) as Void {
         if (responseCode == 200) {
-            Sys.println("DataStreamer: session ended and run saved to AI Run Coach");
+            Sys.println("DataStreamer: session ended and run saved to Ai Run Coach");
         } else {
             if (responseCode == 401) { _markAuthExpired(); }
             Sys.println("DataStreamer: session end failed: " + responseCode);

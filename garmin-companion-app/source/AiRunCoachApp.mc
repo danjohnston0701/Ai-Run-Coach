@@ -1,4 +1,4 @@
-// AI Run Coach - Garmin Connect IQ Companion App
+// Ai Run Coach - Garmin Connect IQ Companion App
 // Main Application Entry Point
 // RunView is the default screen with overlay messaging for auth flow.
 

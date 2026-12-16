@@ -135,7 +135,7 @@ fun LocationPermissionScreen(onPermissionGranted: () -> Unit) {
 
         // Description
         Text(
-            text = "AI Run Coach needs access to your device's\nGPS and sensors to accurately track your runs,\ncalculate distance, pace, and heart rate.",
+            text = "Ai Run Coach needs access to your device's\nGPS and sensors to accurately track your runs,\ncalculate distance, pace, and heart rate.",
             style = AppTextStyles.body,
             color = Colors.textSecondary,
             textAlign = TextAlign.Center
