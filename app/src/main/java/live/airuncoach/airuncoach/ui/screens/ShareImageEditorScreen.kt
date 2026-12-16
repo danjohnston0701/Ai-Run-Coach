@@ -51,6 +51,7 @@ import live.airuncoach.airuncoach.ui.components.GarminBadgeStyle
 import live.airuncoach.airuncoach.ui.theme.AppTextStyles
 import live.airuncoach.airuncoach.ui.theme.Colors
 import live.airuncoach.airuncoach.ui.theme.Spacing
+import live.airuncoach.airuncoach.viewmodel.CANVAS_WIDTH
 import live.airuncoach.airuncoach.viewmodel.ShareImageViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -122,7 +123,7 @@ fun ShareImageEditorScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     PreviewAreaFullBleed(
-                        previewBase64 = state.previewImageBase64,
+                        previewBitmap = state.previewBitmap,
                         isLoading = state.isLoadingPreview,
                         placedStickers = state.placedStickers,
                         stickers = state.stickers,
@@ -343,7 +344,7 @@ fun ShareImageEditorScreen(
 
 @Composable
 private fun PreviewAreaFullBleed(
-    previewBase64: String?,
+    previewBitmap: androidx.compose.ui.graphics.ImageBitmap?,
     isLoading: Boolean,
     placedStickers: List<PlacedSticker>,
     stickers: List<StickerWidget>,
@@ -384,19 +385,8 @@ private fun PreviewAreaFullBleed(
                 contentAlignment = Alignment.Center
             ) {
                 // Decoded preview image
-                if (previewBase64 != null) {
-                    val bitmap = remember(previewBase64) {
-                        try {
-                            val raw = previewBase64
-                                .removePrefix("data:image/png;base64,")
-                                .removePrefix("data:image/jpeg;base64,")
-                            val bytes = Base64.decode(raw, Base64.DEFAULT)
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-
+                run {
+                    val bitmap = previewBitmap
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap,
@@ -434,7 +424,7 @@ private fun PreviewAreaFullBleed(
                 }
 
                 // Empty state
-                if (previewBase64 == null && !isLoading) {
+                if (previewBitmap == null && !isLoading) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(Spacing.xxl)
@@ -911,6 +901,7 @@ private fun TemplateChip(
         "splits" -> Icons.Default.BarChart
         "achievement" -> Icons.Default.EmojiEvents
         "minimal" -> Icons.Default.Contrast
+        "elevation" -> Icons.Default.Terrain
         else -> Icons.Default.Image
     }
 
@@ -1015,11 +1006,12 @@ private fun StickerOverlayChip(
     val buttonRowH = 26.dp
     val buttonSize = 22.dp
 
-    // Component footprint scales with placed.scale; buttons stay fixed size
-    val baseW = 100.dp
-    val baseH = 64.dp
-    val compW = baseW * placed.scale
-    val compH = baseH * placed.scale
+    // Same footprint as the sticker the server draws (canvas px → preview px), so the
+    // box you drag covers the sticker in the image behind it. Buttons stay fixed size.
+    val canvasToPx = containerSize.width / CANVAS_WIDTH
+    val compW = with(density) { ((widget.width ?: 200) * placed.scale * canvasToPx).toDp() }
+    val compH = with(density) { ((widget.height ?: 100) * placed.scale * canvasToPx).toDp() }
+    var dragging by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -1113,16 +1105,20 @@ private fun StickerOverlayChip(
                 .height(compH)
                 .border(
                     width = 1.5.dp,
-                    color = Color.White.copy(alpha = 0.35f),
+                    color = if (dragging) Colors.primary else Color.White.copy(alpha = 0.35f),
                     shape = RoundedCornerShape(8.dp)
                 )
                 .background(
-                    color = Color.White.copy(alpha = 0.08f),
+                    // While dragging, the sticker in the image stays put until the next
+                    // render, so the box carries the sticker's name to show where it's going.
+                    color = if (dragging) Color(0xFF0D1117).copy(alpha = 0.75f) else Color.White.copy(alpha = 0.06f),
                     shape = RoundedCornerShape(8.dp)
                 )
                 .pointerInput(Unit) {
                     detectDragGestures(
-                        onDragEnd = { currentOnDragEnd(currentPlaced.widgetId) }
+                        onDragStart = { dragging = true },
+                        onDragCancel = { dragging = false; currentOnDragEnd(currentPlaced.widgetId) },
+                        onDragEnd = { dragging = false; currentOnDragEnd(currentPlaced.widgetId) }
                     ) { change, dragAmount ->
                         change.consume()
                         val newX = currentPlaced.x + dragAmount.x / currentContainerSize.width
@@ -1132,13 +1128,13 @@ private fun StickerOverlayChip(
                 },
             contentAlignment = Alignment.Center
         ) {
-            val icon = stickerIcon(widget.icon)
-            Icon(
-                imageVector = icon,
-                contentDescription = widget.label,
-                tint = Color.White.copy(alpha = 0.5f),
-                modifier = Modifier.size(20.dp)
-            )
+            if (dragging) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp)) {
+                    Icon(stickerIcon(widget.icon), contentDescription = null, tint = Colors.primary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(widget.label, style = AppTextStyles.caption, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }

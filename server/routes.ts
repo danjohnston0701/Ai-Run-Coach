@@ -19250,6 +19250,8 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
       // accumulated gain (see elevationRangeFor() in share-image-service).
       minElevation: run.minElevation ?? run.min_elevation ?? undefined,
       maxElevation: run.maxElevation ?? run.max_elevation ?? undefined,
+      steepestIncline: run.steepestIncline ?? run.steepest_incline ?? undefined,
+      steepestDecline: run.steepestDecline ?? run.steepest_decline ?? undefined,
       difficulty: run.difficulty || undefined,
       gpsTrack,
       heartRateData: heartRateData.length > 0 ? heartRateData : undefined,
@@ -19364,10 +19366,11 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         customStickers: customStickers || undefined,
         ringLayout: ringLayout || undefined,
         customCaption: customCaption || undefined,
-      });
+      }, { preview: true });
 
+      // Half-size JPEG: both apps decode any data-URI image type.
       const base64 = imageBuffer.toString("base64");
-      res.json({ image: `data:image/png;base64,${base64}` });
+      res.json({ image: `data:image/jpeg;base64,${base64}` });
     } catch (error: any) {
       console.error("Generate preview error:", error);
       res.status(500).json({ error: "Failed to generate preview" });

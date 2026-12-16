@@ -18,7 +18,10 @@ data class StickerWidget(
     val type: String,
     val category: String,
     val label: String,
-    val icon: String
+    val icon: String,
+    /** Footprint on the server's 1080-wide canvas at scale 1 (older servers don't send it). */
+    val width: Int? = null,
+    val height: Int? = null
 )
 
 data class ShareImageRequest(

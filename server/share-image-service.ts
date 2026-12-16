@@ -7,7 +7,7 @@ export interface ShareTemplate {
   id: string;
   name: string;
   description: string;
-  category: "stats" | "map" | "splits" | "achievement" | "minimal";
+  category: "stats" | "map" | "splits" | "achievement" | "minimal" | "elevation";
   preview: string;
   aspectRatios: AspectRatio[];
 }
@@ -31,6 +31,9 @@ export interface StickerWidget {
   category: string;
   label: string;
   icon: string;
+  /** Footprint on the 1080-wide canvas at scale 1, so the apps' drag boxes match what's drawn. */
+  width: number;
+  height: number;
 }
 
 export interface PlacedSticker {
@@ -80,6 +83,9 @@ export interface RunDataForImage {
   elevationLoss?: number;
   minElevation?: number;
   maxElevation?: number;
+  /** Steepest sustained grade up / down, percent (runs.steepest_incline / steepest_decline). */
+  steepestIncline?: number;
+  steepestDecline?: number;
   difficulty?: string;
   gpsTrack?: Array<{ lat: number; lng: number; elevation?: number; alt?: number; altitude?: number; speed?: number; pace?: number; timestamp?: number }>;
   heartRateData?: Array<{ timestamp: number; value: number }>;
@@ -252,6 +258,9 @@ const C = {
 const FONT = `'SF Pro Display', 'Inter', 'Helvetica Neue', Arial, sans-serif`;
 
 const LOGO_ZONE_H = 185;
+/** Chart stickers' size on the canvas at scale 1. */
+const CHART_W = 340;
+const CHART_H = 190;
 const LOGO_GRADIENT_H = 90; // gradient bleed above the solid banner
 
 export const TEMPLATES: ShareTemplate[] = [
@@ -296,6 +305,14 @@ export const TEMPLATES: ShareTemplate[] = [
     aspectRatios: ["1:1", "9:16", "4:5"],
   },
   {
+    id: "elevation-profile",
+    name: "Hill Profile",
+    description: "Elevation gain and loss with your run's climb profile",
+    category: "elevation",
+    preview: "elevation",
+    aspectRatios: ["1:1", "9:16", "4:5"],
+  },
+  {
     id: "minimal-dark",
     name: "Minimal Dark",
     description: "Clean, editorial single-stat hero layout",
@@ -306,20 +323,21 @@ export const TEMPLATES: ShareTemplate[] = [
 ];
 
 export const STICKER_WIDGETS: StickerWidget[] = [
-  { id: "stat-distance", type: "stat", category: "metrics", label: "Distance", icon: "map-pin" },
-  { id: "stat-duration", type: "stat", category: "metrics", label: "Duration", icon: "clock" },
-  { id: "stat-pace", type: "stat", category: "metrics", label: "Avg Pace", icon: "zap" },
-  { id: "stat-heartrate", type: "stat", category: "metrics", label: "Avg Heart Rate", icon: "heart" },
-  { id: "stat-calories", type: "stat", category: "metrics", label: "Calories", icon: "activity" },
-  { id: "stat-elevation", type: "stat", category: "metrics", label: "Elevation", icon: "trending-up" },
-  { id: "stat-cadence", type: "stat", category: "metrics", label: "Cadence", icon: "repeat" },
-  { id: "stat-maxhr", type: "stat", category: "metrics", label: "Max Heart Rate", icon: "heart" },
-  { id: "chart-elevation", type: "chart", category: "charts", label: "Elevation Profile", icon: "bar-chart" },
-  { id: "chart-pace", type: "chart", category: "charts", label: "Pace Chart", icon: "bar-chart" },
-  { id: "chart-heartrate", type: "chart", category: "charts", label: "Heart Rate Chart", icon: "bar-chart" },
-  { id: "badge-difficulty", type: "badge", category: "badges", label: "Difficulty Badge", icon: "shield" },
-  { id: "badge-weather", type: "badge", category: "badges", label: "Weather", icon: "cloud" },
-  { id: "text-custom", type: "text", category: "text", label: "Custom Text", icon: "type" },
+  { id: "stat-distance", type: "stat", category: "metrics", label: "Distance", icon: "map-pin", width: 200, height: 100 },
+  { id: "stat-duration", type: "stat", category: "metrics", label: "Duration", icon: "clock", width: 200, height: 100 },
+  { id: "stat-pace", type: "stat", category: "metrics", label: "Avg Pace", icon: "zap", width: 200, height: 100 },
+  { id: "stat-heartrate", type: "stat", category: "metrics", label: "Avg Heart Rate", icon: "heart", width: 200, height: 100 },
+  { id: "stat-calories", type: "stat", category: "metrics", label: "Calories", icon: "activity", width: 200, height: 100 },
+  { id: "stat-elevation", type: "stat", category: "metrics", label: "Elevation", icon: "trending-up", width: 200, height: 100 },
+  { id: "stat-elevation-gain", type: "stat", category: "metrics", label: "Elevation Gain / Loss", icon: "trending-up", width: 260, height: 100 },
+  { id: "stat-cadence", type: "stat", category: "metrics", label: "Cadence", icon: "repeat", width: 200, height: 100 },
+  { id: "stat-maxhr", type: "stat", category: "metrics", label: "Max Heart Rate", icon: "heart", width: 200, height: 100 },
+  { id: "chart-elevation", type: "chart", category: "charts", label: "Elevation Profile", icon: "bar-chart", width: CHART_W, height: CHART_H },
+  { id: "chart-pace", type: "chart", category: "charts", label: "Pace Chart", icon: "bar-chart", width: CHART_W, height: CHART_H },
+  { id: "chart-heartrate", type: "chart", category: "charts", label: "Heart Rate Chart", icon: "bar-chart", width: CHART_W, height: CHART_H },
+  { id: "badge-difficulty", type: "badge", category: "badges", label: "Difficulty Badge", icon: "shield", width: 170, height: 48 },
+  { id: "badge-weather", type: "badge", category: "badges", label: "Weather", icon: "cloud", width: 190, height: 48 },
+  { id: "text-custom", type: "text", category: "text", label: "Custom Text", icon: "type", width: 320, height: 50 },
 ];
 
 function formatDuration(seconds: number): string {
@@ -1448,84 +1466,6 @@ function buildMinimalSvg(w: number, h: number, run: RunDataForImage, userName?: 
   `;
 }
 
-/** Smart axis config matching Android GraphAxisUtils — prevents consistent data looking erratic. */
-function calculateSmartAxis(
-  values: number[],
-  typicalMin: number,
-  typicalMax: number,
-  minSpreadPct: number = 0.10,
-  baseMargin: number = 0.05
-): { visMin: number; visMax: number } {
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const spread = max - min;
-  const threshold = (typicalMax - typicalMin) * minSpreadPct;
-  if (spread < threshold) {
-    const buffer = (threshold - spread) / 2;
-    return { visMin: min - buffer, visMax: max + buffer };
-  }
-  const margin = spread * baseMargin;
-  return { visMin: min - margin, visMax: max + margin };
-}
-
-/**
- * Renders a mini line chart with smart axis margins.
- * visMin/visMax override auto-computed axis bounds (pass from calculateSmartAxis).
- */
-function buildMiniChart(
-  x: number, y: number, w: number, h: number,
-  data: number[], color: string, label: string,
-  visMin?: number, visMax?: number
-): string {
-  if (!data || data.length < 2) return "";
-
-  const axisMin = visMin ?? Math.min(...data);
-  const axisMax = visMax ?? Math.max(...data);
-  const range = axisMax - axisMin || 1;
-
-  const paddingTop = 30;
-  const paddingBottom = 12;
-  const paddingLeft = 6;
-  const paddingRight = 6;
-  const chartH = h - paddingTop - paddingBottom;
-  const chartW = w - paddingLeft - paddingRight;
-  const chartX = x + paddingLeft;
-  const chartY = y + paddingTop;
-
-  const stepX = chartW / (data.length - 1);
-
-  const pts = data.map((v, i) => {
-    const px = chartX + i * stepX;
-    const py = chartY + chartH - ((v - axisMin) / range) * chartH;
-    return `${px.toFixed(1)},${py.toFixed(1)}`;
-  });
-  const polylinePoints = pts.join(" ");
-  const areaPoints = `${chartX},${chartY + chartH} ${polylinePoints} ${chartX + chartW},${chartY + chartH}`;
-
-  // Unique clipPath id — encode position + size to avoid collisions when multiple charts exist
-  const clipId = `cc_${Math.round(x)}_${Math.round(y)}_${Math.round(w)}_${Math.round(h)}`;
-
-  // Subtle axis rules matching Android canvas layout
-  const axisColor = "rgba(255,255,255,0.10)";
-  const xAxisY = chartY + chartH;
-  const yAxisX = chartX;
-
-  return `
-    <defs>
-      <clipPath id="${clipId}">
-        <rect x="${chartX}" y="${chartY}" width="${chartW}" height="${chartH}"/>
-      </clipPath>
-    </defs>
-    <text x="${x + 8}" y="${y + 19}" font-family="${FONT}" font-size="11" font-weight="600" fill="${C.textMuted}" letter-spacing="1">${esc(label.toUpperCase())}</text>
-    <line x1="${yAxisX}" y1="${chartY}" x2="${yAxisX}" y2="${xAxisY}" stroke="${axisColor}" stroke-width="1"/>
-    <line x1="${yAxisX}" y1="${xAxisY}" x2="${chartX + chartW}" y2="${xAxisY}" stroke="${axisColor}" stroke-width="1"/>
-    <g clip-path="url(#${clipId})">
-      <polygon points="${areaPoints}" fill="${color}" opacity="0.08"/>
-      <polyline points="${polylinePoints}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-  `;
-}
-
 function buildNoDataChart(px: number, py: number, w: number, h: number, s: number, color: string, label: string): string {
   const rx = Math.round(12 * s);
   const labelFontSize = Math.round(11 * s);
@@ -1540,15 +1480,371 @@ function buildNoDataChart(px: number, py: number, w: number, h: number, s: numbe
   `;
 }
 
+// ── Elevation profile (Hill Profile template + elevation chart sticker) ─────
+
+interface ElevPoint { d: number; alt: number } // d = metres from the start
+
+/**
+ * The run's altitude against distance, from the GPS track. Distance is scaled to the
+ * saved distance so the axis ends where the run did. Lightly smoothed (GPS/barometer
+ * jitter) and bucketed to at most `maxPts`. Null when the track has no altitude —
+ * never estimated from anything else.
+ */
+function elevationProfile(run: RunDataForImage, maxPts = 160): ElevPoint[] | null {
+  const track = run.gpsTrack ?? [];
+  if (track.length < 2) return null;
+  const raw: ElevPoint[] = [];
+  let d = 0;
+  for (let i = 0; i < track.length; i++) {
+    const p = track[i];
+    if (i > 0) {
+      const step = haversineMeters(track[i - 1], p);
+      if (Number.isFinite(step) && step < 500) d += step; // ignore teleport jumps
+    }
+    const a = p.elevation ?? p.alt ?? p.altitude;
+    if (typeof a === "number" && Number.isFinite(a) && a > -500 && a < 9000) raw.push({ d, alt: a });
+  }
+  if (raw.length < 5 || d < 50) return null;
+  const saved = (run.distance || 0) * 1000;
+  const k = saved > 0 && Math.abs(saved - d) / d < 0.25 ? saved / d : 1;
+  // 5-point centred mean
+  const sm = raw.map((p, i) => {
+    let sum = 0, n = 0;
+    for (let j = Math.max(0, i - 2); j <= Math.min(raw.length - 1, i + 2); j++) { sum += raw[j].alt; n++; }
+    return { d: p.d * k, alt: sum / n };
+  });
+  const total = sm[sm.length - 1].d;
+  if (sm.length <= maxPts) return sm;
+  const out: ElevPoint[] = [];
+  const bucket = total / maxPts;
+  let bi = 0;
+  for (let b = 0; b < maxPts; b++) {
+    const end = (b + 1) * bucket;
+    let sum = 0, n = 0, lastD = b * bucket;
+    while (bi < sm.length && (sm[bi].d <= end || b === maxPts - 1)) { sum += sm[bi].alt; lastD = sm[bi].d; n++; bi++; }
+    if (n > 0) out.push({ d: lastD, alt: sum / n });
+  }
+  out[0] = { d: 0, alt: out[0].alt };
+  return out.length >= 2 ? out : null;
+}
+
+/** Gain and loss: the saved figures when present, else counted from the profile (2 m hysteresis). */
+function elevationGainLoss(run: RunDataForImage, prof: ElevPoint[] | null): { gain: number | null; loss: number | null } {
+  let gain = typeof run.elevationGain === "number" ? run.elevationGain : null;
+  let loss = typeof run.elevationLoss === "number" ? run.elevationLoss : null;
+  if ((gain == null || loss == null) && prof && prof.length >= 2) {
+    let g = 0, l = 0, anchor = prof[0].alt;
+    for (const p of prof) {
+      const diff = p.alt - anchor;
+      if (diff >= 2) { g += diff; anchor = p.alt; } else if (diff <= -2) { l -= diff; anchor = p.alt; }
+    }
+    if (gain == null) gain = g;
+    if (loss == null) loss = l;
+  }
+  return { gain, loss };
+}
+
+/** Grade colour, same 3 / 6 / 10 % vocabulary as the coach. */
+function gradeColor(gradePct: number): string {
+  const g = Math.abs(gradePct);
+  if (g < 3) return C.green;
+  if (g < 6) return C.yellow;
+  if (g < 10) return C.orange;
+  return C.red;
+}
+
+function fmtKm(m: number): string {
+  const km = m / 1000;
+  return km >= 10 ? km.toFixed(0) : km.toFixed(1);
+}
+
+/** Up / down triangle as a path (doesn't depend on the font having arrows). */
+function triangle(cx: number, cy: number, size: number, up: boolean, color: string): string {
+  const h = size * 0.85, half = size / 2;
+  return up
+    ? `<path d="M${cx - half},${cy + h / 2} L${cx + half},${cy + h / 2} L${cx},${cy - h / 2} Z" fill="${color}"/>`
+    : `<path d="M${cx - half},${cy - h / 2} L${cx + half},${cy - h / 2} L${cx},${cy + h / 2} Z" fill="${color}"/>`;
+}
+
+/**
+ * Area profile with grade-coloured line, altitude labels and km ticks, inside the box
+ * (x, y, w, h). Returns "" with fewer than 2 points.
+ */
+function buildProfileChart(
+  x: number, y: number, w: number, h: number, prof: ElevPoint[],
+  opts: { txt: string; grid: string; fontSize: number; gradeColours: boolean; color: string; idSuffix: string;
+          /** The run's saved lowest/highest altitude: the labels use them so they match the stats. */
+          savedLo?: number; savedHi?: number }
+): string {
+  if (prof.length < 2) return "";
+  const labelW = opts.fontSize * 3.8;
+  const axisH = opts.fontSize * 1.9;
+  const cx0 = x + labelW, cw = w - labelW, ch = h - axisH;
+  let lo = Infinity, hi = -Infinity;
+  for (const p of prof) { if (p.alt < lo) lo = p.alt; if (p.alt > hi) hi = p.alt; }
+  // Smoothing shaves a metre or two off the extremes; label the saved ones when they're close.
+  if (typeof opts.savedHi === "number" && Math.abs(opts.savedHi - hi) < 15) hi = Math.max(hi, opts.savedHi);
+  if (typeof opts.savedLo === "number" && Math.abs(opts.savedLo - lo) < 15) lo = Math.min(lo, opts.savedLo);
+  // At least 20 m of vertical range so a flat run looks flat, not mountainous.
+  const span = Math.max(hi - lo, 20);
+  const mid = (hi + lo) / 2;
+  const vMin = mid - span * 0.56, vMax = mid + span * 0.56;
+  const total = prof[prof.length - 1].d || 1;
+  const X = (d: number) => cx0 + (d / total) * cw;
+  const Y = (a: number) => y + ch - ((a - vMin) / (vMax - vMin)) * ch;
+
+  const pts = prof.map(p => `${X(p.d).toFixed(1)},${Y(p.alt).toFixed(1)}`);
+  const area = `${X(0).toFixed(1)},${(y + ch).toFixed(1)} ${pts.join(" ")} ${X(total).toFixed(1)},${(y + ch).toFixed(1)}`;
+  const gid = `elevFill_${opts.idSuffix}`;
+  let svg = `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${opts.color}" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="${opts.color}" stop-opacity="0.04"/>
+    </linearGradient></defs>`;
+
+  // Grid + altitude labels (top, bottom)
+  for (const a of [hi, lo]) {
+    const gy = Y(a);
+    svg += `<line x1="${cx0}" y1="${gy.toFixed(1)}" x2="${x + w}" y2="${gy.toFixed(1)}" stroke="${opts.grid}" stroke-width="1" stroke-dasharray="4 5"/>`;
+    svg += `<text x="${cx0 - opts.fontSize * 0.5}" y="${(gy + opts.fontSize * 0.35).toFixed(1)}" font-family="${FONT}" font-size="${opts.fontSize}" font-weight="600" fill="${opts.txt}" text-anchor="end">${Math.round(a)} m</text>`;
+  }
+  svg += `<polygon points="${area}" fill="url(#${gid})"/>`;
+
+  if (opts.gradeColours) {
+    // Colour each ~100 m stretch by its grade
+    let segStart = 0;
+    for (let i = 1; i < prof.length; i++) {
+      if (prof[i].d - prof[segStart].d < 100 && i < prof.length - 1) continue;
+      const dd = prof[i].d - prof[segStart].d;
+      const grade = dd > 0 ? ((prof[i].alt - prof[segStart].alt) / dd) * 100 : 0;
+      const seg = prof.slice(segStart, i + 1).map(p => `${X(p.d).toFixed(1)},${Y(p.alt).toFixed(1)}`).join(" ");
+      svg += `<polyline points="${seg}" fill="none" stroke="${gradeColor(grade)}" stroke-width="${(opts.fontSize * 0.32).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      segStart = i;
+    }
+  } else {
+    svg += `<polyline points="${pts.join(" ")}" fill="none" stroke="${opts.color}" stroke-width="${(opts.fontSize * 0.25).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+
+  // Distance axis: start, a few whole-km ticks, end
+  const baseY = y + ch;
+  svg += `<line x1="${cx0}" y1="${baseY}" x2="${x + w}" y2="${baseY}" stroke="${opts.grid}" stroke-width="1"/>`;
+  const labY = baseY + opts.fontSize * 1.45;
+  const totalKm = total / 1000;
+  const stepKm = totalKm <= 3 ? 0.5 : totalKm <= 8 ? 1 : totalKm <= 16 ? 2 : totalKm <= 30 ? 5 : 10;
+  const ticks: number[] = [0];
+  for (let km = stepKm; km < totalKm - stepKm * 0.4; km += stepKm) ticks.push(km * 1000);
+  ticks.push(total);
+  ticks.forEach((t, i) => {
+    const tx = X(t);
+    const anchor = i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle";
+    const label = i === ticks.length - 1 ? `${fmtKm(t)} km` : fmtKm(t);
+    svg += `<text x="${tx.toFixed(1)}" y="${labY.toFixed(1)}" font-family="${FONT}" font-size="${opts.fontSize}" font-weight="600" fill="${opts.txt}" text-anchor="${anchor}">${label}</text>`;
+  });
+  return svg;
+}
+
+function buildElevationProfileSvg(w: number, h: number, run: RunDataForImage, userName?: string): string {
+  const pad = 40;
+  const cx = w / 2;
+  const contentEndY = h - LOGO_ZONE_H - LOGO_GRADIENT_H * 0.4;
+  const BG = "#0A0F1A", CARD = "#111827", TXT = "#E2E8F0", TXT2 = "#94A3B8", BDR = "rgba(255,255,255,0.10)";
+  const UP = "#FF8A3D", DOWN = "#38BDF8";
+  const tall = h / w > 1.5, square = h / w < 1.1;
+
+  const prof = elevationProfile(run);
+  const { gain, loss } = elevationGainLoss(run, prof);
+  let hiAlt: number | null = typeof run.maxElevation === "number" ? run.maxElevation : null;
+  if (hiAlt == null && prof) hiAlt = Math.max(...prof.map(p => p.alt));
+
+  let y = tall ? 78 : 58;
+  let svg = `${globalDefs(w, h)}<rect width="${w}" height="${h}" fill="${BG}"/>`;
+  if (userName) { svg += `<text x="${cx}" y="${y}" font-family="${FONT}" font-size="24" font-weight="700" fill="${TXT}" text-anchor="middle">${esc(userName)}</text>`; y += 32; }
+  svg += `<text x="${cx}" y="${y}" font-family="${FONT}" font-size="15" fill="${TXT2}" text-anchor="middle" letter-spacing="0.5">${esc(formatDate(run.completedAt, run.timezone))}</text>`;
+  y += square ? 50 : 62;
+  svg += `<text x="${cx}" y="${y}" font-family="${FONT}" font-size="${square ? 34 : 40}" font-weight="900" fill="${TXT}" text-anchor="middle" letter-spacing="1">${esc((run.name || "Hill Run").toUpperCase())}</text>`;
+  const heroFs = square ? 76 : 96;
+  y += heroFs + (square ? 14 : 30);
+
+  // ── Gain / loss hero ───────────────────────────────────────────────
+  const colW = (w - pad * 2) / 2;
+  const hero = (colX: number, value: number | null, label: string, up: boolean, color: string) => {
+    const mid = colX + colW / 2;
+    const val = value == null ? "--" : String(Math.round(value));
+    // value + unit centred together
+    const valW = val.length * heroFs * 0.6, unitFs = heroFs * 0.34, unitW = unitFs * 1.3;
+    const startX = mid - (valW + unitW + heroFs * 0.45) / 2;
+    return triangle(startX + heroFs * 0.18, y - heroFs * 0.33, heroFs * 0.34, up, color)
+      + `<text x="${startX + heroFs * 0.45}" y="${y}" font-family="${FONT}" font-size="${heroFs}" font-weight="900" fill="${TXT}" letter-spacing="-2">${val}</text>`
+      + `<text x="${startX + heroFs * 0.45 + valW + 6}" y="${y}" font-family="${FONT}" font-size="${unitFs}" font-weight="600" fill="${TXT2}">m</text>`
+      + `<text x="${mid}" y="${y + heroFs * 0.42}" font-family="${FONT}" font-size="15" font-weight="700" fill="${color}" text-anchor="middle" letter-spacing="3">${label}</text>`;
+  };
+  svg += hero(pad, gain, "ELEVATION GAIN", true, UP);
+  svg += hero(pad + colW, loss, "ELEVATION LOSS", false, DOWN);
+  svg += `<line x1="${cx}" y1="${y - heroFs * 0.8}" x2="${cx}" y2="${y + heroFs * 0.45}" stroke="${BDR}" stroke-width="1"/>`;
+  y += heroFs * 0.42 + (square ? 30 : 44);
+
+  // ── Stats row (reserved at the bottom) ─────────────────────────────
+  const statsH = square ? 96 : 120;
+  const statsTop = contentEndY - statsH;
+
+  // ── Profile card ───────────────────────────────────────────────────
+  const cardTop = y, cardH = statsTop - 24 - cardTop;
+  svg += `<rect x="${pad - 12}" y="${cardTop}" width="${w - (pad - 12) * 2}" height="${cardH}" rx="24" fill="${CARD}"/>`;
+  svg += `<rect x="${pad - 12}" y="${cardTop}" width="${w - (pad - 12) * 2}" height="${cardH}" rx="24" fill="none" stroke="${BDR}" stroke-width="1"/>`;
+  svg += `<text x="${pad + 12}" y="${cardTop + 38}" font-family="${FONT}" font-size="14" font-weight="700" fill="${TXT2}" letter-spacing="2.5">ELEVATION PROFILE</text>`;
+  if (prof) {
+    // Grade legend, top right
+    const legend: Array<[string, string]> = [["< 3%", C.green], ["3–6%", C.yellow], ["6–10%", C.orange], ["10%+", C.red]];
+    let lx = w - pad - 8;
+    for (let i = legend.length - 1; i >= 0; i--) {
+      const [t, c] = legend[i];
+      const tw = t.length * 7.6;
+      svg += `<text x="${lx}" y="${cardTop + 38}" font-family="${FONT}" font-size="13" font-weight="600" fill="${TXT2}" text-anchor="end">${esc(t)}</text>`;
+      svg += `<rect x="${lx - tw - 20}" y="${cardTop + 29}" width="14" height="5" rx="2.5" fill="${c}"/>`;
+      lx -= tw + 34;
+    }
+    svg += buildProfileChart(pad + 4, cardTop + 70, w - pad * 2 - 16, cardH - 96, prof,
+      { txt: TXT2, grid: "rgba(255,255,255,0.12)", fontSize: 15, gradeColours: true, color: UP, idSuffix: "tpl",
+        savedLo: run.minElevation, savedHi: run.maxElevation });
+  } else {
+    svg += `<text x="${cx}" y="${cardTop + cardH / 2}" font-family="${FONT}" font-size="20" fill="${TXT2}" text-anchor="middle">No altitude was recorded for this run</text>`;
+  }
+
+  // ── Stats ──────────────────────────────────────────────────────────
+  const stats: Array<[string, string, string]> = [
+    ["DISTANCE", (run.distance || 0).toFixed(2), "km"],
+    ["TIME", formatDuration(run.duration || 0), ""],
+    ["STEEPEST", typeof run.steepestIncline === "number" && run.steepestIncline > 0 ? `${Math.round(run.steepestIncline)}` : "--", "%"],
+    ["HIGHEST", hiAlt != null ? `${Math.round(hiAlt)}` : "--", "m"],
+  ];
+  const sw = (w - pad * 2) / stats.length;
+  stats.forEach(([label, value, unit], i) => {
+    const sx = pad + sw * i + sw / 2;
+    if (i > 0) svg += `<line x1="${pad + sw * i}" y1="${statsTop + 10}" x2="${pad + sw * i}" y2="${statsTop + statsH - 10}" stroke="${BDR}" stroke-width="1"/>`;
+    svg += `<text x="${sx}" y="${statsTop + 26}" font-family="${FONT}" font-size="13" font-weight="700" fill="${TXT2}" text-anchor="middle" letter-spacing="2">${label}</text>`;
+    svg += `<text x="${sx}" y="${statsTop + (square ? 70 : 78)}" font-family="${FONT}" font-size="${square ? 34 : 40}" font-weight="800" fill="${TXT}" text-anchor="middle">${esc(value)}${unit && value !== "--" ? `<tspan dx="4" font-size="${square ? 16 : 18}" font-weight="600" fill="${TXT2}">${unit}</tspan>` : ""}</text>`;
+  });
+  return svg;
+}
+
+// ── Chart stickers ───────────────────────────────────────────────────────────
+
+/** Rolling mean over `win` points either side. */
+function rollingMean(v: number[], win: number): number[] {
+  return v.map((_, i) => {
+    let s = 0, n = 0;
+    for (let j = Math.max(0, i - win); j <= Math.min(v.length - 1, i + win); j++) { s += v[j]; n++; }
+    return s / n;
+  });
+}
+
+/**
+ * Line-chart sticker: title + headline figure on top, the line with its top/bottom
+ * values on the left, start/end labels underneath. `invert` puts low values at the
+ * top (pace: faster is higher).
+ */
+function buildChartSticker(
+  px: number, py: number, s: number, transBg: boolean,
+  o: { title: string; headline: string; color: string; series: number[]; invert?: boolean;
+       fmt: (v: number) => string; xStart: string; xEnd: string; axisLo?: number; axisHi?: number }
+): string {
+  const w = Math.round(CHART_W * s), h = Math.round(CHART_H * s);
+  const rx = Math.round(16 * s);
+  const fs = (n: number) => Math.round(n * s);
+  const TXT = transBg ? "#FFFFFF" : C.textDark;
+  const TXT2 = transBg ? "rgba(255,255,255,0.75)" : C.textLight;
+  const GRID = transBg ? "rgba(255,255,255,0.25)" : "rgba(15,23,42,0.10)";
+  let svg = transBg ? "" : `<rect x="${px}" y="${py}" width="${w}" height="${h}" rx="${rx}" fill="${C.bgCard}" filter="url(#softShadow)"/>
+    <rect x="${px}" y="${py}" width="${w}" height="${h}" rx="${rx}" fill="none" stroke="${C.border}" stroke-width="1"/>`;
+  const padX = fs(16);
+  svg += `<text x="${px + padX}" y="${py + fs(26)}" font-family="${FONT}" font-size="${fs(12)}" font-weight="700" fill="${TXT2}" letter-spacing="${(1.5 * s).toFixed(1)}">${esc(o.title)}</text>`;
+  svg += `<text x="${px + w - padX}" y="${py + fs(28)}" font-family="${FONT}" font-size="${fs(19)}" font-weight="800" fill="${o.color}" text-anchor="end">${esc(o.headline)}</text>`;
+
+  const v = o.series;
+  let lo = o.axisLo ?? Math.min(...v), hi = o.axisHi ?? Math.max(...v);
+  if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
+  const labelW = fs(46);
+  const cx0 = px + padX + labelW, cy0 = py + fs(46);
+  const cw = w - padX * 2 - labelW, ch = h - fs(46) - fs(34);
+  const X = (i: number) => cx0 + (i / (v.length - 1)) * cw;
+  const Y = (val: number) => {
+    const t = (Math.min(Math.max(val, lo), hi) - lo) / (hi - lo);
+    return cy0 + (o.invert ? t : 1 - t) * ch;
+  };
+  const topVal = o.invert ? lo : hi, botVal = o.invert ? hi : lo;
+  for (const [val, gy] of [[topVal, cy0], [botVal, cy0 + ch]] as Array<[number, number]>) {
+    svg += `<line x1="${cx0}" y1="${gy}" x2="${cx0 + cw}" y2="${gy}" stroke="${GRID}" stroke-width="1" stroke-dasharray="3 4"/>`;
+    svg += `<text x="${cx0 - fs(6)}" y="${gy + fs(4)}" font-family="${FONT}" font-size="${fs(11)}" font-weight="600" fill="${TXT2}" text-anchor="end">${esc(o.fmt(val))}</text>`;
+  }
+  const pts = v.map((val, i) => `${X(i).toFixed(1)},${Y(val).toFixed(1)}`).join(" ");
+  const baseY = o.invert ? cy0 + ch : cy0 + ch;
+  svg += `<polygon points="${cx0},${baseY} ${pts} ${cx0 + cw},${baseY}" fill="${o.color}" opacity="0.14"/>`;
+  svg += `<polyline points="${pts}" fill="none" stroke="${o.color}" stroke-width="${(2.6 * s).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const labY = cy0 + ch + fs(20);
+  svg += `<text x="${cx0}" y="${labY}" font-family="${FONT}" font-size="${fs(11)}" font-weight="600" fill="${TXT2}">${esc(o.xStart)}</text>`;
+  svg += `<text x="${cx0 + cw}" y="${labY}" font-family="${FONT}" font-size="${fs(11)}" font-weight="600" fill="${TXT2}" text-anchor="end">${esc(o.xEnd)}</text>`;
+  return svg;
+}
+
+function buildElevationChartSticker(px: number, py: number, s: number, transBg: boolean, run: RunDataForImage): string {
+  const prof = elevationProfile(run, 120);
+  if (!prof) return buildNoDataChart(px, py, Math.round(CHART_W * s), Math.round(CHART_H * s), s, C.green, "ELEVATION");
+  const w = Math.round(CHART_W * s), h = Math.round(CHART_H * s);
+  const fs = (n: number) => Math.round(n * s);
+  const { gain, loss } = elevationGainLoss(run, prof);
+  const TXT2 = transBg ? "rgba(255,255,255,0.75)" : C.textLight;
+  const GRID = transBg ? "rgba(255,255,255,0.25)" : "rgba(15,23,42,0.10)";
+  let svg = transBg ? "" : `<rect x="${px}" y="${py}" width="${w}" height="${h}" rx="${fs(16)}" fill="${C.bgCard}" filter="url(#softShadow)"/>
+    <rect x="${px}" y="${py}" width="${w}" height="${h}" rx="${fs(16)}" fill="none" stroke="${C.border}" stroke-width="1"/>`;
+  svg += `<text x="${px + fs(16)}" y="${py + fs(26)}" font-family="${FONT}" font-size="${fs(12)}" font-weight="700" fill="${TXT2}" letter-spacing="${(1.5 * s).toFixed(1)}">ELEVATION</text>`;
+  const headline = `+${Math.round(gain ?? 0)} m  −${Math.round(loss ?? 0)} m`;
+  svg += `<text x="${px + w - fs(16)}" y="${py + fs(28)}" font-family="${FONT}" font-size="${fs(19)}" font-weight="800" fill="${C.green}" text-anchor="end">${esc(headline)}</text>`;
+  svg += buildProfileChart(px + fs(12), py + fs(46), w - fs(28), h - fs(56), prof,
+    { txt: TXT2, grid: GRID, fontSize: fs(11), gradeColours: false, color: C.green, idSuffix: `st_${px}_${py}`,
+      savedLo: run.minElevation, savedHi: run.maxElevation });
+  return svg;
+}
+
+function buildPaceChartSticker(px: number, py: number, s: number, transBg: boolean, run: RunDataForImage): string {
+  const detailed = run.gpsTrack && run.gpsTrack.length >= 2
+    ? computePointPaces(run.gpsTrack, run.paceSamples, run.paceData) : null;
+  let series: number[] = detailed && detailed.length >= 10
+    ? sampleData(rollingMean(detailed.filter(p => p >= 120 && p <= 1800), 6), 70)
+    : (run.paceData ?? []).map(p => p.paceSeconds).filter(p => p >= 120 && p <= 1800);
+  if (series.length < 2) return buildNoDataChart(px, py, Math.round(CHART_W * s), Math.round(CHART_H * s), s, C.orange, "PACE");
+  // Axis from the 5th–95th percentile so a stop at a crossing doesn't flatten the rest.
+  const sorted = [...series].sort((a, b) => a - b);
+  const lo = percentileOf(sorted, 0.05), hi = Math.max(percentileOf(sorted, 0.95), lo + 15);
+  const avg = run.avgPace && paceToSeconds(run.avgPace) > 0 ? run.avgPace : fmtPaceSec(series.reduce((a, b) => a + b, 0) / series.length);
+  return buildChartSticker(px, py, s, transBg, {
+    title: "PACE", headline: `${avg} /km avg`, color: C.orange, series, invert: true,
+    fmt: fmtPaceSec, xStart: "0", xEnd: `${(run.distance || 0).toFixed(1)} km`, axisLo: lo, axisHi: hi,
+  });
+}
+
+function buildHeartRateChartSticker(px: number, py: number, s: number, transBg: boolean, run: RunDataForImage): string {
+  const hr = (run.heartRateData ?? []).map(h => h.value).filter(v => v >= 40 && v <= 230);
+  if (hr.length < 2) return buildNoDataChart(px, py, Math.round(CHART_W * s), Math.round(CHART_H * s), s, C.red, "HEART RATE");
+  const series = sampleData(rollingMean(hr, Math.max(1, Math.round(hr.length / 150))), 70);
+  const avg = Math.round(run.avgHeartRate ?? hr.reduce((a, b) => a + b, 0) / hr.length);
+  const max = Math.round(run.maxHeartRate ?? Math.max(...hr));
+  const lo = Math.min(...series), hi = Math.max(...series, lo + 10);
+  return buildChartSticker(px, py, s, transBg, {
+    title: "HEART RATE", headline: `${avg} avg · ${max} max`, color: C.red, series,
+    fmt: (v) => String(Math.round(v)), xStart: "0:00", xEnd: formatDuration(run.duration || 0), axisLo: lo, axisHi: hi,
+  });
+}
+
 function buildStickerSvg(sticker: PlacedSticker, run: RunDataForImage, canvasW: number, canvasH: number): string {
-  const px = Math.round(sticker.x * canvasW);
-  const py = Math.round(sticker.y * canvasH);
+  let px = Math.round(sticker.x * canvasW);
+  let py = Math.round(sticker.y * canvasH);
   const s = sticker.scale || 1;
-  const sw = Math.round(200 * s);
-  const sh = Math.round(100 * s);
-  const maxStickerH = Math.round(150 * s); // charts are 140*s tall
-  const protectedY = canvasH - LOGO_ZONE_H;
-  if (py + maxStickerH > protectedY) return "";
+  const widget = STICKER_WIDGETS.find((wd) => wd.id === sticker.widgetId);
+  const sw = Math.round((widget?.width ?? 200) * s);
+  const sh = Math.round((widget?.height ?? 100) * s);
+  // Keep the whole sticker on the canvas and above the brand banner. It used to be
+  // dropped without a word when its bottom crossed the banner.
+  px = Math.max(0, Math.min(px, canvasW - sw));
+  py = Math.max(0, Math.min(py, canvasH - LOGO_ZONE_H - sh));
   const fontSize = Math.round(30 * s);
   const labelSize = Math.round(11 * s);
   const rx = Math.round(16 * s);
@@ -1575,75 +1871,16 @@ function buildStickerSvg(sticker: PlacedSticker, run: RunDataForImage, canvasW: 
       value = run.cadence?.toString() || "--"; unit = "spm"; label = "CADENCE"; color = C.cyan; break;
     case "stat-maxhr":
       value = run.maxHeartRate?.toString() || "--"; unit = "bpm"; label = "MAX HR"; color = C.red; break;
-    case "chart-elevation": {
-      const chartW = Math.round(280 * s);
-      const chartH = Math.round(140 * s);
-      const cRx = Math.round(12 * s);
-      const transBg = sticker.transparentBackground === true;
-      const bgRect = transBg ? "" : `<rect x="${px}" y="${py}" width="${chartW}" height="${chartH}" rx="${cRx}" fill="${C.bgCard}" filter="url(#softShadow)"/>`;
-      const borderRect = transBg ? "" : `<rect x="${px}" y="${py}" width="${chartW}" height="${chartH}" rx="${cRx}" fill="none" stroke="${C.border}" stroke-width="1"/>`;
-      // Try elevation from GPS track points first
-      const rawGps = run.gpsTrack as any[];
-      const gpsElevData = rawGps?.length >= 2
-        ? rawGps.map((p: any) => p.elevation ?? p.alt ?? p.altitude ?? null).filter((v: any) => v !== null)
-        : [];
-      if (gpsElevData.length >= 2) {
-        const elevSampled = sampleData(gpsElevData, 60);
-        // Smart axis: elevation uses 5% margin on actual data range
-        const elevAxis = calculateSmartAxis(elevSampled, 0, 500, 0.02, 0.05);
-        return `${bgRect}${borderRect}<g transform="translate(${px},${py})">${buildMiniChart(0, 0, chartW, chartH, elevSampled, C.green, "Elevation (m)", elevAxis.visMin, elevAxis.visMax)}</g>`;
-      }
-      // Fallback: simulate from pace splits if available (uphill = slower pace)
-      if (run.paceData && run.paceData.length >= 2) {
-        const totalElevGain = run.elevationGain || run.elevation || 30;
-        const paceVals = run.paceData.map((p) => p.paceSeconds);
-        const minPace = Math.min(...paceVals);
-        const maxPace = Math.max(...paceVals);
-        const range = maxPace - minPace || 1;
-        const simElev = paceVals.map((p) => ((p - minPace) / range) * totalElevGain);
-        const simAxis = calculateSmartAxis(simElev, 0, totalElevGain, 0.02, 0.05);
-        return `${bgRect}${borderRect}<g transform="translate(${px},${py})">${buildMiniChart(0, 0, chartW, chartH, simElev, C.green, "Elevation est.", simAxis.visMin, simAxis.visMax)}</g>`;
-      }
-      // No data placeholder
-      return buildNoDataChart(px, py, chartW, chartH, s, C.green, "ELEVATION");
+    case "stat-elevation-gain": {
+      const { gain, loss } = elevationGainLoss(run, elevationProfile(run));
+      value = `+${Math.round(gain ?? 0)} / −${Math.round(loss ?? 0)}`; unit = "m"; label = "ELEV GAIN / LOSS"; color = C.green; break;
     }
-    case "chart-pace": {
-      const chartW = Math.round(280 * s);
-      const chartH = Math.round(140 * s);
-      const cRx = Math.round(12 * s);
-      const transBg = sticker.transparentBackground === true;
-      const bgRect = transBg ? "" : `<rect x="${px}" y="${py}" width="${chartW}" height="${chartH}" rx="${cRx}" fill="${C.bgCard}" filter="url(#softShadow)"/>`;
-      const borderRect = transBg ? "" : `<rect x="${px}" y="${py}" width="${chartW}" height="${chartH}" rx="${cRx}" fill="none" stroke="${C.border}" stroke-width="1"/>`;
-      const detailedPaces = run.gpsTrack && run.gpsTrack.length >= 2
-        ? computePointPaces(run.gpsTrack, run.paceSamples, run.paceData)
-        : null;
-      const paceValues = detailedPaces && detailedPaces.length >= 2
-        ? sampleData(detailedPaces, 60)
-        : (run.paceData && run.paceData.length >= 2
-            ? run.paceData.map((p) => p.paceSeconds)
-            : []);
-      if (paceValues.length >= 2) {
-        // Smart axis: typical pace 4–7 min/km = 240–420 sec, 10% spread threshold = 18 sec
-        const paceAxis = calculateSmartAxis(paceValues, 240, 420, 0.10, 0.05);
-        return `${bgRect}${borderRect}<g transform="translate(${px},${py})">${buildMiniChart(0, 0, chartW, chartH, paceValues, C.orange, "Pace /km", paceAxis.visMin, paceAxis.visMax)}</g>`;
-      }
-      return buildNoDataChart(px, py, chartW, chartH, s, C.orange, "PACE");
-    }
-    case "chart-heartrate": {
-      const chartW = Math.round(280 * s);
-      const chartH = Math.round(140 * s);
-      const cRx = Math.round(12 * s);
-      const transBg = sticker.transparentBackground === true;
-      const bgRect = transBg ? "" : `<rect x="${px}" y="${py}" width="${chartW}" height="${chartH}" rx="${cRx}" fill="${C.bgCard}" filter="url(#softShadow)"/>`;
-      const borderRect = transBg ? "" : `<rect x="${px}" y="${py}" width="${chartW}" height="${chartH}" rx="${cRx}" fill="none" stroke="${C.border}" stroke-width="1"/>`;
-      if (run.heartRateData && run.heartRateData.length >= 2) {
-        const hrSampled = sampleData(run.heartRateData.map((h) => h.value), 30);
-        // Smart axis: typical HR 140–180 bpm, 10% spread threshold = 4 bpm
-        const hrAxis = calculateSmartAxis(hrSampled, 140, 180, 0.10, 0.05);
-        return `${bgRect}${borderRect}<g transform="translate(${px},${py})">${buildMiniChart(0, 0, chartW, chartH, hrSampled, C.red, "Heart Rate", hrAxis.visMin, hrAxis.visMax)}</g>`;
-      }
-      return buildNoDataChart(px, py, chartW, chartH, s, C.red, "HEART RATE");
-    }
+    case "chart-elevation":
+      return buildElevationChartSticker(px, py, s, sticker.transparentBackground === true, run);
+    case "chart-pace":
+      return buildPaceChartSticker(px, py, s, sticker.transparentBackground === true, run);
+    case "chart-heartrate":
+      return buildHeartRateChartSticker(px, py, s, sticker.transparentBackground === true, run);
     case "text-custom": {
       const text = sticker.customText || run.name || "My Run";
       const maxW = Math.round(320 * s);
@@ -1694,7 +1931,17 @@ function buildStickerSvg(sticker: PlacedSticker, run: RunDataForImage, canvasW: 
   `;
 }
 
+/** Intermediate layers only get composited again, so encode them fast, not small. */
+const FAST_PNG = { compressionLevel: 1 } as const;
+
+let cachedLogo: Buffer | null | undefined;
 async function getLogoBuffer(): Promise<Buffer | null> {
+  if (cachedLogo !== undefined) return cachedLogo;
+  cachedLogo = await loadLogoBuffer();
+  return cachedLogo;
+}
+
+async function loadLogoBuffer(): Promise<Buffer | null> {
   try {
     const logoPath = path.resolve("server/assets/logo.png");
     return await sharp(logoPath).resize(129, 129, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 0 } }).png().toBuffer();
@@ -1709,7 +1956,12 @@ async function getLogoBuffer(): Promise<Buffer | null> {
   }
 }
 
-export async function generateShareImage(req: GenerateImageRequest): Promise<Buffer> {
+/**
+ * Renders the share image. `preview` (the editor's live preview) returns a half-size
+ * JPEG, a fraction of the full PNG's bytes, so the editor updates quickly; Download /
+ * Share get the full-size PNG.
+ */
+export async function generateShareImage(req: GenerateImageRequest, opts: { preview?: boolean } = {}): Promise<Buffer> {
   const template = TEMPLATES.find((t) => t.id === req.templateId);
   if (!template) throw new Error(`Template not found: ${req.templateId}`);
 
@@ -1741,6 +1993,9 @@ export async function generateShareImage(req: GenerateImageRequest): Promise<Buf
       break;
     case "minimal-dark":
       svgContent = buildMinimalSvg(w, h, req.runData, req.userName);
+      break;
+    case "elevation-profile":
+      svgContent = buildElevationProfileSvg(w, h, req.runData, req.userName);
       break;
     default:
       svgContent = buildStatsGridSvg(w, h, req.runData, req.userName, req.ringLayout);
@@ -1793,7 +2048,7 @@ export async function generateShareImage(req: GenerateImageRequest): Promise<Buf
   </svg>`;
 
   let svgBuffer = await sharp(Buffer.from(fullSvg))
-    .png({ quality: 95 })
+    .png(FAST_PNG)
     .toBuffer();
 
   if (hasCustomBg) {
@@ -1812,19 +2067,19 @@ export async function generateShareImage(req: GenerateImageRequest): Promise<Buf
       }
 
       const opacity = Math.min(Math.max(req.backgroundOpacity ?? 1, 0.1), 1);
-      let bgBuffer = await bgPipeline.ensureAlpha().png().toBuffer();
+      let bgBuffer = await bgPipeline.ensureAlpha().png(FAST_PNG).toBuffer();
 
       if (opacity < 1) {
         const fadeOverlay = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="${C.bg}" opacity="${(1 - opacity).toFixed(2)}"/></svg>`;
-        const fadeBuffer = await sharp(Buffer.from(fadeOverlay)).png().toBuffer();
+        const fadeBuffer = await sharp(Buffer.from(fadeOverlay)).png(FAST_PNG).toBuffer();
         bgBuffer = await sharp(bgBuffer)
           .composite([{ input: fadeBuffer, top: 0, left: 0 }])
-          .png().toBuffer();
+          .png(FAST_PNG).toBuffer();
       }
 
       svgBuffer = await sharp(bgBuffer)
         .composite([{ input: svgBuffer, top: 0, left: 0 }])
-        .png({ quality: 95 }).toBuffer();
+        .png(FAST_PNG).toBuffer();
     } catch (e: any) {
       console.error("Custom background processing error:", e.message);
     }
@@ -1840,7 +2095,7 @@ export async function generateShareImage(req: GenerateImageRequest): Promise<Buf
         // Layer 1: clean map background — fill (not crop) to avoid geographic shift
         const mapResized = await sharp(mapBuf)
           .resize(w, mapRegionH, { fit: "fill" })
-          .png().toBuffer();
+          .png(FAST_PNG).toBuffer();
 
         // Layer 2: pace-coloured route via Web Mercator projection (full GPS granularity)
         const routeSvgContent = buildMercatorRouteSvg(
@@ -1850,12 +2105,12 @@ export async function generateShareImage(req: GenerateImageRequest): Promise<Buf
           req.runData.paceSamples
         );
         const routeSvgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${mapRegionH}" viewBox="0 0 ${w} ${mapRegionH}">${routeSvgContent}</svg>`;
-        const routeBuffer = await sharp(Buffer.from(routeSvgFull)).png().toBuffer();
+        const routeBuffer = await sharp(Buffer.from(routeSvgFull)).png(FAST_PNG).toBuffer();
 
         // Layer 3: stat cards, pace legend, footer — no route drawn here
         const statsSvg = buildRouteMapSvg(w, h, req.runData, req.userName, true);
         const statsSvgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${statsSvg}${stickersSvg}</svg>`;
-        const statsBuffer = await sharp(Buffer.from(statsSvgFull)).png().toBuffer();
+        const statsBuffer = await sharp(Buffer.from(statsSvgFull)).png(FAST_PNG).toBuffer();
 
         console.log(`Map composite: map=${mapResized.length}b route=${routeBuffer.length}b stats=${statsBuffer.length}b`);
 
@@ -1867,7 +2122,7 @@ export async function generateShareImage(req: GenerateImageRequest): Promise<Buf
             { input: routeBuffer, top: 0, left: 0 },
             { input: statsBuffer, top: 0, left: 0 },
           ])
-          .png({ quality: 95 })
+          .png(FAST_PNG)
           .toBuffer();
         console.log(`Map composite result: ${svgBuffer.length} bytes`);
       } catch (e: any) {
@@ -1925,20 +2180,20 @@ export async function generateShareImage(req: GenerateImageRequest): Promise<Buf
       <text x="${w - 40}" y="${urlY}" font-family="${FONT}" font-size="20" font-weight="400" fill="rgba(255,255,255,0.35)" text-anchor="end" letter-spacing="0.5">airuncoach.live</text>
     </svg>`;
 
-    const brandBuffer = await sharp(Buffer.from(brandSvg)).png().toBuffer();
+    const brandBuffer = await sharp(Buffer.from(brandSvg)).png(FAST_PNG).toBuffer();
 
     const composites: sharp.OverlayOptions[] = [{ input: brandBuffer, top: 0, left: 0 }];
     if (logoBuffer) {
       const resizedLogo = await sharp(logoBuffer)
         .resize(logoSize, logoSize, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
-        .png()
+        .png(FAST_PNG)
         .toBuffer();
       composites.push({ input: resizedLogo, top: logoY, left: logoX });
     }
 
     svgBuffer = await sharp(svgBuffer)
       .composite(composites)
-      .png({ quality: 95 })
+      .png(FAST_PNG)
       .toBuffer();
   }
 
@@ -1960,7 +2215,7 @@ export async function generateShareImage(req: GenerateImageRequest): Promise<Buf
         const resized = await sharp(rawBuf)
           .resize(stickerW, stickerH, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
           .ensureAlpha()
-          .png()
+          .png(FAST_PNG)
           .toBuffer();
         composites.push({ input: resized, top, left });
       } catch (e: any) {
@@ -1971,12 +2226,15 @@ export async function generateShareImage(req: GenerateImageRequest): Promise<Buf
     if (composites.length > 0) {
       svgBuffer = await sharp(svgBuffer)
         .composite(composites)
-        .png({ quality: 95 })
+        .png(FAST_PNG)
         .toBuffer();
     }
   }
 
-  return svgBuffer;
+  if (opts.preview) {
+    return sharp(svgBuffer).resize(Math.round(w / 2)).jpeg({ quality: 82, mozjpeg: false }).toBuffer();
+  }
+  return sharp(svgBuffer).png({ compressionLevel: 6 }).toBuffer();
 }
 
 function encodePolyline(points: Array<{ lat: number; lng: number }>): string {
@@ -2016,6 +2274,10 @@ interface MapTileResult {
  * The route is rendered as a separate Mercator-projected SVG overlay so we
  * get unlimited granularity and full pace-colour accuracy.
  */
+const MAP_TILE_TTL_MS = 30 * 60 * 1000;
+const MAP_TILE_CACHE_MAX = 40;
+const mapTileCache = new Map<string, { buf: Buffer; at: number }>();
+
 async function fetchMapTileWithRoute(
   gpsTrack: Array<{ lat: number; lng: number }>,
   tileW: number, tileH: number,
@@ -2058,6 +2320,12 @@ async function fetchMapTileWithRoute(
 
   console.log(`Map tile: center=${centerLat.toFixed(4)},${centerLng.toFixed(4)} zoom=${zInt} zoomFrac=${zoomFrac.toFixed(2)} size=${sW}x${sH} urlLen=${url.length}`);
 
+  // The editor re-renders on every change; the map for a run never changes, so reuse it.
+  const cached = mapTileCache.get(url);
+  if (cached && Date.now() - cached.at < MAP_TILE_TTL_MS) {
+    return { buffer: cached.buf, centerLat, centerLng, zoom: zoomFrac, reqW, reqH };
+  }
+
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
@@ -2077,6 +2345,11 @@ async function fetchMapTileWithRoute(
     const buf = Buffer.from(await resp.arrayBuffer());
     if (buf.length < 1000) console.error("Map tile suspiciously small:", buf.length, "bytes");
     console.log(`Map tile fetched: ${buf.length} bytes`);
+    mapTileCache.set(url, { buf, at: Date.now() });
+    if (mapTileCache.size > MAP_TILE_CACHE_MAX) {
+      const oldest = mapTileCache.keys().next().value;
+      if (oldest) mapTileCache.delete(oldest);
+    }
     return { buffer: buf, centerLat, centerLng, zoom: zoomFrac, reqW, reqH };
   } catch (err: any) {
     console.error("Map tile fetch error:", err.message);

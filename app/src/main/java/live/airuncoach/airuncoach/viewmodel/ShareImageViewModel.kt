@@ -16,7 +16,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +32,17 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import javax.inject.Inject
 
+/** The server's share canvas is 1080 wide; heights follow the aspect ratio. */
+internal const val CANVAS_WIDTH = 1080f
+/** Server LOGO_ZONE_H: the brand banner at the bottom that stickers must stay above. */
+internal const val BRAND_BANNER_HEIGHT = 185f
+
+internal fun aspectOf(ratio: String): Float = when (ratio) {
+    "9:16" -> 9f / 16f
+    "4:5" -> 4f / 5f
+    else -> 1f
+}
+
 data class ShareEditorState(
     val templates: List<ShareTemplate> = emptyList(),
     val stickers: List<StickerWidget> = emptyList(),
@@ -36,6 +50,8 @@ data class ShareEditorState(
     val selectedAspectRatio: String = "9:16",
     val placedStickers: List<PlacedSticker> = emptyList(),
     val previewImageBase64: String? = null,
+    /** The preview, decoded off the main thread (decoding in composition made the editor stutter). */
+    val previewBitmap: androidx.compose.ui.graphics.ImageBitmap? = null,
     val isLoadingTemplates: Boolean = false,
     val isLoadingPreview: Boolean = false,
     val isGenerating: Boolean = false,
@@ -123,7 +139,10 @@ class ShareImageViewModel @Inject constructor(
     }
 
     fun selectAspectRatio(ratio: String) {
-        _state.update { it.copy(selectedAspectRatio = ratio, error = null) }
+        _state.update { s ->
+            val next = s.copy(selectedAspectRatio = ratio, error = null)
+            next.copy(placedStickers = next.placedStickers.map { clampSticker(next, it) })
+        }
         requestPreviewDebounced()
     }
 
@@ -148,11 +167,24 @@ class ShareImageViewModel @Inject constructor(
         _state.update { state ->
             state.copy(
                 placedStickers = state.placedStickers.map {
-                    if (it.widgetId == widgetId) it.copy(x = x.coerceIn(0f, 1f), y = y.coerceIn(0f, 1f))
-                    else it
+                    if (it.widgetId == widgetId) clampSticker(state, it.copy(x = x, y = y)) else it
                 }
             )
         }
+    }
+
+    /**
+     * Keeps a sticker wholly on the canvas and above the brand banner, the same rule the
+     * server applies, so the drag box never sits somewhere the sticker won't be drawn.
+     */
+    private fun clampSticker(state: ShareEditorState, sticker: PlacedSticker): PlacedSticker {
+        val widget = state.stickers.find { it.id == sticker.widgetId }
+        val canvasH = CANVAS_WIDTH / aspectOf(state.selectedAspectRatio)
+        val w = (widget?.width ?: 200) * sticker.scale
+        val h = (widget?.height ?: 100) * sticker.scale
+        val maxX = ((CANVAS_WIDTH - w) / CANVAS_WIDTH).coerceIn(0f, 1f)
+        val maxY = ((canvasH - BRAND_BANNER_HEIGHT - h) / canvasH).coerceIn(0f, 1f)
+        return sticker.copy(x = sticker.x.coerceIn(0f, maxX), y = sticker.y.coerceIn(0f, maxY))
     }
 
     fun finalizeStickerPosition(widgetId: String) {
@@ -164,7 +196,7 @@ class ShareImageViewModel @Inject constructor(
         _state.update { state ->
             state.copy(
                 placedStickers = state.placedStickers.map {
-                    if (it.widgetId == widgetId) it.copy(scale = scale.coerceIn(0.5f, 2.5f))
+                    if (it.widgetId == widgetId) clampSticker(state, it.copy(scale = scale.coerceIn(0.5f, 2.5f)))
                     else it
                 }
             )
@@ -452,8 +484,9 @@ class ShareImageViewModel @Inject constructor(
         _state.update { it.copy(isLoadingPreview = true, error = null) }
         try {
             val response = apiService.getSharePreview(request)
+            val bitmap = withContext(Dispatchers.Default) { decodePreview(response.image) }
             _state.update {
-                it.copy(previewImageBase64 = response.image, isLoadingPreview = false)
+                it.copy(previewImageBase64 = response.image, previewBitmap = bitmap ?: it.previewBitmap, isLoadingPreview = false)
             }
         } catch (e: Exception) {
             Log.e("ShareImageVM", "Preview failed", e)
@@ -559,6 +592,15 @@ class ShareImageViewModel @Inject constructor(
         context.startActivity(Intent.createChooser(shareIntent, "Share your run").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
+    }
+
+    private fun decodePreview(dataUri: String?): androidx.compose.ui.graphics.ImageBitmap? = try {
+        val raw = dataUri?.substringAfter(",", dataUri) ?: return null
+        val bytes = Base64.decode(raw, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    } catch (e: Exception) {
+        Log.w("ShareImageVM", "Preview decode failed", e)
+        null
     }
 
     fun clearError() {
