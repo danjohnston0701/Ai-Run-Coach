@@ -81,7 +81,7 @@ fun WatchPhoneHowItWorks(
             heading = "Watch only: full analysis afterwards",
             steps = listOf(
                 "Leave your phone at home and press Start on your watch",
-                "Your run syncs to AI Run Coach when you're back"
+                "Your run syncs to Ai Run Coach when you're back"
             ),
             footnote = "You get the full post-run AI analysis — just no real-time coaching during the session."
         )

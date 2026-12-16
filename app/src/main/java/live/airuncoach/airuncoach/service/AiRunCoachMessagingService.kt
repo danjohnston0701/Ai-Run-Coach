@@ -44,7 +44,7 @@ class AiRunCoachMessagingService : com.google.firebase.messaging.FirebaseMessagi
         const val CHANNEL_GENERAL = "general"
         const val CHANNEL_GARMIN_WATCH_UPDATES = "garmin_watch_updates"
 
-        /** Connect IQ store listing URL for AI Run Coach */
+        /** Connect IQ store listing URL for Ai Run Coach */
         const val CONNECT_IQ_STORE_URL =
             "https://apps.garmin.com/en-NZ/apps/91452a05-d077-4707-a9a3-0e98277f6017"
 
@@ -79,7 +79,7 @@ class AiRunCoachMessagingService : com.google.firebase.messaging.FirebaseMessagi
         val runId     = message.data["runId"]?.takeIf { it.isNotBlank() }
         val sessionId = message.data["sessionId"]?.takeIf { it.isNotBlank() }
         val storeUrl  = message.data["storeUrl"]?.takeIf { it.isNotBlank() }
-        val title     = message.notification?.title ?: message.data["title"] ?: "AI Run Coach"
+        val title     = message.notification?.title ?: message.data["title"] ?: "Ai Run Coach"
         val body      = message.notification?.body  ?: message.data["body"]  ?: ""
 
         // ── Phase 2 FCM fallback: guaranteed watch session start ──────────────
@@ -332,8 +332,8 @@ class AiRunCoachMessagingService : com.google.firebase.messaging.FirebaseMessagi
         if (nm.getNotificationChannel(channelId) != null) return
         val (name, desc) = when (channelId) {
             CHANNEL_GARMIN_SYNC          -> "Garmin Sync" to "Notifications when your run is enriched with Garmin data"
-            CHANNEL_GARMIN_WATCH_UPDATES -> "Garmin Watch Updates" to "Notifications when a new version of the AI Run Coach watch app is available"
-            else                         -> "AI Run Coach" to "General notifications from AI Run Coach"
+            CHANNEL_GARMIN_WATCH_UPDATES -> "Garmin Watch Updates" to "Notifications when a new version of the Ai Run Coach watch app is available"
+            else                         -> "Ai Run Coach" to "General notifications from Ai Run Coach"
         }
         nm.createNotificationChannel(
             NotificationChannel(channelId, name, NotificationManager.IMPORTANCE_HIGH).apply { description = desc }

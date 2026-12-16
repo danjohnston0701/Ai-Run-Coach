@@ -399,7 +399,7 @@ private fun ConsentCard(
             Spacer(modifier = Modifier.height(Spacing.lg))
             
             Text(
-                text = "AI Run Coach uses OpenAI to generate personalized coaching during and after your runs. Your workout data (pace, heart rate, cadence, elevation) is shared with OpenAI for analysis.",
+                text = "Ai Run Coach uses OpenAI to generate personalized coaching during and after your runs. Your workout data (pace, heart rate, cadence, elevation) is shared with OpenAI for analysis.",
                 style = AppTextStyles.body,
                 color = Colors.textSecondary
             )

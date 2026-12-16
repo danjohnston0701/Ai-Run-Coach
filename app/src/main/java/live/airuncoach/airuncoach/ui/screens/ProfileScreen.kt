@@ -337,7 +337,7 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "AI Run Coach v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    text = "Ai Run Coach v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     style = AppTextStyles.caption,
                     color = Colors.textMuted
                 )

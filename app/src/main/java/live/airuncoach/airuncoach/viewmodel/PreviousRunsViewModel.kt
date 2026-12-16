@@ -241,7 +241,7 @@ class PreviousRunsViewModel @Inject constructor(
         // Filter out Garmin-synced activities if toggle is OFF
         if (!_showGarminSyncedActivities.value) {
             filtered = filtered.filter { run ->
-                // Show only AI Run Coach app runs (externalSource is null or 'airuncoach')
+                // Show only Ai Run Coach app runs (externalSource is null or 'airuncoach')
                 // Hide Garmin-synced activities (externalSource == 'garmin')
                 run.externalSource != "garmin"
             }

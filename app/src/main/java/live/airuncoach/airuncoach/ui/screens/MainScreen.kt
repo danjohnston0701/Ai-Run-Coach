@@ -1789,11 +1789,11 @@ fun MainScreen(
             title = { Text("Watch App Update", style = AppTextStyles.h3, color = Colors.textPrimary) },
             text = {
                 Text(
-                    text = "Your Galaxy Watch has AI Run Coach ${update.installedVersion}. Version " +
+                    text = "Your Galaxy Watch has Ai Run Coach ${update.installedVersion}. Version " +
                         "${update.latestVersion} is available" +
                         (if (update.releaseNote.isNotBlank()) " — ${update.releaseNote}" else ".") +
                         "\n\nTap Update to open the Play Store on your watch, or open Play Store on the " +
-                        "watch yourself and update AI Run Coach.",
+                        "watch yourself and update Ai Run Coach.",
                     style = AppTextStyles.body,
                     color = Colors.textSecondary
                 )

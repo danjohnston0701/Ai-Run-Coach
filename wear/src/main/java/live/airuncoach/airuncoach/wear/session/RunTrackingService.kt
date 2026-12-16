@@ -84,7 +84,7 @@ class RunTrackingService : Service() {
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("AI Run Coach")
+            .setContentTitle("Ai Run Coach")
             .setContentText("Run in progress")
             .setCategory(NotificationCompat.CATEGORY_WORKOUT)
             .setOngoing(true)

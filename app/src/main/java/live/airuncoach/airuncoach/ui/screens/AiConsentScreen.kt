@@ -71,7 +71,7 @@ fun AiConsentScreen(
         Spacer(modifier = Modifier.height(Spacing.md))
 
         Text(
-            text = "AI Run Coach uses OpenAI to generate personalised coaching during and after your runs. Before we proceed, we need your explicit consent to share workout data.",
+            text = "Ai Run Coach uses OpenAI to generate personalised coaching during and after your runs. Before we proceed, we need your explicit consent to share workout data.",
             style = AppTextStyles.body,
             color = Colors.textSecondary,
             textAlign = TextAlign.Center

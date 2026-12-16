@@ -154,7 +154,7 @@ class RunApplication : Application() {
                 "Garmin Watch Updates",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Notifications when a new version of the AI Run Coach watch app is available"
+                description = "Notifications when a new version of the Ai Run Coach watch app is available"
             }
         )
 
@@ -171,10 +171,10 @@ class RunApplication : Application() {
         nm.createNotificationChannel(
             NotificationChannel(
                 "general",
-                "AI Run Coach",
+                "Ai Run Coach",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "General notifications from AI Run Coach"
+                description = "General notifications from Ai Run Coach"
             }
         )
     }

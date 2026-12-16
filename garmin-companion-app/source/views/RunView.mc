@@ -2519,14 +2519,14 @@ class RunView extends Ui.View {
         var hintY   = (h * 0.84).toNumber() - fh;
         var btnY    = hintY - 3 - btnH;
 
-        // The message must clear the button; the "AI RUN COACH" title is the first thing to go
+        // The message must clear the button; the "Ai Run Coach" title is the first thing to go
         // when it wouldn't (Forerunner 55-size screens).
         var msgH = _wrappedHeight(dc, (w * 0.78).toNumber(), Gfx.FONT_XTINY, "Prepare on your phone")
             + _wrappedHeight(dc, (w * 0.84).toNumber(), Gfx.FONT_XTINY, "for live AI coaching");
         var y = (h * 0.09).toNumber();
         if (y + fh + 6 + msgH <= btnY - 4) {
             dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
-            dc.drawText(cx, y, Gfx.FONT_XTINY, "AI RUN COACH", Gfx.TEXT_JUSTIFY_CENTER);
+            dc.drawText(cx, y, Gfx.FONT_XTINY, "Ai Run Coach", Gfx.TEXT_JUSTIFY_CENTER);
             y += fh + 6;
         }
         dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
@@ -2622,7 +2622,7 @@ class RunView extends Ui.View {
         dc.drawCircle(cx, cy, (w / 2) - 5);
 
         dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
-        dc.drawText(cx, (h * 0.10).toNumber(), Gfx.FONT_TINY, "AI RUN COACH", Gfx.TEXT_JUSTIFY_CENTER);
+        dc.drawText(cx, (h * 0.10).toNumber(), Gfx.FONT_TINY, "Ai Run Coach", Gfx.TEXT_JUSTIFY_CENTER);
 
         dc.setColor(Gfx.COLOR_DK_GRAY, Gfx.COLOR_TRANSPARENT);
         dc.drawLine((w * 0.2).toNumber(), (h * 0.22).toNumber(), (w * 0.8).toNumber(), (h * 0.22).toNumber());
@@ -2663,7 +2663,7 @@ class RunView extends Ui.View {
         dc.drawCircle(cx, cy, (w / 2) - 5);
 
         dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
-        dc.drawText(cx, (h * 0.10).toNumber(), Gfx.FONT_TINY, "AI RUN COACH", Gfx.TEXT_JUSTIFY_CENTER);
+        dc.drawText(cx, (h * 0.10).toNumber(), Gfx.FONT_TINY, "Ai Run Coach", Gfx.TEXT_JUSTIFY_CENTER);
 
         dc.setColor(Gfx.COLOR_DK_GRAY, Gfx.COLOR_TRANSPARENT);
         dc.drawLine((w * 0.2).toNumber(), (h * 0.22).toNumber(), (w * 0.8).toNumber(), (h * 0.22).toNumber());
@@ -2901,7 +2901,7 @@ class RunView extends Ui.View {
             if (storedType != null && storedType.equals("walk")) {
                 sport = Record.SPORT_WALKING;
             }
-            _session = Record.createSession({ :name => "AI Run Coach", :sport => sport });
+            _session = Record.createSession({ :name => "Ai Run Coach", :sport => sport });
             if (_session == null) {
                 Sys.println("_startSession: createSession() returned null — running without FIT recording");
                 return;

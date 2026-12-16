@@ -1322,7 +1322,7 @@ class RunSummaryViewModel @Inject constructor(
         val distance = String.format(Locale.US, "%.2f", session.getDistanceInKm())
         val duration = session.getFormattedDuration()
         val pace = session.averagePace?.replace("/km", "") ?: "--:--"
-        return "I just completed a $distance km run in $duration! Average pace: $pace/km. Tracked with AI Run Coach!"
+        return "I just completed a $distance km run in $duration! Average pace: $pace/km. Tracked with Ai Run Coach!"
     }
 
     // Share link state
@@ -1348,7 +1348,7 @@ class RunSummaryViewModel @Inject constructor(
                 val pace = session.averagePace?.replace("/km", "") ?: "--:--"
 
                 val shareText = buildString {
-                    appendLine("\uD83C\uDFC3\u200D♂\uFE0F AI Run Coach")
+                    appendLine("\uD83C\uDFC3\u200D♂\uFE0F Ai Run Coach")
                     appendLine()
                     appendLine("\uD83D\uDCCF $distance km  \u23F1\uFE0F $duration  \u26A1 $pace/km")
                     appendLine()
@@ -1360,7 +1360,7 @@ class RunSummaryViewModel @Inject constructor(
 
                 val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Check out my run on AI Run Coach!")
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Check out my run on Ai Run Coach!")
                     putExtra(android.content.Intent.EXTRA_TEXT, shareText)
                 }
                 context.startActivity(
@@ -1708,7 +1708,7 @@ class RunSummaryViewModel @Inject constructor(
         val pace = session.averagePace?.replace("/km", "") ?: "--:--"
 
         val shareText = buildString {
-            appendLine("\uD83C\uDFC3\u200D♂\uFE0F AI Run Coach")
+            appendLine("\uD83C\uDFC3\u200D♂\uFE0F Ai Run Coach")
             appendLine()
             appendLine("\uD83D\uDCCF $distance km  \u23F1\uFE0F $duration  \u26A1 $pace/km")
             appendLine()

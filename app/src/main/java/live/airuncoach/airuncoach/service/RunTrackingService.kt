@@ -1596,7 +1596,7 @@ class RunTrackingService : Service(), SensorEventListener {
         get() = dynamicCoachingPlan != null || sessionInstructions != null
 
     // ══════════════════════════════════════════════════════════════════════════════════
-    // AI RUN COACH — COACHING ENGINE DESIGN CONTRACT
+    // Ai Run Coach — COACHING ENGINE DESIGN CONTRACT
     //
     // This engine creates COACHING OPPORTUNITIES, not coaching messages.
     // OpenAI decides what to say based on: athlete context, workout context,
@@ -6648,7 +6648,7 @@ class RunTrackingService : Service(), SensorEventListener {
     /**
      * Posts a heads-up notification confirming that the phone has started recording in response
      * to a watch "start" command.  This lets the user know the phone is actively tracking even
-     * when the screen is locked and the AI Run Coach app is not visible.
+     * when the screen is locked and the Ai Run Coach app is not visible.
      */
     private fun postWatchRunStartedNotification() {
         try {

@@ -172,7 +172,7 @@ fun ForgotPasswordScreen(
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.icon),
-                            contentDescription = "AI Run Coach Logo",
+                            contentDescription = "Ai Run Coach Logo",
                             modifier = Modifier.size(70.dp)
                         )
                     }

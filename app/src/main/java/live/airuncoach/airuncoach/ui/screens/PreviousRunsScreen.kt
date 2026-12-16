@@ -1168,7 +1168,7 @@ fun RunListItem(run: RunSession, isPersonalBest: Boolean = false, onClick: () ->
                         )
                     }
                     
-                    // Garmin badge if AI Run Coach run was uploaded TO Garmin (only show when toggle is enabled)
+                    // Garmin badge if Ai Run Coach run was uploaded TO Garmin (only show when toggle is enabled)
                     if (run.uploadedToGarmin == true && run.externalSource != "garmin" && showGarminSyncedActivities) {
                         Spacer(modifier = Modifier.width(Spacing.sm))
                         Row(

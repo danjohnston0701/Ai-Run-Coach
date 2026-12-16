@@ -19,7 +19,7 @@ import live.airuncoach.airuncoach.wear.R
 import live.airuncoach.airuncoach.wear.ui.theme.WearColors
 
 /**
- * Shared header for the Waiting and GPS-wait overlays: app logo + "AI RUN COACH" title +
+ * Shared header for the Waiting and GPS-wait overlays: app logo + "Ai Run Coach" title +
  * divider — mirrors the common header block both overlays draw in RunView.mc.
  */
 @Composable
@@ -31,7 +31,7 @@ fun OverlayHeader(modifier: Modifier = Modifier) {
             modifier = Modifier.height(28.dp)
         )
         Text(
-            text = "AI RUN COACH",
+            text = "Ai Run Coach",
             color = WearColors.White,
             style = TextStyle(fontSize = 11.sp, textAlign = TextAlign.Center)
         )

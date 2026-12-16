@@ -108,7 +108,7 @@ fun RootNavigationGraph(navController: NavHostController) {
             text = {
                 Column {
                     Text(
-                        text = "Please update AI Run Coach to continue.",
+                        text = "Please update Ai Run Coach to continue.",
                         style = AppTextStyles.body,
                         color = Colors.textSecondary
                     )

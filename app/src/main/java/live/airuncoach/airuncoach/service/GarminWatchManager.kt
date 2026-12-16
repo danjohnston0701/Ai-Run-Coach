@@ -204,7 +204,7 @@ class GarminWatchManager(
 
     /**
      * Shows a high-priority heads-up notification when the watch reports that an offline
-     * run is waiting to be synced. Tapping opens the AI Run Coach app so the user can
+     * run is waiting to be synced. Tapping opens the Ai Run Coach app so the user can
      * open the watch app from there to trigger the sync.
      *
      * Uses [NotificationCompat.FLAG_ONLY_ALERT_ONCE] so repeated `pendingSync` messages
@@ -236,9 +236,9 @@ class GarminWatchManager(
             val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
                 .setSmallIcon(R.drawable.notification_icon)
                 .setContentTitle("Offline run detected from your watch")
-                .setContentText("Open the AI Run Coach watch app to sync your run")
+                .setContentText("Open the Ai Run Coach watch app to sync your run")
                 .setStyle(NotificationCompat.BigTextStyle()
-                    .bigText("You completed a run on your Garmin watch. Open the AI Run Coach watch app to sync it to your history."))
+                    .bigText("You completed a run on your Garmin watch. Open the Ai Run Coach watch app to sync it to your history."))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(false)          // stays until the sync completes
                 .setOnlyAlertOnce(true)        // silent update on background-service retries
@@ -372,7 +372,7 @@ class GarminWatchManager(
     val isWatchConnected: StateFlow<Boolean> = _isWatchConnected
 
     /**
-     * True once [getApplicationInfo] confirms the AI Run Coach companion app
+     * True once [getApplicationInfo] confirms the Ai Run Coach companion app
      * is installed on the paired watch.  Stays false if:
      *   - No watch is paired / connected
      *   - Garmin Connect app is not installed on the phone

@@ -64,7 +64,7 @@ fun GarminCompanionPromptScreen(
 
         // Title
         Text(
-            text = "Run with AI Run Coach on Your Garmin",
+            text = "Run with Ai Run Coach on Your Garmin",
             style = AppTextStyles.h2.copy(fontWeight = FontWeight.Bold),
             color = Colors.textPrimary,
             textAlign = TextAlign.Center
@@ -267,7 +267,7 @@ fun SamsungCompanionPromptScreen(
         Spacer(modifier = Modifier.height(Spacing.sm))
 
         Text(
-            text = "Run with AI Run Coach on Your Galaxy Watch",
+            text = "Run with Ai Run Coach on Your Galaxy Watch",
             style = AppTextStyles.h2.copy(fontWeight = FontWeight.Bold),
             color = Colors.textPrimary,
             textAlign = TextAlign.Center

@@ -46,7 +46,7 @@ data class RunSession(
     // User-selected activity for this session: "run" or "walk".
     val sessionType: String = "run",
     
-    // Garmin upload tracking (for AI Run Coach runs uploaded TO Garmin)
+    // Garmin upload tracking (for Ai Run Coach runs uploaded TO Garmin)
     val uploadedToGarmin: Boolean? = null,
     val garminActivityId: String? = null,
     

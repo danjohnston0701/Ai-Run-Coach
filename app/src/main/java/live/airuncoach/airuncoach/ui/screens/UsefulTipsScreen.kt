@@ -63,9 +63,9 @@ private val usefulTips = listOf(
         title = "Oppo / OnePlus / Realme (ColorOS)",
         summary = "ColorOS is one of the most aggressive battery managers on Android.",
         bullets = listOf(
-            TipBullet("Settings → Battery → App Battery Management → AI Run Coach → set to \"Allow background activity\" / \"No restrictions\" (not \"Optimized\")."),
-            TipBullet("Settings → Privacy → Startup Manager (Autostart) → enable AI Run Coach."),
-            TipBullet("Open Recent Apps, find AI Run Coach's card, and tap the lock icon so it isn't cleared automatically."),
+            TipBullet("Settings → Battery → App Battery Management → Ai Run Coach → set to \"Allow background activity\" / \"No restrictions\" (not \"Optimized\")."),
+            TipBullet("Settings → Privacy → Startup Manager (Autostart) → enable Ai Run Coach."),
+            TipBullet("Open Recent Apps, find Ai Run Coach's card, and tap the lock icon so it isn't cleared automatically."),
         ),
         hasColorOSGuide = true,
     ),
@@ -74,8 +74,8 @@ private val usefulTips = listOf(
         title = "Xiaomi / Redmi / POCO (MIUI / HyperOS)",
         summary = "MIUI's autostart and battery saver settings can silently stop background tracking.",
         bullets = listOf(
-            TipBullet("Settings → Apps → Manage apps → AI Run Coach → Battery saver → set to \"No restrictions\"."),
-            TipBullet("Settings → Apps → Permissions → Autostart → enable AI Run Coach."),
+            TipBullet("Settings → Apps → Manage apps → Ai Run Coach → Battery saver → set to \"No restrictions\"."),
+            TipBullet("Settings → Apps → Permissions → Autostart → enable Ai Run Coach."),
             TipBullet("Lock the app's card in the Recent Apps view (swipe down on the card or tap the lock icon)."),
         ),
     ),
@@ -84,8 +84,8 @@ private val usefulTips = listOf(
         title = "Samsung (One UI)",
         summary = "One UI can quietly put unused apps to sleep, cutting off background tracking.",
         bullets = listOf(
-            TipBullet("Settings → Apps → AI Run Coach → Battery → set to \"Unrestricted\"."),
-            TipBullet("Settings → Battery and device care → Battery → Background usage limits → make sure AI Run Coach isn't listed under \"Sleeping apps\" or \"Deep sleeping apps\" (remove it if it is)."),
+            TipBullet("Settings → Apps → Ai Run Coach → Battery → set to \"Unrestricted\"."),
+            TipBullet("Settings → Battery and device care → Battery → Background usage limits → make sure Ai Run Coach isn't listed under \"Sleeping apps\" or \"Deep sleeping apps\" (remove it if it is)."),
         ),
     ),
     Tip(
@@ -93,8 +93,8 @@ private val usefulTips = listOf(
         title = "Huawei / Honor (EMUI / HarmonyOS / Magic UI)",
         summary = "Also known for closing background apps aggressively.",
         bullets = listOf(
-            TipBullet("Settings → Battery → App launch → find AI Run Coach and switch it from \"Managed automatically\" to manual, then enable Auto-launch, Secondary launch, and Run in background."),
-            TipBullet("Settings → Apps → AI Run Coach → Battery → set to unrestricted / no restrictions."),
+            TipBullet("Settings → Battery → App launch → find Ai Run Coach and switch it from \"Managed automatically\" to manual, then enable Auto-launch, Secondary launch, and Run in background."),
+            TipBullet("Settings → Apps → Ai Run Coach → Battery → set to unrestricted / no restrictions."),
         ),
     ),
     Tip(
@@ -126,7 +126,7 @@ private val usefulTips = listOf(
         summary = "Watch dropouts mid-run are usually a Bluetooth or background-permission issue on the phone side, not the watch.",
         bullets = listOf(
             TipBullet("Keep Bluetooth turned on throughout your run — some phones disable it automatically in aggressive battery-saving modes."),
-            TipBullet("Keep both the AI Run Coach app and your watch's companion app (Garmin Connect / Galaxy Wearable) up to date."),
+            TipBullet("Keep both the Ai Run Coach app and your watch's companion app (Garmin Connect / Galaxy Wearable) up to date."),
             TipBullet("Apply the manufacturer-specific background permissions above — a watch connection dropping when the phone screen locks has the same root cause as data tracking freezing."),
         ),
         note = "If your watch keeps recording correctly but the phone's live display freezes or disconnects, that's almost always one of the background-permission settings above rather than a Bluetooth range issue.",
