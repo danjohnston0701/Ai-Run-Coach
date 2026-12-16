@@ -350,29 +350,3 @@ data class RescheduleSessionsResponse(
     @SerializedName("message") val message: String? = null,
     @SerializedName("planProgress") val planProgress: PlanProgressStats? = null
 )
-
-// ── Daily readiness check-in (server/readiness.ts) ──────────────────────────────
-
-data class ReadinessCheckinRequest(
-    @SerializedName("sleep") val sleep: Int,
-    @SerializedName("legs") val legs: Int,
-    @SerializedName("energy") val energy: Int,
-    @SerializedName("workoutId") val workoutId: String?
-)
-
-data class ReadinessSwapRequest(@SerializedName("workoutId") val workoutId: String)
-
-data class ReadinessCheckin(
-    @SerializedName("date") val date: String,
-    @SerializedName("sleep") val sleep: Int,
-    @SerializedName("legs") val legs: Int,
-    @SerializedName("energy") val energy: Int,
-    @SerializedName("level") val level: String,          // good | ok | low
-    @SerializedName("action") val action: String? = null, // swap_easy | kept
-    @SerializedName("swappedWorkoutId") val swappedWorkoutId: String? = null,
-    @SerializedName("title") val title: String,
-    @SerializedName("message") val message: String,
-    @SerializedName("offerSwap") val offerSwap: Boolean = false
-)
-
-data class ReadinessResponse(@SerializedName("checkin") val checkin: ReadinessCheckin?)

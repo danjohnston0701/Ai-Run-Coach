@@ -579,19 +579,6 @@ interface ApiService {
     @DELETE("/api/training-plans/{planId}")
     suspend fun deleteTrainingPlan(@Path("planId") planId: String): Response<Unit>
 
-    // ── Daily readiness check-in (server/readiness.ts) ────────────────────────
-    @GET("/api/readiness/today")
-    suspend fun getReadinessToday(@Query("workoutId") workoutId: String?): ReadinessResponse
-
-    @POST("/api/readiness/checkin")
-    suspend fun saveReadinessCheckin(@Body request: ReadinessCheckinRequest): ReadinessResponse
-
-    @POST("/api/readiness/swap-easy")
-    suspend fun readinessSwapToEasy(@Body request: ReadinessSwapRequest): ReadinessResponse
-
-    @POST("/api/readiness/undo-swap")
-    suspend fun readinessUndoSwap(): ReadinessResponse
-
     // ── Pause / resume (server/plan-pause.ts) ─────────────────────────────────
     @POST("/api/training-plans/{planId}/pause")
     suspend fun pausePlan(@Path("planId") planId: String, @Body request: PausePlanRequest): Response<Unit>

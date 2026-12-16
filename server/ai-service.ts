@@ -3904,8 +3904,6 @@ export async function generateWellnessAwarePreRunBriefing(params: {
   workoutIntensity?: string;
   workoutDescription?: string;
   runnerProfile?: string | null;
-  /** Today's readiness check-in (server/readiness.ts): the runner's own answers, not Garmin data. */
-  readinessContext?: string | null;
 }): Promise<{
   briefing: string;
   intensityAdvice: string;
@@ -4080,9 +4078,8 @@ ${coachingPlanContext}${setupSessionContext}
 - ${weatherInfo}
 ${weatherAdvantage}
 
-${params.readinessContext ? `${params.readinessContext}
-` : ''}${wellnessContext ? `CURRENT WELLNESS STATUS (from Garmin):${wellnessContext}
-${readinessGuidance}` : params.readinessContext ? '' : `NO WELLNESS DATA AVAILABLE — This ${isWalk ? 'walker' : 'runner'} does not have a Garmin device connected or no wellness data has been synced today. Do NOT mention body readiness, recovery status, fatigue, body battery, sleep quality, HRV, stress levels, or any wellness/biometric data. Simply skip wellness entirely in your response.`}
+${wellnessContext ? `CURRENT WELLNESS STATUS (from Garmin):${wellnessContext}
+${readinessGuidance}` : `NO WELLNESS DATA AVAILABLE — This ${isWalk ? 'walker' : 'runner'} does not have a Garmin device connected or no wellness data has been synced today. Do NOT mention body readiness, recovery status, fatigue, body battery, sleep quality, HRV, stress levels, or any wellness/biometric data. Simply skip wellness entirely in your response.`}
 
 Based on this data, provide:
 ${coachingPlanContext ? `1. "briefing": 2-3 SHORT SENTENCES (max 35 words). This is a COACHED WORKOUT — lead with the workout type and its purpose in the plan (week ${planWeekNumber} of ${planTotalWeeks}). Include key context like distance, weather, or readiness if relevant. ${PACE_FORMAT_RULE}
@@ -4101,7 +4098,7 @@ CRITICAL RULES:
 - Total word count: briefing ≤40 words. Each advice/insight should be ≤15 words. Tight but insightful.
 - Include WEATHER in the briefing or weatherAdvice field EVERY TIME (e.g., "Warm day, hydrate well" or "Headwind on the outbound — practice power on climbs").
 - For ${activityLabelShout} marked "${activityLabelShout} (No planned route)" - do NOT mention terrain, elevation, hills, or route characteristics.
-${!wellnessContext && !params.readinessContext ? '- CRITICAL: No Garmin or wellness data is connected. Do NOT mention body readiness, recovery, fatigue, body battery, sleep, stress, HRV, or any biometric data.' : ''}${params.readinessContext ? '- Mention only what the check-in says about how they feel (sleep, legs, energy). Never mention body battery, HRV, stress scores or any device data.' : ''}
+${!wellnessContext ? '- CRITICAL: No Garmin or wellness data is connected. Do NOT mention body readiness, recovery, fatigue, body battery, sleep, stress, HRV, or any biometric data.' : ''}
 ${!resolvedTargetPace ? `- CRITICAL: This ${activityLabel} has NO target pace or target time set by the ${isWalk ? 'walker' : 'runner'}. Do NOT state, suggest, or imply any specific pace figure (e.g. "aim for 6:30/km") anywhere in your response — not even by reusing their historical/recent average pace from the runner profile as if it were a target for this session. Reference effort or feel instead (e.g. "keep it conversational," "${isWalk ? 'walk' : 'run'} by feel today").` : `- The target pace of ${formatPaceForTTS(resolvedTargetPace)} is already correctly calculated — state it exactly as given. Do NOT recompute, round, or re-derive it from the distance and time yourself.`}
 - NEVER start with generic greetings like "Hey there!" — jump straight in.
 - Be conversational as if speaking directly to the ${isWalk ? 'walker' : 'runner'}. Use "you" and "your."${isWalk ? ' WALK SESSION — never say "run", "runner", "running" in your output.' : ''}
