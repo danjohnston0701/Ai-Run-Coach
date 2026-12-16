@@ -30,21 +30,21 @@ export default function TermsOfUse() {
           <div className="space-y-4">
             <h3 className="text-xl font-display font-bold text-foreground uppercase tracking-wide">1. Acceptance of Terms</h3>
             <p>
-              By accessing and using Run Coach Ai, you agree to be bound by these Terms of Use and our Privacy Policy. If you do not agree, please do not use the service.
+              By accessing and using Ai Run Coach, you agree to be bound by these Terms of Use and our Privacy Policy. If you do not agree, please do not use the service.
             </p>
           </div>
 
           <div className="space-y-4">
             <h3 className="text-xl font-display font-bold text-foreground uppercase tracking-wide">2. Service Description</h3>
             <p>
-              Run Coach Ai provides AI-powered running coaching, route mapping, and session tracking. The service is provided "as is" and we reserve the right to modify or discontinue features at any time.
+              Ai Run Coach provides AI-powered running coaching, route mapping, and session tracking. The service is provided "as is" and we reserve the right to modify or discontinue features at any time.
             </p>
           </div>
 
           <div className="space-y-4">
             <h3 className="text-xl font-display font-bold text-foreground uppercase tracking-wide">3. User Conduct</h3>
             <p>
-              Users are responsible for their own safety during physical activities. Run Coach Ai is a tool to assist, not a replacement for professional medical advice or common sense during training.
+              Users are responsible for their own safety during physical activities. Ai Run Coach is a tool to assist, not a replacement for professional medical advice or common sense during training.
             </p>
           </div>
 

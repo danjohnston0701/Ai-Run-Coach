@@ -446,7 +446,7 @@ export async function broadcastGarminWatchAppUpdate(
   }
 
   const title = `⌚ Garmin Watch App v${version} Available`;
-  const body = releaseNote || `A new version of the AI Run Coach watch app is ready. Tap to update on your Garmin.`;
+  const body = releaseNote || `A new version of the Ai Run Coach watch app is ready. Tap to update on your Garmin.`;
   const notificationData: Record<string, string> = {
     type: "garmin_watch_update",
     version,
@@ -566,7 +566,7 @@ export async function broadcastAndroidAppUpdate(
     return results;
   }
 
-  const notificationTitle = `📱 AI Run Coach v${version}`;
+  const notificationTitle = `📱 Ai Run Coach v${version}`;
   const notificationBody = releaseNote;
   const notificationData: Record<string, string> = {
     type: "app_update",

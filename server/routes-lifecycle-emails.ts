@@ -35,7 +35,7 @@ export function registerLifecycleEmailRoutes(app: Express): void {
     try {
       await unsubscribe(userId);
       return html
-        ? res.send(page("You're unsubscribed", "You won't get any more trial or upgrade emails from AI Run Coach. Emails about your account, like password resets, still come through."))
+        ? res.send(page("You're unsubscribed", "You won't get any more trial or upgrade emails from Ai Run Coach. Emails about your account, like password resets, still come through."))
         : res.json({ ok: true });
     } catch (err) {
       console.error("[LifecycleEmail] Unsubscribe failed:", err);

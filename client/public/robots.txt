@@ -1,0 +1,67 @@
+# Ai Run Coach — https://airuncoach.live
+# Search engines and AI assistants are welcome to read the public pages.
+
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /runs
+Disallow: /training
+Disallow: /goals
+Disallow: /my-data
+Disallow: /group-runs
+Disallow: /friends
+Disallow: /routes
+Disallow: /notifications
+Disallow: /settings
+Disallow: /coach
+Disallow: /teams
+Disallow: /join/
+Disallow: /observe/
+Disallow: /run-video/
+Disallow: /import/
+Disallow: /reset-password
+Disallow: /_pages/
+
+# AI crawlers and assistants (explicitly allowed; same rules as above).
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: ClaudeBot
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: anthropic-ai
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-Extended
+User-agent: Applebot
+User-agent: Applebot-Extended
+User-agent: Bingbot
+User-agent: CCBot
+User-agent: Meta-ExternalAgent
+User-agent: MistralAI-User
+User-agent: DuckAssistBot
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /runs
+Disallow: /training
+Disallow: /goals
+Disallow: /my-data
+Disallow: /group-runs
+Disallow: /friends
+Disallow: /routes
+Disallow: /notifications
+Disallow: /settings
+Disallow: /coach
+Disallow: /teams
+Disallow: /join/
+Disallow: /observe/
+Disallow: /run-video/
+Disallow: /import/
+Disallow: /reset-password
+Disallow: /_pages/
+
+Sitemap: https://airuncoach.live/sitemap.xml

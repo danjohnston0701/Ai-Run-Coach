@@ -24,7 +24,7 @@ export default function PrivacyPolicy() {
 
         <section className="space-y-6 text-muted-foreground leading-relaxed">
           <div className="p-6 bg-card/50 border border-white/10 rounded-2xl">
-            <h2 className="text-foreground font-bold uppercase tracking-wider mb-2">Privacy Policy for AI Run Coach</h2>
+            <h2 className="text-foreground font-bold uppercase tracking-wider mb-2">Privacy Policy for Ai Run Coach</h2>
             <p className="text-sm italic">Last updated: 10 December 2026</p>
           </div>
 
@@ -32,9 +32,9 @@ export default function PrivacyPolicy() {
           <div className="space-y-4">
             <h3 className="text-xl font-display font-bold text-foreground uppercase tracking-wide">1. Who We Are</h3>
             <p>
-              This Privacy Policy explains how <strong>airuncoach.live</strong>, trading as <strong>AI Run Coach</strong> ("we", "us", "our"), collects, uses, stores, and protects your personal information when you use the AI Run Coach application, website, and associated services, including the Garmin companion app (the "App").
+              This Privacy Policy explains how <strong>airuncoach.live</strong>, trading as <strong>Ai Run Coach</strong> ("we", "us", "our"), collects, uses, stores, and protects your personal information when you use the Ai Run Coach application, website, and associated services, including the Garmin companion app (the "App").
             </p>
-            <p>We act as the <strong>data controller</strong> for the personal data processed through AI Run Coach.</p>
+            <p>We act as the <strong>data controller</strong> for the personal data processed through Ai Run Coach.</p>
             <p>Third-party services (such as Garmin Connect, Apple Health, Health Connect, and similar providers) act as <strong>independent data controllers</strong> for the data they collect and share with us.</p>
 
             <h4 className="font-bold text-foreground mt-4">Contact Details</h4>
@@ -55,7 +55,7 @@ export default function PrivacyPolicy() {
           {/* 2. What Data We Collect */}
           <div className="space-y-4">
             <h3 className="text-xl font-display font-bold text-foreground uppercase tracking-wide">2. What Data We Collect</h3>
-            <p>We collect only the data necessary to provide AI Run Coach functionality.</p>
+            <p>We collect only the data necessary to provide Ai Run Coach functionality.</p>
 
             <h4 className="font-bold text-foreground mt-4">How Data Is Collected</h4>
             <p>We collect data in the following ways:</p>
@@ -125,7 +125,7 @@ export default function PrivacyPolicy() {
             </p>
 
             <h4 className="font-bold text-foreground mt-4">Garmin Device and Companion App Data</h4>
-            <p>When you use the AI Run Coach Garmin companion app or connect a Garmin device:</p>
+            <p>When you use the Ai Run Coach Garmin companion app or connect a Garmin device:</p>
             <ul className="list-disc pl-5 space-y-2">
               <li>Data is transmitted from your Garmin device via Garmin APIs and/or device communication</li>
               <li>This includes real-time and historical workout metrics such as pace, heart rate, cadence, and distance</li>
@@ -291,7 +291,7 @@ export default function PrivacyPolicy() {
             </ul>
 
             <h4 className="font-bold text-foreground mt-4">Legal Obligations</h4>
-            <p>We may disclose data when required by law, court order, or regulatory requirement, or where necessary to protect the rights, safety, or property of AI Run Coach, its users, or the public.</p>
+            <p>We may disclose data when required by law, court order, or regulatory requirement, or where necessary to protect the rights, safety, or property of Ai Run Coach, its users, or the public.</p>
 
             <h4 className="font-bold text-foreground mt-4">Business Acquisitions and Corporate Transfers</h4>
             <p>In the event of a merger, acquisition, sale of assets, reorganisation, insolvency, or similar transaction, your personal data may be transferred to the relevant third party as part of that transaction. Where required by law, we will notify you before your data is transferred and becomes subject to a different privacy policy. In all such cases, we will take reasonable steps to ensure your data continues to receive adequate protection.</p>
@@ -415,7 +415,7 @@ export default function PrivacyPolicy() {
           {/* 12. Children */}
           <div className="space-y-4">
             <h3 className="text-xl font-display font-bold text-foreground uppercase tracking-wide">12. Children's Privacy</h3>
-            <p>AI Run Coach is not intended for users under 16 years of age. We do not knowingly collect personal data from anyone under the age of 16. If we become aware that we have collected data from a user under 16, we will delete it promptly. If you believe a child under 16 has provided us with personal data, please contact us at <span className="text-primary font-medium">privacy@airuncoach.live</span>.</p>
+            <p>Ai Run Coach is not intended for users under 16 years of age. We do not knowingly collect personal data from anyone under the age of 16. If we become aware that we have collected data from a user under 16, we will delete it promptly. If you believe a child under 16 has provided us with personal data, please contact us at <span className="text-primary font-medium">privacy@airuncoach.live</span>.</p>
           </div>
 
           {/* 13. Cookies */}

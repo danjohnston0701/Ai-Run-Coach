@@ -1,6 +1,6 @@
 /**
  * FIT File Generator
- * Converts AI Run Coach run data to GPX format (simpler alternative to FIT)
+ * Converts Ai Run Coach run data to GPX format (simpler alternative to FIT)
  * GPX is widely supported by Garmin, Strava, and other fitness platforms
  * 
  * GPX (GPS Exchange Format) is a text-based XML format containing:
@@ -25,7 +25,7 @@ export async function generateFitFile(
   options: FitGeneratorOptions = {}
 ): Promise<Buffer> {
   try {
-    const { deviceName = 'AI Run Coach' } = options;
+    const { deviceName = 'Ai Run Coach' } = options;
 
     const startTime = run.completedAt || new Date();
     const gpsTrack = (run.gpsTrack || []) as any[];
@@ -168,7 +168,7 @@ export function generateGpxFile(run: Run): string {
   const gpsTrack = (run.gpsTrack || []) as any[];
 
   let gpxContent = `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="AI Run Coach"
+<gpx version="1.1" creator="Ai Run Coach"
   xmlns="http://www.topografix.com/GPX/1/1"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">

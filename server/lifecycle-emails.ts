@@ -19,7 +19,7 @@
  *
  * Sender: the welcome email comes from FOUNDER_FROM_EMAIL (default: the Resend from address) under
  * the name FOUNDER_NAME (default "Daniel Johnston"), and replies go to FOUNDER_REPLY_TO_EMAIL
- * (default support@airuncoach.live). The trial emails come from "AI Run Coach".
+ * (default support@airuncoach.live). The trial emails come from "Ai Run Coach".
  */
 import crypto from "crypto";
 import { DateTime } from "luxon";
@@ -244,7 +244,7 @@ export function renderTrialReminder(
     heading: `${daysPhrase(days)} left on your trial`,
     greeting: `Hi ${firstName(u.name)},`,
     paragraphs: [
-      `Your AI Run Coach free trial ends on <strong style="color:#ffffff;">${endDate}</strong>, ${daysPhrase(days)} from now.`,
+      `Your Ai Run Coach free trial ends on <strong style="color:#ffffff;">${endDate}</strong>, ${daysPhrase(days)} from now.`,
       `You still have <strong style="color:#ffffff;">${Math.floor(kmLeft)} km of live AI coaching</strong> and ` +
         `<strong style="color:#ffffff;">${analysesLeft} post-run AI summaries</strong> to use this month, ` +
         (final ? "so there's time for one or two more coached sessions before it ends." : "so make the most of them this week."),
@@ -253,14 +253,14 @@ export function renderTrialReminder(
         : "If you're enjoying it, a paid plan keeps everything going without a break, and adds more.",
     ],
     benefitsIntro: "A paid plan also gives you:",
-    ctaLabel: "Open AI Run Coach",
+    ctaLabel: "Open Ai Run Coach",
     ctaUrl: storeUrl(u.device_source),
     footnote: UPGRADE_HOW,
   });
   return {
     subject: final
-      ? `Your AI Run Coach trial ends in ${daysPhrase(days)}`
-      : `${daysPhrase(days)} left on your AI Run Coach free trial`,
+      ? `Your Ai Run Coach trial ends in ${daysPhrase(days)}`
+      : `${daysPhrase(days)} left on your Ai Run Coach free trial`,
     html,
     text: textBody,
   };
@@ -272,7 +272,7 @@ export function renderTrialExpired(u: { id: string; name: string | null; device_
     heading: "Your free trial has ended",
     greeting: `Hi ${firstName(u.name)},`,
     paragraphs: [
-      `Your ${FREE_TRIAL_DAYS}-day AI Run Coach free trial has now ended. Thanks for training with us.`,
+      `Your ${FREE_TRIAL_DAYS}-day Ai Run Coach free trial has now ended. Thanks for training with us.`,
       "Live AI coaching and post-run AI analysis are paused until you choose a plan. " +
         "Your runs, history and personal bests are all still there.",
       "Upgrade to pick up exactly where you left off.",
@@ -282,7 +282,7 @@ export function renderTrialExpired(u: { id: string; name: string | null; device_
     ctaUrl: storeUrl(u.device_source),
     footnote: UPGRADE_HOW,
   });
-  return { subject: "Your AI Run Coach free trial has ended", html, text: textBody };
+  return { subject: "Your Ai Run Coach free trial has ended", html, text: textBody };
 }
 
 export function renderTrialLimit(
@@ -311,7 +311,7 @@ export function renderTrialLimit(
     ctaUrl: storeUrl(u.device_source),
     footnote: UPGRADE_HOW,
   });
-  return { subject: "You've used your AI Run Coach trial allowance", html, text: textBody };
+  return { subject: "You've used your Ai Run Coach trial allowance", html, text: textBody };
 }
 
 // ── Senders ────────────────────────────────────────────────────────────────────
@@ -330,7 +330,7 @@ async function deliverMarketing(to: string, userId: string, m: Rendered): Promis
   const { client, fromEmail } = await getResendClient();
   const unsub = unsubscribeUrl(userId);
   const r: any = await client.emails.send({
-    from: `AI Run Coach <${fromEmail}>`,
+    from: `Ai Run Coach <${fromEmail}>`,
     to,
     replyTo: process.env.SUPPORT_NOTIFICATION_EMAIL || "support@airuncoach.live",
     subject: m.subject,

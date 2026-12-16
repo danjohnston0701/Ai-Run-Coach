@@ -958,12 +958,12 @@ function determineDifficulty(distanceKm: number, durationMs: number, elevationGa
  * ============================================================
  * ACTIVITY UPLOAD API - PUBLISH RUNS TO GARMIN CONNECT
  * ============================================================
- * Allows AI Run Coach runs to be uploaded to Garmin Connect
+ * Allows Ai Run Coach runs to be uploaded to Garmin Connect
  * Requires Training/Courses API permissions
  */
 
 /**
- * Convert AI Run Coach run data to TCX (Training Center XML) format
+ * Convert Ai Run Coach run data to TCX (Training Center XML) format
  * TCX is Garmin's preferred format for activity uploads
  */
 export function generateTCXFile(runData: any): string {
@@ -1049,7 +1049,7 @@ export function generateTCXFile(runData: any): string {
   tcx += `
         </Track>
       </Lap>
-      <Notes>Uploaded from AI Run Coach</Notes>
+      <Notes>Uploaded from Ai Run Coach</Notes>
     </Activity>
   </Activities>
 </TrainingCenterDatabase>`;
@@ -1131,7 +1131,7 @@ export async function uploadActivityToGarmin(
 }
 
 /**
- * Upload AI Run Coach run to Garmin Connect
+ * Upload Ai Run Coach run to Garmin Connect
  * Convenience function that handles token refresh and TCX generation
  */
 export async function uploadRunToGarmin(
@@ -1170,7 +1170,7 @@ export async function uploadRunToGarmin(
     const tcxData = generateTCXFile(runData);
 
     // Upload to Garmin
-    const activityName = `AI Run Coach - ${new Date(runData.startTime).toLocaleDateString()}`;
+    const activityName = `Ai Run Coach - ${new Date(runData.startTime).toLocaleDateString()}`;
     const result = await uploadActivityToGarmin(currentAccessToken, tcxData, activityName);
 
     if (result.success && result.garminActivityId) {

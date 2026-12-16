@@ -3,7 +3,7 @@
  * 
  * Handles detailed processing of Garmin activities including:
  * - Fetching activity details with splits, HR zones, GPS data
- * - Converting Garmin data formats to AI Run Coach format
+ * - Converting Garmin data formats to Ai Run Coach format
  * - Storing comprehensive session data for AI analysis
  */
 
@@ -328,7 +328,7 @@ async function createOrLinkRunFromGarminActivity(
 }
 
 /**
- * Parse Garmin activity detail into AI Run Coach format
+ * Parse Garmin activity detail into Ai Run Coach format
  */
 function parseDetailedGarminActivity(activity: GarminActivityDetail) {
   const durationSeconds = activity.durationInSeconds || 0;

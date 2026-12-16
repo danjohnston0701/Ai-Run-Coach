@@ -5628,9 +5628,9 @@ function transformRunForAndroid(run: any) {
     const webIndexPath = path.resolve(process.cwd(), "dist", "public", "index.html");
     if (fs.existsSync(webIndexPath)) {
       try {
-        const title = esc(`Watch ${runnerName}'s live run — AI Run Coach`);
+        const title = esc(`Watch ${runnerName}'s live run — Ai Run Coach`);
         const description = esc(status === "invalid"
-          ? "Follow a runner live on AI Run Coach — no app needed."
+          ? "Follow a runner live on Ai Run Coach — no app needed."
           : `${statusLine.replace(/&#39;/g, "'").replace(/&amp;/g, "&")} Follow along live in your browser — no app needed.`);
         const html = (await fs.promises.readFile(webIndexPath, "utf-8"))
           .replace(/<title>[^<]*<\/title>/, "")
@@ -5647,7 +5647,7 @@ function transformRunForAndroid(run: any) {
 
     res.setHeader("Content-Type", "text/html");
     res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Watch ${esc(runnerName)}'s live run — AI Run Coach</title>
+<title>Watch ${esc(runnerName)}'s live run — Ai Run Coach</title>
 <style>body{margin:0;background:#0A0A1A;color:#fff;font-family:-apple-system,Segoe UI,Arial,sans-serif}
 .wrap{max-width:560px;margin:0 auto;padding:32px 20px}.hero{background:linear-gradient(135deg,#00D4FF,#0099CC);color:#0A0A1A;border-radius:12px;padding:28px;text-align:center;font-weight:800;letter-spacing:2px;text-transform:uppercase}
 .code{background:#1a1a2e;border-radius:10px;padding:18px;text-align:center;font-family:monospace;font-size:30px;font-weight:700;letter-spacing:6px;color:#00D4FF;margin:20px 0}
@@ -5656,12 +5656,12 @@ function transformRunForAndroid(run: any) {
 <body><div class="wrap"><div class="hero">🏃 Live Run Invite</div>
 <h2 style="margin:24px 0 8px">Watch ${esc(runnerName)}'s run live</h2><p>${statusLine}</p>
 ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong></p><div class="code">${esc(displayCode)}</div>
-<a class="btn" href="${appLink}">Open in AI Run Coach</a>
+<a class="btn" href="${appLink}">Open in Ai Run Coach</a>
 <p>If nothing happens, the app isn't installed yet — grab it, then enter the code above:</p>
 <a class="btn alt" href="https://apps.apple.com/nz/app/ai-run-coach/id6762181649">App Store (iPhone)</a>
 <a class="btn alt" href="https://play.google.com/store/apps/details?id=live.airuncoach.airuncoach">Google Play (Android)</a>
-<ol><li>Open AI Run Coach</li><li>On the login screen (or Live Share), tap “Observe Live Run”</li><li>Enter the code <strong>${esc(displayCode)}</strong></li></ol>`}
-<p style="font-size:12px;color:#64748b;margin-top:32px">AI Run Coach — Your personal running coach</p></div></body></html>`);
+<ol><li>Open Ai Run Coach</li><li>On the login screen (or Live Share), tap “Observe Live Run”</li><li>Enter the code <strong>${esc(displayCode)}</strong></li></ol>`}
+<p style="font-size:12px;color:#64748b;margin-top:32px">Ai Run Coach — Your personal running coach</p></div></body></html>`);
   });
 
   app.get("/api/observe/:code", async (req: Request, res: Response) => {
@@ -6839,7 +6839,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Garmin Connected - AI Run Coach</title>
+        <title>Garmin Connected - Ai Run Coach</title>
         <style>
           * { margin: 0; padding: 0; box-sizing: border-box; }
           body {
@@ -6876,7 +6876,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         <div class="container">
           <div class="success-icon">&#10003;</div>
           <h1>Garmin Connected!</h1>
-          <p>Your Garmin account has been successfully connected to AI Run Coach.</p>
+          <p>Your Garmin account has been successfully connected to Ai Run Coach.</p>
           <div class="instruction">
             <p>You can now close this window and return to the app to sync your wellness data.</p>
           </div>
@@ -7186,7 +7186,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           <div class="container">
             <div class="icon">✓</div>
             <h1>Garmin Connected!</h1>
-            <p>Your Garmin account has been successfully connected. Returning to AI Run Coach...</p>
+            <p>Your Garmin account has been successfully connected. Returning to Ai Run Coach...</p>
             <a href="${successUrl}" class="button">Open App</a>
           </div>
           <script>
@@ -7400,7 +7400,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
     }
   });
 
-        // Enrich an existing AI Run Coach run record with Garmin data
+        // Enrich an existing Ai Run Coach run record with Garmin data
   app.post("/api/runs/:runId/enrich-with-garmin-data", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { runId } = req.params;
@@ -7468,7 +7468,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       }
 
       // ── Match strategy ─────────────────────────────────────────────────────
-      // Match Garmin activity to AI Run Coach run by comparing START TIMES.
+      // Match Garmin activity to Ai Run Coach run by comparing START TIMES.
       // The watch's startTimeInSeconds is much more reliable than the webhook
       // arrival time (which can be hours later).
       // 
@@ -7995,7 +7995,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
     res.status(200).json({ 
       status: "ok",
       timestamp: new Date().toISOString(),
-      service: "AI Run Coach API"
+      service: "Ai Run Coach API"
     });
   });
 
@@ -8052,7 +8052,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
   });
 
   /**
-   * ACTIVITY UPLOAD Endpoint - Upload AI Run Coach runs to Garmin Connect
+   * ACTIVITY UPLOAD Endpoint - Upload Ai Run Coach runs to Garmin Connect
    * Allows two-way sync: READ from Garmin + WRITE to Garmin
    * Requires Training/Courses API permissions
    */
@@ -13711,7 +13711,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
     }
   });
 
-  // Phone confirms the code the user typed in — authenticated as the logged-in AI Run Coach user.
+  // Phone confirms the code the user typed in — authenticated as the logged-in Ai Run Coach user.
   app.post("/api/garmin-companion/pairing/confirm", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     const userId = req.user!.userId;
     const code = String(req.body.code || "");
@@ -15251,7 +15251,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         version,
         releaseNote,
         dryRun = false,
-        // Default Connect IQ store URL for AI Run Coach
+        // Default Connect IQ store URL for Ai Run Coach
         storeUrl = "https://apps.garmin.com/en-NZ/apps/91452a05-d077-4707-a9a3-0e98277f6017",
       } = req.body;
 
@@ -15336,7 +15336,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       // ── Payload ──────────────────────────────────────────────────────────────
       const {
         version,
-        title = `🚀 AI Run Coach v${version} Available`,
+        title = `🚀 Ai Run Coach v${version} Available`,
         releaseNote,
         dryRun = false,
       } = req.body;
@@ -15438,7 +15438,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const { sendFirebasePushToToken } = await import("./notification-service");
 
       const title = `⌚ Garmin Watch App v${version} Available`;
-      const body = releaseNote || `A new version of the AI Run Coach watch app is ready. Tap to update on your Garmin.`;
+      const body = releaseNote || `A new version of the Ai Run Coach watch app is ready. Tap to update on your Garmin.`;
 
       try {
         const messageId = await sendFirebasePushToToken(fcmToken, title, body, {
@@ -16284,7 +16284,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const { uploadId } = await uploadRunToStrava(
         fitFile,
         accessToken,
-        run.name || "AI Run Coach Run",
+        run.name || "Ai Run Coach Run",
         run.userComments || `Distance: ${run.distance}km | Duration: ${run.duration}s`,
         `airuncoach-${runId}`
       );
@@ -17678,7 +17678,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       };
       
       // ── Baseline performance data ──────────────────────────────────────────
-      // Fetch native AI Run Coach runs only (Garmin data excluded — legal constraint)
+      // Fetch native Ai Run Coach runs only (Garmin data excluded — legal constraint)
       // Window priority: 90 days → 180 days → no data message
       const now90  = new Date(Date.now() - 90  * 24 * 60 * 60 * 1000);
       const now180 = new Date(Date.now() - 180 * 24 * 60 * 60 * 1000);
@@ -17732,7 +17732,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       if (baselineRuns.length === 0) {
         performanceBaseline = {
           hasHistory: false,
-          message: "No AI Run Coach runs found in the last 180 days. Complete a run in the app to generate your baseline data.",
+          message: "No Ai Run Coach runs found in the last 180 days. Complete a run in the app to generate your baseline data.",
           allTimeLongestRun: allTimeLongestRun != null ? Number(allTimeLongestRun).toFixed(1) : null,
         };
       } else {
@@ -20141,9 +20141,9 @@ function buildShareLandingPage(share: any): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${sharerName}'s Run — AI Run Coach</title>
+  <title>${sharerName}'s Run — Ai Run Coach</title>
   <meta property="og:title" content="${sharerName} ran ${distance} km!" />
-  <meta property="og:description" content="${distance} km in ${duration} | Pace: ${pace} | Tracked with AI Run Coach" />
+  <meta property="og:description" content="${distance} km in ${duration} | Pace: ${pace} | Tracked with Ai Run Coach" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://airuncoach.live/share/${share.shareToken}" />
   <style>
@@ -20236,7 +20236,7 @@ function buildShareLandingPage(share: any): string {
 </head>
 <body>
   <div class="card">
-    <div class="logo">AI RUN COACH</div>
+    <div class="logo">Ai Run Coach</div>
     <div class="logo-sub">Elite AI-Powered Running</div>
 
     <div class="sharer">${sharerName}'s Run</div>
@@ -20258,11 +20258,11 @@ function buildShareLandingPage(share: any): string {
 
     <div class="divider"></div>
 
-    <a href="${deepLink}" class="cta-primary" id="openApp">View in AI Run Coach</a>
-    <a href="${playStoreUrl}" class="cta-secondary">Get AI Run Coach</a>
+    <a href="${deepLink}" class="cta-primary" id="openApp">View in Ai Run Coach</a>
+    <a href="${playStoreUrl}" class="cta-secondary">Get Ai Run Coach</a>
   </div>
 
-  <div class="footer">Shared via AI Run Coach</div>
+  <div class="footer">Shared via Ai Run Coach</div>
 
   <script>
     // Try to open the app first, fall back to store after timeout
@@ -20291,7 +20291,7 @@ function buildShareNotFoundPage(): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Run Not Found — AI Run Coach</title>
+  <title>Run Not Found — Ai Run Coach</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -20306,9 +20306,9 @@ function buildShareNotFoundPage(): string {
 </head>
 <body>
   <div>
-    <h1>AI RUN COACH</h1>
+    <h1>Ai Run Coach</h1>
     <p>This shared run link has expired or doesn't exist.</p>
-    <a href="https://play.google.com/store/apps/details?id=live.airuncoach.airuncoach">Get AI Run Coach</a>
+    <a href="https://play.google.com/store/apps/details?id=live.airuncoach.airuncoach">Get Ai Run Coach</a>
   </div>
 </body>
 </html>`;
