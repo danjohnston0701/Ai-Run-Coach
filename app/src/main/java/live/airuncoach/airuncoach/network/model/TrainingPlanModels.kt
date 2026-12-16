@@ -34,6 +34,9 @@ data class GeneratePlanRequest(
     @SerializedName("durationWeeks") val durationWeeks: Int? = null, // user-selected plan duration in weeks (takes priority over targetDate)
     @SerializedName("experienceLevel") val experienceLevel: String, // beginner/intermediate/advanced
     @SerializedName("daysPerWeek") val daysPerWeek: Int = 4,
+    // The runner's own days, Monday-first 1–7 (server/plan-training-days.ts); their count is daysPerWeek
+    @SerializedName("trainingDays") val trainingDays: List<Int>? = null,
+    @SerializedName("longRunDay") val longRunDay: Int? = null,
     @SerializedName("goalId") val goalId: String? = null,   // optionally link to a Goal
     @SerializedName("planGoal") val planGoal: PlanGoalRequest? = null, // no goal yet: the server saves this one
     @SerializedName("firstSessionStart") val firstSessionStart: String = "flexible", // "today" | "tomorrow" | "flexible"
@@ -156,7 +159,10 @@ data class TrainingPlanSummary(
     @SerializedName("trialSessionCap") val trialSessionCap: Int? = null,
     // Paused plan (status "paused"): when and why (illness / injury / travel / other)
     @SerializedName("pausedAt") val pausedAt: String? = null,
-    @SerializedName("pauseReason") val pauseReason: String? = null
+    @SerializedName("pauseReason") val pauseReason: String? = null,
+    // The runner's training days, Monday-first 1–7 (null = the plan chose them)
+    @SerializedName("trainingDays") val trainingDays: List<Int>? = null,
+    @SerializedName("longRunDay") val longRunDay: Int? = null
 ) {
     val isPaused: Boolean get() = status == "paused"
 }
@@ -349,4 +355,19 @@ data class RescheduleSessionsResponse(
     @SerializedName("success") val success: Boolean,
     @SerializedName("message") val message: String? = null,
     @SerializedName("planProgress") val planProgress: PlanProgressStats? = null
+)
+
+// ── Training days (server/plan-training-days.ts) ────────────────────────────────
+
+data class TrainingDaysRequest(
+    @SerializedName("trainingDays") val trainingDays: List<Int>,
+    @SerializedName("longRunDay") val longRunDay: Int?
+)
+
+data class TrainingDaysResponse(
+    @SerializedName("trainingDays") val trainingDays: List<Int>,
+    @SerializedName("longRunDay") val longRunDay: Int?,
+    @SerializedName("moved") val moved: Int = 0,
+    @SerializedName("eased") val eased: Int = 0,
+    @SerializedName("message") val message: String?
 )

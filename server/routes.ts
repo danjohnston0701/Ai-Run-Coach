@@ -118,6 +118,7 @@ import { registerTeamRoutes } from "./routes-teams";
 import { registerRunEndTrimRoutes } from "./routes-run-end-trim";
 import { registerRunCompareRoutes } from "./routes-run-compare";
 import { registerPlanPauseRoutes } from "./routes-plan-pause";
+import { parseTrainingDays, changeTrainingDays, TrainingDaysError } from "./plan-training-days";
 import { pausePlan, resumePlan, PlanPauseError } from "./plan-pause";
 import { registerBadgeRoutes } from "./routes-badges";
 import { registerLifecycleEmailRoutes } from "./routes-lifecycle-emails";
@@ -211,6 +212,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerRunEndTrimRoutes(app, transformRunForAndroid); // "forgot to stop" Run Summary trim
   registerRunCompareRoutes(app); // compare 2–3 runs: overlays + AI "why"
   registerPlanPauseRoutes(app); // pause / resume a training plan (plan-pause.ts)
+  // Change a running plan's training days from next week on (plan-training-days.ts)
+  app.put("/api/training-plans/:planId/training-days", authMiddleware, async (req: any, res: any) => {
+    try {
+      res.json(await changeTrainingDays(req.params.planId, req.user!.userId, req.body));
+    } catch (err: any) {
+      if (err instanceof TrainingDaysError) return res.status(err.status).json({ error: err.message });
+      console.error("[TrainingDays] change failed:", err);
+      res.status(500).json({ error: "Couldn't change your training days" });
+    }
+  });
   registerBadgeRoutes(app); // badges: trophy cabinet + per-run badges (server/badges.ts)
   registerLifecycleEmailRoutes(app); // welcome / trial reminder emails: unsubscribe + admin preview
   registerHowToVideoRoutes(app); // Connected Devices "watch the demo" videos
@@ -17427,7 +17438,9 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         const v = Number(targetTime);
         return (!isNaN(v) && v > 0) ? Math.round(v) : undefined;
       })();
-      const safeDaysPerWeek = (() => {
+      // The runner's own days (plan-training-days.ts): their count is the sessions per week.
+      const trainingDayPrefs = parseTrainingDays(req.body);
+      const safeDaysPerWeek = trainingDayPrefs ? trainingDayPrefs.days.length : (() => {
         const v = Number(daysPerWeek);
         return (!isNaN(v) && v >= 1 && v <= 7) ? Math.round(v) : 4;
       })();
@@ -17485,6 +17498,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
           isPreEventPlan === true,
           // Free trial: only the first sessions are generated and unlocked (plan-trial-cap.ts)
           await capForNewPlan(userId),
+          trainingDayPrefs,
         );
         planBuilt = true;
 

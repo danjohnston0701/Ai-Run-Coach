@@ -511,6 +511,7 @@ fun TrainingPlanDashboardScreen(
     var showAbandonDialog by remember { mutableStateOf(false) }
     var showPauseDialog by remember { mutableStateOf(false) }
     var showResumeDialog by remember { mutableStateOf(false) }
+    var showTrainingDaysDialog by remember { mutableStateOf(false) }
     val resumePreview by viewModel.resumePreview.collectAsState()
     var showAddInjuryDialog by remember { mutableStateOf(false) }
 
@@ -617,6 +618,7 @@ fun TrainingPlanDashboardScreen(
                 onAddInjury = { showAddInjuryDialog = true },
                 onPause = { showPauseDialog = true },
                 onResume = { viewModel.loadResumePreview(planId); showResumeDialog = true },
+                onTrainingDays = { showTrainingDaysDialog = true },
                 onViewAdaptations = { onViewAdaptations(planId) },
                 modifier = Modifier.fillMaxSize(),
                 pendingAdaptationsCount = pendingAdaptationsCount,
@@ -675,6 +677,18 @@ fun TrainingPlanDashboardScreen(
             onConfirm = { reason -> showPauseDialog = false; viewModel.pausePlan(planId, reason) }
         )
     }
+    if (showTrainingDaysDialog && state is PlanDetailState.Success) {
+        val details = (state as PlanDetailState.Success).details
+        live.airuncoach.airuncoach.ui.components.TrainingDaysDialog(
+            sessionsPerWeek = details.plan.daysPerWeek,
+            initialDays = details.plan.trainingDays?.toSet() ?: currentTrainingDays(details),
+            initialLongRunDay = details.plan.longRunDay,
+            saving = actionLoading,
+            onSave = { days, longRun -> viewModel.changeTrainingDays(planId, days, longRun) { showTrainingDaysDialog = false } },
+            onDismiss = { showTrainingDaysDialog = false }
+        )
+    }
+
     if (showResumeDialog) {
         live.airuncoach.airuncoach.ui.components.ResumePlanDialog(
             preview = resumePreview,
@@ -837,6 +851,7 @@ fun PlanDashboardContent(
     modifier: Modifier = Modifier,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
+    onTrainingDays: () -> Unit = {},
     pendingAdaptationsCount: Int = 0,
     viewModel: TrainingPlanViewModel? = null,
     blockStatus: live.airuncoach.airuncoach.network.model.BlockStatus? = null,
@@ -1153,6 +1168,20 @@ fun PlanDashboardContent(
                 Text("Add Injury/Condition")
             }
             
+            Spacer(modifier = Modifier.height(Spacing.md))
+
+            // Training days (server/plan-training-days.ts): move sessions to new days from next week
+            OutlinedButton(
+                onClick = onTrainingDays,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !actionLoading,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Colors.primary)
+            ) {
+                Icon(painterResource(R.drawable.icon_calendar_vector), null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(Spacing.sm))
+                Text(details.plan.trainingDays?.let { "Training days: ${live.airuncoach.airuncoach.ui.components.describeTrainingDays(it)}" } ?: "Training Days")
+            }
+
             Spacer(modifier = Modifier.height(Spacing.md))
 
             // Pause (illness, injury, travel) — or Resume when it's already paused
@@ -2120,4 +2149,12 @@ fun BuildingRestOfPlanCard(generatedWeeks: Int, totalWeeks: Int) {
             }
         }
     }
+}
+
+/** The days a plan without stored training days currently uses: its latest week's session days (Mon-first 1–7). */
+private fun currentTrainingDays(details: live.airuncoach.airuncoach.network.model.TrainingPlanDetails): Set<Int> {
+    val week = details.weeks.maxByOrNull { it.weekNumber } ?: return emptySet()
+    return week.workouts.filter { it.workoutType != "rest" }.mapNotNull { w ->
+        w.scheduledDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it).dayOfWeek.value }.getOrNull() }
+    }.toSet()
 }

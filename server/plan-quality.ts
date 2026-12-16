@@ -262,6 +262,7 @@ export interface LoadRuleOptions {
   priorWeeklyKms?: number[];       // later blocks: earlier weeks' volumes, oldest first
   longRunCeilingKm?: number;       // no session longer than this (longRunCeilingKm())
   fixedSessions?: FixedSession[];  // regular club/group runs that count toward the plan
+  runnerChoseDays?: boolean;       // the runner picked their days (plan-training-days.ts): no spreading rule
 }
 
 /** A regular session the runner does every week (club run). dayOfWeek 1=Mon … 7=Sun. */
@@ -281,6 +282,9 @@ function fixedSessionOf(wo: any, opts: LoadRuleOptions): FixedSession | null {
   }
   return null;
 }
+
+/** True when the session is the runner's regular club/group session (it keeps its day). */
+export const isFixedSession = (wo: any, opts: LoadRuleOptions): boolean => fixedSessionOf(wo, opts) != null;
 
 /** Shortest long run outside a deload week: what the athlete already runs, but never above the goal ceiling. */
 const longRunFloorMin = (opts: { startingLongestRunMin: number; easyPaceSecs: number; longRunCeilingKm?: number }) =>
@@ -352,7 +356,7 @@ ${anchor ? `- ${describeAnchor(anchor)}\n` : ""}
 1. WEEKLY VOLUME: the first week of this block totals at most ${Math.round(firstCap)} km. After that a week may be at most 25% (or 4 km) above the highest week so far.
 2. LONG RUN: the longest session in the first week of this block is at most ${Math.round(firstLongMin)} min (~${kmAt(firstLongMin).toFixed(1)} km at easy pace). The longest run may then grow by at most 20% or 10 minutes (whichever is larger) per week over the longest so far.
 3. The long run is the longest session of its week, at least ~${Math.round(longRunFloorMin(opts))} min outside a deload week (no shorter than what the athlete already runs), and at most ${Math.round(longRunShareCap(opts.daysPerWeek) * 100)}% of that week's volume.
-${opts.longRunCeilingKm ? `3b. No session longer than ${opts.longRunCeilingKm} km in this plan, however far the build goes.\n` : ""}${opts.continuousCapable ? "4. This athlete already runs continuously — do NOT prescribe walk_run sessions. Easy days are easy continuous runs.\n" : ""}${opts.continuousCapable ? `4b. Minimum session length: easy and long runs at least ${MIN_EASY_MIN} min (~${kmAt(MIN_EASY_MIN).toFixed(1)} km), recovery runs at least ${MIN_RECOVERY_MIN} min. Shorter runs add little for this athlete — use fewer, proper sessions instead.\n` : ""}${opts.daysPerWeek <= 4 ? `4c. Spread the sessions: never three running days in a row. If few days are left in the first week, schedule FEWER sessions that week rather than cramming them together.\n` : ""}5. At most 2 quality sessions (tempo/threshold/intervals/hills/fartlek) per week${opts.sparseHistory && priors.length === 0 ? " — at most 1 in the first week while the coach learns this athlete" : ""}. Never put two hard days (quality or long run) back to back.
+${opts.longRunCeilingKm ? `3b. No session longer than ${opts.longRunCeilingKm} km in this plan, however far the build goes.\n` : ""}${opts.continuousCapable ? "4. This athlete already runs continuously — do NOT prescribe walk_run sessions. Easy days are easy continuous runs.\n" : ""}${opts.continuousCapable ? `4b. Minimum session length: easy and long runs at least ${MIN_EASY_MIN} min (~${kmAt(MIN_EASY_MIN).toFixed(1)} km), recovery runs at least ${MIN_RECOVERY_MIN} min. Shorter runs add little for this athlete — use fewer, proper sessions instead.\n` : ""}${opts.daysPerWeek <= 4 && !opts.runnerChoseDays ? `4c. Spread the sessions: never three running days in a row. If few days are left in the first week, schedule FEWER sessions that week rather than cramming them together.\n` : ""}5. At most 2 quality sessions (tempo/threshold/intervals/hills/fartlek) per week${opts.sparseHistory && priors.length === 0 ? " — at most 1 in the first week while the coach learns this athlete" : ""}. Never put two hard days (quality or long run) back to back.
 6. A deload week reduces BOTH weekly volume AND the long run compared with the week before.
 7. Intensity labels: easy/long = "z2", recovery = "z1", tempo/threshold = "z4", intervals = "z5".
 8. Each session's distance must match its description — don't describe a 9 km run and set distance 6.
@@ -446,7 +450,7 @@ export function findLoadViolations(weeks: any[], opts: LoadRuleOptions): string[
     prevVol = vol;
     prevLongest = weekLongest;
   });
-  if (opts.daysPerWeek <= 4) {
+  if (opts.daysPerWeek <= 4 && !opts.runnerChoseDays) {
     const third = firstTriple(weeks);
     if (third != null) {
       const w = weeks[Math.floor(third / 7)];
@@ -637,7 +641,7 @@ export function repairPlanLoad(weeks: any[], opts: LoadRuleOptions): string[] {
 
   // Three running days in a row (also across week boundaries): move an easy session to a
   // free later day in its own week; in the first, partial week drop it instead.
-  if (opts.daysPerWeek <= 4) {
+  if (opts.daysPerWeek <= 4 && !opts.runnerChoseDays) {
     for (let guard = 0; guard < 12; guard++) {
       const third = firstTriple(weeks);
       if (third == null) break;

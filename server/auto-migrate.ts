@@ -42,6 +42,15 @@ export async function runAutoMigrations(): Promise<void> {
       name: "training_plans.pause_reason",
       sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS pause_reason TEXT",
     },
+    // The runner's training days (server/plan-training-days.ts)
+    {
+      name: "training_plans.training_days",
+      sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS training_days JSONB",
+    },
+    {
+      name: "training_plans.long_run_day",
+      sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS long_run_day INTEGER",
+    },
     {
       name: "training_plans.schedule_shift_days",
       sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS schedule_shift_days INTEGER DEFAULT 0",

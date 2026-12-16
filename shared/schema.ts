@@ -1505,6 +1505,9 @@ export const trainingPlans = pgTable("training_plans", {
   // Days the schedule has been moved forward in total (resumes and missed-week shifts), so the
   // week-1 Monday the apps count weeks from can be found from shifted weeks (planWeekOneAnchor).
   scheduleShiftDays: integer("schedule_shift_days").default(0),
+  // The runner's training days, Monday-first 1–7 (plan-training-days.ts); null = the AI picks.
+  trainingDays: jsonb("training_days").$type<number[]>(),
+  longRunDay: integer("long_run_day"),
   // Injury/safety — populated by AI when active injuries are present at plan creation time.
   // Stored as a JSON string: { medicalClearanceRequired, prerequisiteChecks, stopCriteria, progressionGates, disclaimer }
   safetyDisclaimer: text("safety_disclaimer"),

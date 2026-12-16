@@ -579,6 +579,10 @@ interface ApiService {
     @DELETE("/api/training-plans/{planId}")
     suspend fun deleteTrainingPlan(@Path("planId") planId: String): Response<Unit>
 
+    // ── Training days (server/plan-training-days.ts) ──────────────────────────
+    @PUT("/api/training-plans/{planId}/training-days")
+    suspend fun changeTrainingDays(@Path("planId") planId: String, @Body request: TrainingDaysRequest): TrainingDaysResponse
+
     // ── Pause / resume (server/plan-pause.ts) ─────────────────────────────────
     @POST("/api/training-plans/{planId}/pause")
     suspend fun pausePlan(@Path("planId") planId: String, @Body request: PausePlanRequest): Response<Unit>

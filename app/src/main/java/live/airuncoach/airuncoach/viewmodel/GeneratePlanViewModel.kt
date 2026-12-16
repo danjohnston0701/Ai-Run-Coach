@@ -121,6 +121,12 @@ class GeneratePlanViewModel @Inject constructor(
     private val _daysPerWeek = MutableStateFlow(4)
     val daysPerWeek: StateFlow<Int> = _daysPerWeek.asStateFlow()
 
+    // The runner's own days, Monday-first 1–7 (server/plan-training-days.ts); their count is daysPerWeek.
+    private val _trainingDays = MutableStateFlow(live.airuncoach.airuncoach.ui.components.defaultTrainingDays(4))
+    val trainingDays: StateFlow<Set<Int>> = _trainingDays.asStateFlow()
+    private val _longRunDay = MutableStateFlow<Int?>(7)
+    val longRunDay: StateFlow<Int?> = _longRunDay.asStateFlow()
+
     private val _durationWeeks = MutableStateFlow(10)
     val durationWeeks: StateFlow<Int> = _durationWeeks.asStateFlow()
 
@@ -341,7 +347,7 @@ class GeneratePlanViewModel @Inject constructor(
         if (wellbeingType != null) {
             _goalKind.value = goal.type.uppercase()
             _goalType.value = wellbeingType
-            goal.weeklyRunTarget?.takeIf { it in 1..7 }?.let { _daysPerWeek.value = it }
+            goal.weeklyRunTarget?.takeIf { it in 1..7 }?.let { setDaysPerWeek(it) }
         } else when (goal.distanceTarget) {
             "5K"           -> { _goalType.value = "5k";            _targetDistance.value = "5.0"  }
             "10K"          -> { _goalType.value = "10k";           _targetDistance.value = "10.0" }
@@ -405,7 +411,17 @@ class GeneratePlanViewModel @Inject constructor(
     fun setTargetMinutes(m: String) { _targetMinutes.value = m }
     fun setTargetSeconds(s: String) { _targetSeconds.value = s }
     fun setHasTimeGoal(has: Boolean) { _hasTimeGoal.value = has }
-    fun setDaysPerWeek(days: Int) { _daysPerWeek.value = days }
+    fun setDaysPerWeek(days: Int) {
+        _daysPerWeek.value = days
+        if (_trainingDays.value.size != days) setTrainingDays(live.airuncoach.airuncoach.ui.components.defaultTrainingDays(days))
+    }
+    fun setTrainingDays(days: Set<Int>) {
+        if (days.isEmpty()) return
+        _trainingDays.value = days
+        _daysPerWeek.value = days.size
+        if (_longRunDay.value !in days) _longRunDay.value = live.airuncoach.airuncoach.ui.components.defaultLongRunDay(days)
+    }
+    fun setLongRunDay(day: Int) { if (day in _trainingDays.value) _longRunDay.value = day }
     fun setDurationWeeks(weeks: Int) { _durationWeeks.value = weeks }
     fun setFirstSessionStart(value: String) {
         if (value == _firstSessionStart.value) return
@@ -601,7 +617,9 @@ class GeneratePlanViewModel @Inject constructor(
                     durationWeeks = _durationWeeks.value,
                     planGoal = if (creatingGoal()) buildPlanGoal() else null,
                     experienceLevel = _experienceLevel.value,
-                    daysPerWeek = _daysPerWeek.value,
+                    daysPerWeek = _trainingDays.value.size,
+                    trainingDays = _trainingDays.value.sorted(),
+                    longRunDay = _longRunDay.value,
                     goalId = _goalMatch.value?.goal?.id
                         ?: _linkedGoal.value?.id?.takeIf { prefilledGoalType == _goalType.value },
                     firstSessionStart = _firstSessionStart.value,

@@ -78,6 +78,8 @@ fun GeneratePlanScreen(
     val targetSeconds by viewModel.targetSeconds.collectAsState()
     val hasTimeGoal by viewModel.hasTimeGoal.collectAsState()
     val daysPerWeek by viewModel.daysPerWeek.collectAsState()
+    val trainingDays by viewModel.trainingDays.collectAsState()
+    val longRunDay by viewModel.longRunDay.collectAsState()
     val durationWeeks by viewModel.durationWeeks.collectAsState()
     val goalMatch by viewModel.goalMatch.collectAsState()
     val experienceLevel by viewModel.experienceLevel.collectAsState()
@@ -543,20 +545,16 @@ fun GeneratePlanScreen(
                     SectionHeader(title = "Training preferences", icon = R.drawable.icon_calendar_vector)
                     Spacer(modifier = Modifier.height(Spacing.md))
 
-                    // Days per week
-                    Text("Days per week: $daysPerWeek", style = AppTextStyles.body.copy(fontWeight = FontWeight.Medium), color = Colors.textPrimary)
-                    Slider(
-                        value = daysPerWeek.toFloat(),
-                        onValueChange = { viewModel.setDaysPerWeek(it.toInt()) },
-                        valueRange = 1f..7f,
-                        steps = 5,
-                        colors = SliderDefaults.colors(thumbColor = Colors.primary, activeTrackColor = Colors.primary),
-                        modifier = Modifier.fillMaxWidth()
+                    // Training days (server/plan-training-days.ts): the days picked are the days run.
+                    Text("Your training days", style = AppTextStyles.body.copy(fontWeight = FontWeight.Medium), color = Colors.textPrimary)
+                    Text("Tap the days you can run. Your plan uses exactly these days.", style = AppTextStyles.small, color = Colors.textSecondary)
+                    Spacer(modifier = Modifier.height(Spacing.sm))
+                    live.airuncoach.airuncoach.ui.components.TrainingDayPicker(
+                        days = trainingDays,
+                        longRunDay = longRunDay,
+                        onDaysChange = { viewModel.setTrainingDays(it) },
+                        onLongRunDayChange = { viewModel.setLongRunDay(it) },
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("1 day", style = AppTextStyles.small, color = Colors.textMuted)
-                        Text("7 days", style = AppTextStyles.small, color = Colors.textMuted)
-                    }
 
                     Spacer(modifier = Modifier.height(Spacing.lg))
 

@@ -115,6 +115,7 @@ const RULES: Rule[] = [
   { method: "PUT", path: "/api/training-plans/:planId/reschedule-sessions", action: "Rescheduled plan sessions" },
   { method: "POST", path: "/api/training-plans/:planId/pause", action: "Paused training plan" },
   { method: "POST", path: "/api/training-plans/:planId/resume", action: "Resumed training plan" },
+  { method: "PUT", path: "/api/training-plans/:planId/training-days", action: "Changed training days" },
   { method: "POST", path: "/api/training-plans/:planId/next-block", action: "Generated next AI plan block" },
   { method: "POST", path: "/api/training-plans/:planId/adapt", action: "Adapted AI plan" },
   { method: "POST", path: "/api/training-plans/:planId/reassess", action: "Reassessed AI plan" },

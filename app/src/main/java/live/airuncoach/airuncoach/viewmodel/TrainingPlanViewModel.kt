@@ -450,6 +450,24 @@ class TrainingPlanViewModel @Inject constructor(
         }
     }
 
+    /** New training days from next week on (server/plan-training-days.ts). */
+    fun changeTrainingDays(planId: String, days: List<Int>, longRunDay: Int?, onDone: () -> Unit) {
+        viewModelScope.launch {
+            _actionLoading.value = true
+            try {
+                val result = apiService.changeTrainingDays(planId, live.airuncoach.airuncoach.network.model.TrainingDaysRequest(days, longRunDay))
+                _infoMessage.value = result.message ?: "Your training days are updated."
+                loadPlanDetail(planId, silent = true)
+                onDone()
+            } catch (e: Exception) {
+                Log.e("TrainingPlanVM", "Failed to change training days: ${e.message}", e)
+                _actionError.value = "Couldn't change your training days. Please try again."
+            } finally {
+                _actionLoading.value = false
+            }
+        }
+    }
+
     fun deletePlan(planId: String) {
         viewModelScope.launch {
             _actionLoading.value = true

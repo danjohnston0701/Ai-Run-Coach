@@ -24,11 +24,12 @@ import { enrichWorkoutBlock, enrichmentSucceeded, getWorkoutIdsForPlanWeeks, mar
 import { jsonrepair } from "jsonrepair";
 import {
   levelBaseline, derivePaceAnchor, describeAnchor, anchorRunKm, anchorRunSecs, fmtDuration,
-  buildLoadRulesPrompt, findLoadViolations, repairPlanLoad, normaliseIntensity, recomputeWeekTotals,
+  buildLoadRulesPrompt, findLoadViolations, repairPlanLoad, isFixedSession, normaliseIntensity, recomputeWeekTotals,
   weekKm, continuousRunMin, longRunCeilingKm, explainLongerThanGoal, type LoadRuleOptions,
 } from "./plan-quality";
 import { planChat } from "./plan-ai";
 import { reviewPlanText } from "./plan-review";
+import { fitToTrainingDays, trainingDaysPrompt, parseTrainingDays, type TrainingDayPrefs } from "./plan-training-days";
 import { isWellbeingPlanType, buildWellbeingGoalContext, describeWellbeingGoal, type WellbeingPlanType } from "./plan-wellbeing";
 
 // ==================== TRAINING PLAN TEMPLATES ====================
@@ -141,7 +142,7 @@ function longestContinuousRunMin(wo: any, paceMinPerKm: number): number {
  */
 export function findProgressionViolations(
   weeks: any[],
-  opts: { startingLongestRunMin: number; daysPerWeek: number; paceMinPerKm: number },
+  opts: { startingLongestRunMin: number; daysPerWeek: number; paceMinPerKm: number; runnerChoseDays?: boolean },
 ): string[] {
   const violations: string[] = [];
   let longestSoFar = opts.startingLongestRunMin;
@@ -171,7 +172,8 @@ export function findProgressionViolations(
 
     longestSoFar = Math.max(longestSoFar, weekMax);
   }
-  return [...violations, ...noviceSpacingViolations(weeks, opts.daysPerWeek)];
+  // The runner's own days win over the rest-day spacing (plan-training-days.ts).
+  return opts.runnerChoseDays ? violations : [...violations, ...noviceSpacingViolations(weeks, opts.daysPerWeek)];
 }
 
 // ── Rest days for novice / return-to-run plans ──────────────────────────────
@@ -283,6 +285,7 @@ function buildProgressionSafetyRules(opts: {
   daysPerWeek: number;
   longestContinuousRunMin: number;
   targetDistance: number;
+  runnerChoseDays?: boolean;
 }): string {
   const who = opts.isNovice && opts.hasInjury
     ? "a newcomer to running who is also recovering from injury"
@@ -295,7 +298,7 @@ This athlete is ${who}. These rules OVERRIDE the plan-type guidance above. Plans
 2. The longest CONTINUOUS running stretch (a walk_run run interval, or a whole continuous run) may grow by at most 50% or 5 minutes (whichever is larger) per week, measured against the longest prescribed so far. The longest continuous run so far is ~${longest} min. Never jump from walk-run straight to a long continuous run.
 3. No intervals, tempo, hills, strides, fartlek, race-pace or time trials until the athlete has completed 30 minutes of continuous easy running.
 4. Total weekly running time grows by no more than ~20–25% week to week. A deload week reduces BOTH total time AND the longest continuous stretch — it must not contain the block's longest run.
-5. Keep every session (including walk breaks) to 45 minutes or less until the athlete can run 30 minutes continuously.${opts.daysPerWeek <= 4 ? `
+5. Keep every session (including walk breaks) to 45 minutes or less until the athlete can run 30 minutes continuously.${opts.daysPerWeek <= 4 && !opts.runnerChoseDays ? `
 6. ${opts.daysPerWeek <= 3 ? "Never schedule sessions on consecutive days — always leave a rest day between sessions" : "At most ONE pair of back-to-back days per week (e.g. Sat + Sun) and never three days in a row; every other session has a rest day either side"} (Sunday → Monday across weeks counts).` : ""}${opts.isNovice && opts.targetDistance > 0 && opts.targetDistance <= 10 ? `
 7. No session may be longer than the goal distance (${opts.targetDistance}km) — running ${opts.targetDistance}km comfortably IS the goal; it comes at the end of the plan, not in the opening weeks.` : ""}
 - Coach effort by feel (talk test / RPE), not heart-rate caps: deconditioned runners' heart rates run high even at a slow jog.`;
@@ -548,7 +551,8 @@ export async function generateTrainingPlan(
   overrideHeight: number | null = null,  // cm
   overrideWeight: number | null = null,  // kg
   isPreEventPlan: boolean = false,  // true = experienced runner doing a pre-race sharpening block
-  trialSessionCap: number | null = null  // free trial: only this many sessions unlocked, no later blocks (plan-trial-cap.ts)
+  trialSessionCap: number | null = null,  // free trial: only this many sessions unlocked, no later blocks (plan-trial-cap.ts)
+  trainingDayPrefs: TrainingDayPrefs | null = null  // the runner's own days (plan-training-days.ts)
 ): Promise<string> {
   try {
     // Get user profile
@@ -957,6 +961,7 @@ export async function generateTrainingPlan(
       fixedSessions: regularSessions
         .filter(r => r.countsTowardWeeklyTotal && r.name)
         .map(r => ({ name: r.name, dayOfWeek: r.dayOfWeek === 0 ? 7 : r.dayOfWeek })),
+      runnerChoseDays: !!trainingDayPrefs,
     };
 
     const walkRunOrientationRule = `🔑 ORIENTATION SESSION RULE (new users only):
@@ -1262,7 +1267,7 @@ ${targetDate ? `- ${wellbeingPlan ? "Target date" : "Race date"}: ${targetDate.t
 
 ━━━ SCHEDULE & LIFESTYLE ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Training sessions per week: ${daysPerWeek}
+Training sessions per week: ${daysPerWeek}${trainingDayPrefs ? trainingDaysPrompt(trainingDayPrefs) : ""}
 Today: ${fmtDay(userToday)} ${userToday.getFullYear()}
 First session: ${firstSessionRule}
 ${regularSessions.length > 0 ? `
@@ -1407,7 +1412,7 @@ Your coaching expertise should determine:
 ⚠️ MANDATORY JSON OUTPUT: Include a "safetyDisclaimer" object (see output spec). The disclaimer text must explicitly state this plan is AI-generated training guidance, not medical advice.`;
 })() : `No current injuries or health limitations reported.`}
 
-${needsProgressionGuard ? buildProgressionSafetyRules({ isNovice, hasInjury: hasActiveInjuries, daysPerWeek, longestContinuousRunMin: startingLongestRunMin, targetDistance }) : buildLoadRulesPrompt(loadRuleOpts, paceAnchor, baselineSource)}
+${needsProgressionGuard ? buildProgressionSafetyRules({ isNovice, hasInjury: hasActiveInjuries, daysPerWeek, longestContinuousRunMin: startingLongestRunMin, targetDistance, runnerChoseDays: !!trainingDayPrefs }) : buildLoadRulesPrompt(loadRuleOpts, paceAnchor, baselineSource)}
 
 ━━━ WHAT TO DELIVER ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -1635,7 +1640,7 @@ App capabilities available in every session: real-time GPS pace/distance, live a
     // Deterministic check; a violating plan goes back to the model once with the
     // violations listed. We keep whichever version has fewer violations.
     if (needsProgressionGuard) {
-      const guardOpts = { startingLongestRunMin, daysPerWeek, paceMinPerKm: guardPaceMinPerKm };
+      const guardOpts = { startingLongestRunMin, daysPerWeek, paceMinPerKm: guardPaceMinPerKm, runnerChoseDays: !!trainingDayPrefs };
       let violations = findProgressionViolations(planData.weeks, guardOpts);
       if (violations.length > 0) {
         console.warn(`[Training Plan] Progression guard: ${violations.length} violation(s) — requesting correction:\n  ${violations.join('\n  ')}`);
@@ -1652,7 +1657,7 @@ App capabilities available in every session: real-time GPS pace/distance, live a
         } catch (correctionErr) {
           console.error(`[Training Plan] Progression correction failed — keeping original plan:`, correctionErr);
         }
-        if (violations.length > 0) {
+        if (violations.length > 0 && !trainingDayPrefs) {
           const moved = repairNoviceSpacing(planData.weeks, daysPerWeek);
           if (moved.length) console.warn(`[Training Plan] Progression guard: moved for rest days:\n  ${moved.join('\n  ')}`);
           violations = findProgressionViolations(planData.weeks, guardOpts);
@@ -1671,6 +1676,13 @@ App capabilities available in every session: real-time GPS pace/distance, live a
       planData = await enforceLoadRules(planData, rawContent, loadRuleOpts, systemPromptContent, prompt, weeksToGenerate, 'Training Plan');
     } else {
       recomputeWeekTotals(planData.weeks, guardPaceMinPerKm * 60);
+    }
+    // The runner's own days (plan-training-days.ts): sessions on exactly those days, long run on
+    // its day, no two hard days back to back. Last, so no earlier repair moves them off.
+    if (trainingDayPrefs) {
+      const fitted = fitToTrainingDays(planData.weeks, trainingDayPrefs, wo => isFixedSession(wo, loadRuleOpts));
+      if (fitted.length) console.log(`[Training Plan] Training days ${trainingDayPrefs.days.join(",")}:\n  ${fitted.join("\n  ")}`);
+      recomputeWeekTotals(planData.weeks, needsProgressionGuard ? guardPaceMinPerKm * 60 : easyPaceSecs);
     }
     await reviewPlanText(planData.weeks, {
       goal: wellbeingPlan
@@ -1749,6 +1761,8 @@ App capabilities available in every session: real-time GPS pace/distance, live a
         experienceLevel,
         weeklyMileageBase: safeWeeklyMileage,
         daysPerWeek: safeDaysPerWeek,
+        trainingDays: trainingDayPrefs?.days ?? null,
+        longRunDay: trainingDayPrefs?.longRunDay ?? null,
         includeSpeedWork: true,
         includeHillWork: true,
         includeLongRuns: true,
@@ -2165,6 +2179,8 @@ async function generateNextBlockInner(planId: string, userId: string): Promise<v
     try { return plan.safetyDisclaimer ? (JSON.parse(plan.safetyDisclaimer).progressionGates ?? []) : []; } catch { return []; }
   })();
   const needsProgressionGuard = isNovice || hasActiveInjuries;
+  // The runner's own days, stored on the plan (plan-training-days.ts).
+  const blockDayPrefs: TrainingDayPrefs | null = parseTrainingDays({ trainingDays: (plan as any).trainingDays, longRunDay: (plan as any).longRunDay });
   // Easy pace from the athlete's best recent effort (plan-quality.ts), else their level.
   const blockLevel = levelBaseline(plan.experienceLevel || blockUser?.fitnessLevel);
   const blockRecentRuns = await db.select({
@@ -2198,6 +2214,7 @@ async function generateNextBlockInner(planId: string, userId: string): Promise<v
     sparseHistory: false,
     priorWeeklyKms,
     longRunCeilingKm: longRunCeilingKm(plan.targetDistance, plan.experienceLevel || blockUser?.fitnessLevel),
+    runnerChoseDays: !!blockDayPrefs,
   };
 
   // ── 4. Build the next-block prompt ────────────────────────────────────────
@@ -2234,7 +2251,7 @@ ${plan.targetDate ? `Target date: ${new Date(plan.targetDate).toDateString()}` :
 ${wellbeingContext}`
   : `Full plan: ${plan.goalType.toUpperCase()} — ${plan.targetDistance}km over ${totalWeeks} weeks
 ${plan.targetDate ? `Race date: ${new Date(plan.targetDate).toDateString()}` : ''}`}
-Sessions per week: ${daysPerWeek}
+Sessions per week: ${daysPerWeek}${blockDayPrefs ? trainingDaysPrompt(blockDayPrefs) : ""}
 This is Block ${blockNumber} of ${totalBlocks} — covering weeks ${nextBlockStart} to ${nextBlockEnd}.
 ${isLastBlock
   ? (wellbeingPlan ? `⚡ FINAL BLOCK: no taper. The last week reaches the plan's milestone; end with a session that celebrates it.` : `⚡ FINAL BLOCK: Include a taper in the last 1-2 weeks — reduce volume and intensity to arrive at the event fresh and race-ready.`)
@@ -2248,7 +2265,7 @@ All the same rules apply as block 1:
 - Session types, paces, and intensity must evolve across these weeks
 - Name each week's training phase explicitly in weekDescription
 
-${needsProgressionGuard ? buildProgressionSafetyRules({ isNovice, hasInjury: hasActiveInjuries, daysPerWeek, longestContinuousRunMin: startingLongestRunMin, targetDistance: plan.targetDistance ?? 0 }) : buildLoadRulesPrompt(blockLoadOpts, blockAnchor, `weeks 1–${generatedThrough} of this plan as prescribed`)}
+${needsProgressionGuard ? buildProgressionSafetyRules({ isNovice, hasInjury: hasActiveInjuries, daysPerWeek, longestContinuousRunMin: startingLongestRunMin, targetDistance: plan.targetDistance ?? 0, runnerChoseDays: !!blockDayPrefs }) : buildLoadRulesPrompt(blockLoadOpts, blockAnchor, `weeks 1–${generatedThrough} of this plan as prescribed`)}
 
 ━━━ WHAT TO DELIVER ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -2325,7 +2342,7 @@ STRUCTURAL CONSTRAINTS:
 
   // Same novice / return-to-run progression guard as block 1
   if (needsProgressionGuard) {
-    const guardOpts = { startingLongestRunMin, daysPerWeek, paceMinPerKm: guardPaceMinPerKm };
+    const guardOpts = { startingLongestRunMin, daysPerWeek, paceMinPerKm: guardPaceMinPerKm, runnerChoseDays: !!blockDayPrefs };
     let violations = findProgressionViolations(blockData.weeks, guardOpts);
     if (violations.length > 0) {
       console.warn(`[NextBlock] Progression guard: ${violations.length} violation(s) — requesting correction:\n  ${violations.join('\n  ')}`);
@@ -2342,7 +2359,7 @@ STRUCTURAL CONSTRAINTS:
       } catch (correctionErr) {
         console.error(`[NextBlock] Progression correction failed — keeping original block:`, correctionErr);
       }
-      if (violations.length > 0) {
+      if (violations.length > 0 && !blockDayPrefs) {
         const moved = repairNoviceSpacing(blockData.weeks, daysPerWeek);
         if (moved.length) console.warn(`[NextBlock] Progression guard: moved for rest days:\n  ${moved.join('\n  ')}`);
         violations = findProgressionViolations(blockData.weeks, guardOpts);
@@ -2358,6 +2375,11 @@ STRUCTURAL CONSTRAINTS:
     blockData = await enforceLoadRules(blockData, rawContent, blockLoadOpts, systemPrompt, prompt, weeksToGenerate, 'NextBlock');
   } else {
     recomputeWeekTotals(blockData.weeks, guardPaceMinPerKm * 60);
+  }
+  if (blockDayPrefs) {
+    const fitted = fitToTrainingDays(blockData.weeks, blockDayPrefs);
+    if (fitted.length) console.log(`[NextBlock] Training days ${blockDayPrefs.days.join(",")}:\n  ${fitted.join("\n  ")}`);
+    recomputeWeekTotals(blockData.weeks, needsProgressionGuard ? guardPaceMinPerKm * 60 : blockEasyPaceSecs);
   }
   await reviewPlanText(blockData.weeks, {
     goal: wellbeingPlan ? describeWellbeingGoal(plan.goalType as WellbeingPlanType, blockGoal ?? null) + `, weeks ${nextBlockStart}–${nextBlockEnd} of ${totalWeeks}` : `${plan.goalType} (${plan.targetDistance} km)${plan.targetTime ? `, target ${fmtDuration(plan.targetTime)}` : ", no target time"}${plan.targetDate ? ` on ${new Date(plan.targetDate).toDateString()}` : ""}, weeks ${nextBlockStart}–${nextBlockEnd} of ${totalWeeks}`,
