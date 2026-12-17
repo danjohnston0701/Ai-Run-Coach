@@ -90,6 +90,7 @@ private fun formatDateToDDMMYYYY(isoDate: String): String {
 @Composable
 fun MyDataScreen(
     onNavigateBack: () -> Unit = {},
+    onOpenYearInReview: () -> Unit = {},
     viewModel: MyDataViewModel = hiltViewModel()
 ) {
     val selectedPeriod by viewModel.selectedTimePeriod.collectAsState()
@@ -178,6 +179,11 @@ fun MyDataScreen(
                                 )
                                 Spacer(modifier = Modifier.height(Spacing.lg))
                             }
+                        }
+
+                        // Your year: headline numbers, opens Year in Review (hidden with no activity this year)
+                        item {
+                            YearInReviewCard(onOpen = onOpenYearInReview, bottomSpacing = Spacing.lg)
                         }
 
                         // Section 1: Personal Records (All-Time)

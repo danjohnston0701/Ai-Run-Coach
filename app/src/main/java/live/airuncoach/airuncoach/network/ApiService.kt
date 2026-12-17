@@ -742,7 +742,14 @@ interface ApiService {
 
     // ========== SHARE IMAGE CREATOR ==========
     @GET("/api/share/templates")
-    suspend fun getShareTemplates(): ShareTemplatesResponse
+    suspend fun getShareTemplates(
+        /** Set from My Data → Your year: only the year cards, no run stickers. */
+        @Query("year") year: Int? = null
+    ): ShareTemplatesResponse
+
+    /** My Data → Your year (server/routes-year-in-review.ts). No year = the server's pick. */
+    @GET("/api/year-in-review")
+    suspend fun getYearInReview(@Query("year") year: Int? = null): YearInReviewResponse
 
     @POST("/api/share/preview")
     suspend fun getSharePreview(@Body request: ShareImageRequest): SharePreviewResponse

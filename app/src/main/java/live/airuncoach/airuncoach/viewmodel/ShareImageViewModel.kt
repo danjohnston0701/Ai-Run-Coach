@@ -59,6 +59,8 @@ data class ShareEditorState(
     val error: String? = null,
     val successMessage: String? = null,
     val runId: String = "",
+    /** Set when the editor was opened from My Data → Your year: year cards only, no run. */
+    val year: Int? = null,
     // Custom background
     val customBackgroundBase64: String? = null,
     val backgroundColor: String? = null,
@@ -89,16 +91,25 @@ class ShareImageViewModel @Inject constructor(
     private var previewJob: Job? = null
 
     fun initialize(runId: String) {
-        _state.update { it.copy(runId = runId) }
+        if (_state.value.runId == runId && _state.value.templates.isNotEmpty()) return
+        _state.update { it.copy(runId = runId, year = null) }
         loadTemplates()
     }
 
-    private fun loadTemplates() {
+    /** My Data → Your year: the year share cards, with no run behind them. */
+    fun initializeYear(year: Int, templateId: String? = null) {
+        if (_state.value.year == year && _state.value.templates.isNotEmpty()) return
+        _state.update { it.copy(runId = "", year = year) }
+        loadTemplates(templateId)
+    }
+
+    private fun loadTemplates(preferredTemplateId: String? = null) {
         viewModelScope.launch {
             _state.update { it.copy(isLoadingTemplates = true, error = null) }
             try {
-                val response = apiService.getShareTemplates()
-                val defaultTemplate = response.templates.firstOrNull()
+                val response = apiService.getShareTemplates(_state.value.year)
+                val defaultTemplate = response.templates.firstOrNull { it.id == preferredTemplateId }
+                    ?: response.templates.firstOrNull()
                 val defaultRatio = if (defaultTemplate?.aspectRatios?.contains("9:16") == true) "9:16"
                                    else defaultTemplate?.aspectRatios?.firstOrNull() ?: "9:16"
                 _state.update {
@@ -465,7 +476,8 @@ class ShareImageViewModel @Inject constructor(
         val s = _state.value
         val template = s.selectedTemplate ?: return null
         return ShareImageRequest(
-            runId = s.runId,
+            runId = s.runId.ifBlank { null },
+            year = s.year,
             templateId = template.id,
             aspectRatio = s.selectedAspectRatio,
             stickers = s.placedStickers,
@@ -585,11 +597,13 @@ class ShareImageViewModel @Inject constructor(
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, "Check out my run stats! #AIRunCoach")
+            val year = _state.value.year
+            putExtra(Intent.EXTRA_TEXT, if (year != null) "My $year in running #AIRunCoach" else "Check out my run stats! #AIRunCoach")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Share your run").apply {
+        val title = if (_state.value.year != null) "Share your year" else "Share your run"
+        context.startActivity(Intent.createChooser(shareIntent, title).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
     }

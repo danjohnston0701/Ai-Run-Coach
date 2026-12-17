@@ -121,6 +121,7 @@ import { registerPlanPauseRoutes } from "./routes-plan-pause";
 import { parseTrainingDays, changeTrainingDays, TrainingDaysError } from "./plan-training-days";
 import { pausePlan, resumePlan, PlanPauseError } from "./plan-pause";
 import { registerBadgeRoutes } from "./routes-badges";
+import { registerYearInReviewRoutes } from "./routes-year-in-review";
 import { registerLifecycleEmailRoutes } from "./routes-lifecycle-emails";
 import { registerHowToVideoRoutes } from "./routes-how-to-videos";
 import { registerUserActivityRoutes, logUserActivity, clientPlatform } from "./user-activity";
@@ -223,6 +224,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
   registerBadgeRoutes(app); // badges: trophy cabinet + per-run badges (server/badges.ts)
+  registerYearInReviewRoutes(app); // My Data → Your year (server/year-in-review.ts)
   registerLifecycleEmailRoutes(app); // welcome / trial reminder emails: unsubscribe + admin preview
   registerHowToVideoRoutes(app); // Connected Devices "watch the demo" videos
   registerUserActivityRoutes(app); // POST /api/user-activity — app-side actions for the user_activity log
@@ -19276,10 +19278,56 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
     return loadShareBadges(userId, runId);
   }
 
+  /** Year in Review templates need the runner's year (server/year-in-review.ts); nothing else does. */
+  async function shareYearIfUsed(userId: string, templateId: string, run: any, timezone: string): Promise<any> {
+    const { isYearTemplate } = await import("./share-image-service");
+    if (!isYearTemplate(templateId)) return undefined;
+    const { loadYearInReview, yearInReviewYear } = await import("./year-in-review");
+    // The year of the cards, else the year of the run being shared.
+    const year = yearInReviewYear(new Date(), timezone)
+      ?? Number(String(run?.runDate ?? run?.run_date ?? run?.completedAt ?? new Date().toISOString()).slice(0, 4));
+    return loadYearInReview(userId, year, timezone);
+  }
+
+  /**
+   * A year card with no run (My Data → Your year): { templateId: year template, year, no runId }.
+   * Returns the rendered image, or null when this isn't a year-only request.
+   */
+  async function yearOnlyShareRequest(req: AuthenticatedRequest, opts: { preview: boolean }): Promise<Buffer | null | "bad-year"> {
+    const { templateId, runId, year: rawYear, aspectRatio, customBackground, backgroundColor, backgroundOpacity, backgroundBlur, customStickers } = req.body ?? {};
+    if (runId || rawYear == null) return null;
+    const { isYearTemplate, generateShareImage } = await import("./share-image-service");
+    if (!templateId || !isYearTemplate(templateId)) return null;
+    const { yearReviewTimezone, parseReviewYear } = await import("./routes-year-in-review");
+    const userId = req.user!.userId;
+    const timezone = await yearReviewTimezone(userId);
+    const year = parseReviewYear(rawYear, timezone);
+    if (year == null) return "bad-year";
+    const { loadYearInReview } = await import("./year-in-review");
+    const user = await storage.getUser(userId);
+    return generateShareImage({
+      templateId,
+      aspectRatio: aspectRatio || "9:16",
+      stickers: [],
+      runData: { distance: 0, duration: 0, timezone, year: await loadYearInReview(userId, year, timezone) } as any,
+      userName: user?.name || undefined,
+      customBackground: customBackground || undefined,
+      backgroundColor: backgroundColor || undefined,
+      backgroundOpacity: backgroundOpacity ?? undefined,
+      backgroundBlur: backgroundBlur ?? undefined,
+      customStickers: customStickers || undefined,
+    }, { preview: opts.preview });
+  }
+
   app.get("/api/share/templates", async (req: Request, res: Response) => {
     try {
-      const { TEMPLATES, STICKER_WIDGETS } = await import("./share-image-service");
-      res.json({ templates: TEMPLATES, stickers: STICKER_WIDGETS });
+      const { listShareTemplates, yearTemplates, STICKER_WIDGETS } = await import("./share-image-service");
+      // ?year= : the share editor opened from My Data → Your year, with no run (routes-year-in-review.ts).
+      const year = Number(req.query.year);
+      if (Number.isInteger(year) && year >= 2005 && year <= new Date().getUTCFullYear() + 1) {
+        return res.json({ templates: yearTemplates(year), stickers: [] });
+      }
+      res.json({ templates: listShareTemplates(), stickers: STICKER_WIDGETS });
     } catch (error: any) {
       console.error("Get templates error:", error);
       res.status(500).json({ error: "Failed to get templates" });
@@ -19288,6 +19336,17 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
 
   app.post("/api/share/generate", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      const yearImage = await yearOnlyShareRequest(req, { preview: false });
+      if (yearImage === "bad-year") return res.status(400).json({ error: "Invalid year" });
+      if (yearImage) {
+        res.set({
+          "Content-Type": "image/png",
+          "Content-Length": yearImage.length.toString(),
+          "Content-Disposition": `inline; filename="ai-run-coach-year-${req.body.year}.png"`,
+          "Cache-Control": "private, max-age=600",
+        });
+        return res.send(yearImage);
+      }
       const { templateId, aspectRatio, stickers, runId, customBackground, backgroundColor, backgroundOpacity, backgroundBlur, customStickers, ringLayout, customCaption } = req.body;
       if (!templateId || !runId) {
         return res.status(400).json({ error: "templateId and runId are required" });
@@ -19314,7 +19373,7 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         templateId,
         aspectRatio: aspectRatio || "9:16",
         stickers: stickers || [],
-        runData: { ...buildShareRunData(run, userTimezone), badges: await shareBadgesIfUsed(req.user!.userId, runId, templateId, stickers) },
+        runData: { ...buildShareRunData(run, userTimezone), badges: await shareBadgesIfUsed(req.user!.userId, runId, templateId, stickers), year: await shareYearIfUsed(req.user!.userId, templateId, run, user?.timezone || userTimezone) },
         userName: user?.name || undefined,
         customBackground: customBackground || undefined,
         backgroundColor: backgroundColor || undefined,
@@ -19340,6 +19399,9 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
 
   app.post("/api/share/preview", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      const yearImage = await yearOnlyShareRequest(req, { preview: true });
+      if (yearImage === "bad-year") return res.status(400).json({ error: "Invalid year" });
+      if (yearImage) return res.json({ image: `data:image/jpeg;base64,${yearImage.toString("base64")}` });
       const { templateId, aspectRatio, stickers, runId, customBackground, backgroundColor, backgroundOpacity, backgroundBlur, customStickers, ringLayout, customCaption } = req.body;
       if (!templateId || !runId) {
         return res.status(400).json({ error: "templateId and runId are required" });
@@ -19366,7 +19428,7 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         templateId,
         aspectRatio: aspectRatio || "9:16",
         stickers: stickers || [],
-        runData: { ...buildShareRunData(run, userTimezone), badges: await shareBadgesIfUsed(req.user!.userId, runId, templateId, stickers) },
+        runData: { ...buildShareRunData(run, userTimezone), badges: await shareBadgesIfUsed(req.user!.userId, runId, templateId, stickers), year: await shareYearIfUsed(req.user!.userId, templateId, run, user?.timezone || userTimezone) },
         userName: user?.name || undefined,
         customBackground: customBackground || undefined,
         backgroundColor: backgroundColor || undefined,

@@ -4,12 +4,14 @@ import { fileURLToPath } from "url";
 import { DateTime } from "luxon";
 import { BADGE_ICON_SVG } from "./badge-icons";
 import type { ShareBadge, ShareBadgesData } from "./routes-badges";
+import type { YearInReview } from "./year-in-review";
+import { buildYearReviewSvg, buildYearHighlightsSvg, buildYearBadgesSvg, buildYearHabitsSvg } from "./year-in-review-cards";
 
 export interface ShareTemplate {
   id: string;
   name: string;
   description: string;
-  category: "stats" | "map" | "splits" | "achievement" | "minimal" | "elevation";
+  category: "stats" | "map" | "splits" | "achievement" | "minimal" | "elevation" | "year";
   preview: string;
   aspectRatios: AspectRatio[];
 }
@@ -103,6 +105,8 @@ export interface RunDataForImage {
   workoutType?: string;
   /** Badges and PBs for the Badges & Awards template and Badges sticker (loaded only when used). */
   badges?: ShareBadgesData | null;
+  /** The runner's year, for the Year in Review templates (loaded only when used). */
+  year?: YearInReview | null;
 }
 
 export interface SessionPhase {
@@ -260,8 +264,9 @@ const C = {
 };
 
 const FONT = `'SF Pro Display', 'Inter', 'Helvetica Neue', Arial, sans-serif`;
+export const shareFont = FONT;
 
-const LOGO_ZONE_H = 185;
+export const LOGO_ZONE_H = 185;
 /** Chart stickers' size on the canvas at scale 1. */
 const CHART_W = 340;
 const CHART_H = 190;
@@ -326,6 +331,33 @@ export const TEMPLATES: ShareTemplate[] = [
   },
 ];
 
+/**
+ * Year in Review cards (year-in-review.ts / year-in-review-cards.ts). Listed only in December and
+ * January (`listShareTemplates`), after Run Rings, named for the year they cover.
+ */
+const YEAR_TEMPLATE_IDS = ["year-review", "year-highlights", "year-badges", "year-habits"] as const;
+export const isYearTemplate = (id: string) => (YEAR_TEMPLATE_IDS as readonly string[]).includes(id);
+export function yearTemplates(year: number): ShareTemplate[] {
+  const t = (id: string, name: string, description: string): ShareTemplate =>
+    ({ id, name, description, category: "year", preview: id, aspectRatios: ["9:16", "4:5", "1:1"] });
+  return [
+    t("year-review", `Your ${year}`, `Your ${year} in running: kilometres, hours, climbing and every month`),
+    t("year-highlights", `${year} Highlights`, `Your longest run, fastest times and biggest week of ${year}`),
+    t("year-badges", `${year} Badges`, `Every badge you earned in ${year}`),
+    t("year-habits", `${year} Habits`, `Your active weeks, favourite day and go-to route`),
+  ];
+}
+
+/**
+ * The templates to offer now: in Dec/Jan (UTC; a day either side is fine) the year cards go
+ * straight after Run Rings. Not first: both apps open the editor on the first template.
+ */
+export function listShareTemplates(now = new Date()): ShareTemplate[] {
+  const m = now.getUTCMonth() + 1;
+  const year = m === 12 ? now.getUTCFullYear() : m === 1 ? now.getUTCFullYear() - 1 : null;
+  return year ? [TEMPLATES[0], ...yearTemplates(year), ...TEMPLATES.slice(1)] : TEMPLATES;
+}
+
 export const STICKER_WIDGETS: StickerWidget[] = [
   { id: "stat-distance", type: "stat", category: "metrics", label: "Distance", icon: "map-pin", width: 200, height: 100 },
   { id: "stat-duration", type: "stat", category: "metrics", label: "Duration", icon: "clock", width: 200, height: 100 },
@@ -368,6 +400,8 @@ function formatTime(dateStr?: string, timezone?: string): string {
   const dt = DateTime.fromISO(dateStr, { zone: "utc" }).setZone(tz);
   return dt.isValid ? dt.toFormat("h:mm a") : "";
 }
+
+export function escSvg(str: string): string { return esc(str); }
 
 function esc(str: string): string {
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
@@ -1799,7 +1833,7 @@ function rosettePathD(cx: number, cy: number, outer: number, inner: number, bump
 
 let medalSeq = 0;
 /** The badge medal at (cx, cy), radius r: glow, metal rosette, dark face, accent ring, sheen, icon. */
-function buildMedalSvg(cx: number, cy: number, r: number, tier: string, icon: string): string {
+export function buildMedalSvg(cx: number, cy: number, r: number, tier: string, icon: string): string {
   const st = tierOf(tier);
   const id = `md${medalSeq++}`;
   const outer = r * 0.92, face = outer * 0.76;
@@ -2144,7 +2178,8 @@ async function loadLogoBuffer(): Promise<Buffer | null> {
  * Share get the full-size PNG.
  */
 export async function generateShareImage(req: GenerateImageRequest, opts: { preview?: boolean } = {}): Promise<Buffer> {
-  const template = TEMPLATES.find((t) => t.id === req.templateId);
+  const template = TEMPLATES.find((t) => t.id === req.templateId)
+    ?? (isYearTemplate(req.templateId) ? { id: req.templateId } as ShareTemplate : undefined);
   if (!template) throw new Error(`Template not found: ${req.templateId}`);
 
   console.log(`Share image: template=${req.templateId}, gpsTrack=${req.runData.gpsTrack?.length || 0} points, paceData=${req.runData.paceData?.length || 0} splits`);
@@ -2179,6 +2214,16 @@ export async function generateShareImage(req: GenerateImageRequest, opts: { prev
     case "elevation-profile":
       svgContent = buildElevationProfileSvg(w, h, req.runData, req.userName);
       break;
+    case "year-review":
+    case "year-highlights":
+    case "year-badges":
+    case "year-habits": {
+      const y = req.runData.year;
+      if (!y) throw new Error("Year in Review data missing");
+      const build = { "year-review": buildYearReviewSvg, "year-highlights": buildYearHighlightsSvg, "year-badges": buildYearBadgesSvg, "year-habits": buildYearHabitsSvg }[template.id as typeof YEAR_TEMPLATE_IDS[number]];
+      svgContent = build(w, h, y, req.userName);
+      break;
+    }
     default:
       svgContent = buildStatsGridSvg(w, h, req.runData, req.userName, req.ringLayout);
   }

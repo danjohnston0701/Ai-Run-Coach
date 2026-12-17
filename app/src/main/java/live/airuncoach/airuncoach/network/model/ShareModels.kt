@@ -25,7 +25,8 @@ data class StickerWidget(
 )
 
 data class ShareImageRequest(
-    val runId: String,
+    /** Null for a year card made from My Data → Your year (then [year] is set). */
+    val runId: String?,
     val templateId: String,
     val aspectRatio: String = "9:16",
     val stickers: List<PlacedSticker> = emptyList(),
@@ -35,7 +36,8 @@ data class ShareImageRequest(
     val backgroundBlur: Int? = null,
     val customStickers: List<CustomSticker>? = null,
     val ringLayout: Map<String, String>? = null,
-    val customCaption: String? = null
+    val customCaption: String? = null,
+    val year: Int? = null
 )
 
 data class PlacedSticker(

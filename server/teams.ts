@@ -1,5 +1,5 @@
 // Teams: a coach sees the runs of players who joined their team and agreed to share
-// (first team: Otago University U21s rugby, sponsored by Ai Run Coach, 2026-11-29).
+// (first team: Otago University Blues Under 20s rugby, sponsored by Ai Run Coach, 2026-11-29).
 //
 // - A team has two invite codes: players join with `invite_code` (consent screen, and the team's
 //   sponsored subscription), coaches with `coach_invite_code` (no data shared, no subscription).

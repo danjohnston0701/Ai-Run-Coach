@@ -504,6 +504,30 @@ fun MainScreen(
             }
             composable("my_data") {
                 MyDataScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenYearInReview = { navController.navigate("year_in_review") }
+                )
+            }
+            composable("year_in_review") {
+                YearInReviewScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onShare = { year, templateId ->
+                        navController.navigate("share_year/$year?template=${templateId ?: ""}")
+                    }
+                )
+            }
+            // Year share cards with no run (My Data → Your year)
+            composable(
+                route = "share_year/{year}?template={template}",
+                arguments = listOf(
+                    androidx.navigation.navArgument("year") { type = androidx.navigation.NavType.IntType },
+                    androidx.navigation.navArgument("template") { type = androidx.navigation.NavType.StringType; defaultValue = "" }
+                )
+            ) { backStackEntry ->
+                ShareImageEditorScreen(
+                    runId = "",
+                    year = backStackEntry.arguments?.getInt("year"),
+                    initialTemplateId = backStackEntry.arguments?.getString("template")?.ifBlank { null },
                     onNavigateBack = { navController.popBackStack() }
                 )
             }

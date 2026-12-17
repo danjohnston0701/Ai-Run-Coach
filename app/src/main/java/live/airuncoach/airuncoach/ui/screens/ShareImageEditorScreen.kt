@@ -59,12 +59,15 @@ import live.airuncoach.airuncoach.viewmodel.ShareImageViewModel
 fun ShareImageEditorScreen(
     runId: String,
     onNavigateBack: () -> Unit,
+    /** From My Data → Your year: the year cards for this year, with no run (runId is then ""). */
+    year: Int? = null,
+    initialTemplateId: String? = null,
     viewModel: ShareImageViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
 
-    LaunchedEffect(runId) {
-        viewModel.initialize(runId)
+    LaunchedEffect(runId, year) {
+        if (year != null) viewModel.initializeYear(year, initialTemplateId) else viewModel.initialize(runId)
     }
 
     val context = LocalContext.current
@@ -641,8 +644,8 @@ private fun ControlStrip(
                 }
             }
 
-            // Sticker toggle row
-            Surface(
+            // Sticker toggle row (none for year cards: run stickers have nothing to show there)
+            if (stickers.isNotEmpty()) Surface(
                 onClick = onToggleStickers,
                 color = Color.Transparent
             ) {
@@ -695,7 +698,7 @@ private fun ControlStrip(
 
             // Expandable sticker panel
             AnimatedVisibility(
-                visible = isStickerPanelExpanded,
+                visible = isStickerPanelExpanded && stickers.isNotEmpty(),
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -902,6 +905,7 @@ private fun TemplateChip(
         "achievement" -> Icons.Default.EmojiEvents
         "minimal" -> Icons.Default.Contrast
         "elevation" -> Icons.Default.Terrain
+        "year" -> Icons.Default.CalendarMonth
         else -> Icons.Default.Image
     }
 
