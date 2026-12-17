@@ -29,7 +29,7 @@ import {
 } from "./plan-quality";
 import { planChat } from "./plan-ai";
 import { reviewPlanText } from "./plan-review";
-import { fitToTrainingDays, trainingDaysPrompt, parseTrainingDays, type TrainingDayPrefs } from "./plan-training-days";
+import { fitToTrainingDays, trainingDaysPrompt, parseTrainingDays, weekOneTrainingDays, type TrainingDayPrefs } from "./plan-training-days";
 import { isWellbeingPlanType, buildWellbeingGoalContext, describeWellbeingGoal, type WellbeingPlanType } from "./plan-wellbeing";
 
 // ==================== TRAINING PLAN TEMPLATES ====================
@@ -1181,6 +1181,10 @@ Apply your coaching expertise to design the best plan for this athlete's stated 
     // plan's start (routes.ts planWeekOneAnchor) so the apps count weeks from it too.
     const weekShiftDays = todayDayIdx + (startsToday ? 0 : 1) >= 7 ? 7 : 0;
     const firstAllowedDayIdx = weekShiftDays ? 0 : todayDayIdx + (startsToday ? 0 : 1);
+    // Week 1 on the runner's days still ahead, plus the start day they picked (plan-training-days.ts).
+    const weekOneDayPrefs = trainingDayPrefs
+      ? weekOneTrainingDays(trainingDayPrefs, firstAllowedDayIdx + 1, ["today", "tomorrow"].includes(String(firstSessionStart).toLowerCase()))
+      : undefined;
     const firstSessionDate = new Date(userToday);
     firstSessionDate.setDate(userToday.getDate() + (startsToday ? 0 : 1));
     const fmtDay = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
@@ -1267,7 +1271,7 @@ ${targetDate ? `- ${wellbeingPlan ? "Target date" : "Race date"}: ${targetDate.t
 
 ━━━ SCHEDULE & LIFESTYLE ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Training sessions per week: ${daysPerWeek}${trainingDayPrefs ? trainingDaysPrompt(trainingDayPrefs) : ""}
+Training sessions per week: ${daysPerWeek}${trainingDayPrefs ? trainingDaysPrompt(trainingDayPrefs, weekOneDayPrefs) : ""}
 Today: ${fmtDay(userToday)} ${userToday.getFullYear()}
 First session: ${firstSessionRule}
 ${regularSessions.length > 0 ? `
@@ -1680,7 +1684,7 @@ App capabilities available in every session: real-time GPS pace/distance, live a
     // The runner's own days (plan-training-days.ts): sessions on exactly those days, long run on
     // its day, no two hard days back to back. Last, so no earlier repair moves them off.
     if (trainingDayPrefs) {
-      const fitted = fitToTrainingDays(planData.weeks, trainingDayPrefs, wo => isFixedSession(wo, loadRuleOpts));
+      const fitted = fitToTrainingDays(planData.weeks, trainingDayPrefs, wo => isFixedSession(wo, loadRuleOpts), weekOneDayPrefs);
       if (fitted.length) console.log(`[Training Plan] Training days ${trainingDayPrefs.days.join(",")}:\n  ${fitted.join("\n  ")}`);
       recomputeWeekTotals(planData.weeks, needsProgressionGuard ? guardPaceMinPerKm * 60 : easyPaceSecs);
     }

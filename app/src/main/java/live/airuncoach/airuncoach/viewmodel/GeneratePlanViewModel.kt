@@ -126,6 +126,9 @@ class GeneratePlanViewModel @Inject constructor(
     val trainingDays: StateFlow<Set<Int>> = _trainingDays.asStateFlow()
     private val _longRunDay = MutableStateFlow<Int?>(7)
     val longRunDay: StateFlow<Int?> = _longRunDay.asStateFlow()
+    // "Any day": only the number of sessions is sent and the plan picks the days each week.
+    private val _anyTrainingDays = MutableStateFlow(true)
+    val anyTrainingDays: StateFlow<Boolean> = _anyTrainingDays.asStateFlow()
 
     private val _durationWeeks = MutableStateFlow(10)
     val durationWeeks: StateFlow<Int> = _durationWeeks.asStateFlow()
@@ -422,6 +425,7 @@ class GeneratePlanViewModel @Inject constructor(
         if (_longRunDay.value !in days) _longRunDay.value = live.airuncoach.airuncoach.ui.components.defaultLongRunDay(days)
     }
     fun setLongRunDay(day: Int) { if (day in _trainingDays.value) _longRunDay.value = day }
+    fun setAnyTrainingDays(any: Boolean) { _anyTrainingDays.value = any }
     fun setDurationWeeks(weeks: Int) { _durationWeeks.value = weeks }
     fun setFirstSessionStart(value: String) {
         if (value == _firstSessionStart.value) return
@@ -617,9 +621,9 @@ class GeneratePlanViewModel @Inject constructor(
                     durationWeeks = _durationWeeks.value,
                     planGoal = if (creatingGoal()) buildPlanGoal() else null,
                     experienceLevel = _experienceLevel.value,
-                    daysPerWeek = _trainingDays.value.size,
-                    trainingDays = _trainingDays.value.sorted(),
-                    longRunDay = _longRunDay.value,
+                    daysPerWeek = _daysPerWeek.value,
+                    trainingDays = if (_anyTrainingDays.value) null else _trainingDays.value.sorted(),
+                    longRunDay = if (_anyTrainingDays.value) null else _longRunDay.value,
                     goalId = _goalMatch.value?.goal?.id
                         ?: _linkedGoal.value?.id?.takeIf { prefilledGoalType == _goalType.value },
                     firstSessionStart = _firstSessionStart.value,

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import kotlin.math.roundToInt
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -80,6 +81,7 @@ fun GeneratePlanScreen(
     val daysPerWeek by viewModel.daysPerWeek.collectAsState()
     val trainingDays by viewModel.trainingDays.collectAsState()
     val longRunDay by viewModel.longRunDay.collectAsState()
+    val anyTrainingDays by viewModel.anyTrainingDays.collectAsState()
     val durationWeeks by viewModel.durationWeeks.collectAsState()
     val goalMatch by viewModel.goalMatch.collectAsState()
     val experienceLevel by viewModel.experienceLevel.collectAsState()
@@ -112,13 +114,6 @@ fun GeneratePlanScreen(
     var targetWeightText by remember { mutableStateOf("") }
     LaunchedEffect(startingWeightText, targetWeightText, weightUnit) {
         viewModel.setWeights(WeightUnits.toKg(startingWeightText, weightUnit), WeightUnits.toKg(targetWeightText, weightUnit))
-    }
-    val isKeyboardVisible = WindowInsets.isImeVisible
-    val density = LocalDensity.current
-    val bottomContentPadding = if (isKeyboardVisible) {
-        with(density) { WindowInsets.ime.getBottom(this).toDp() }
-    } else {
-        Spacing.xl
     }
 
     // Dialog state for adding a regular session
@@ -351,7 +346,7 @@ fun GeneratePlanScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(bottomContentPadding))
+                    Spacer(modifier = Modifier.height(Spacing.xl))
 
                     // ── Calculate distance categories early for use throughout the form ─────
                     // (Used for distance events nudge, training duration bounds, etc.)
@@ -545,16 +540,42 @@ fun GeneratePlanScreen(
                     SectionHeader(title = "Training preferences", icon = R.drawable.icon_calendar_vector)
                     Spacer(modifier = Modifier.height(Spacing.md))
 
-                    // Training days (server/plan-training-days.ts): the days picked are the days run.
-                    Text("Your training days", style = AppTextStyles.body.copy(fontWeight = FontWeight.Medium), color = Colors.textPrimary)
-                    Text("Tap the days you can run. Your plan uses exactly these days.", style = AppTextStyles.small, color = Colors.textSecondary)
-                    Spacer(modifier = Modifier.height(Spacing.sm))
-                    live.airuncoach.airuncoach.ui.components.TrainingDayPicker(
-                        days = trainingDays,
-                        longRunDay = longRunDay,
-                        onDaysChange = { viewModel.setTrainingDays(it) },
-                        onLongRunDayChange = { viewModel.setLongRunDay(it) },
+                    // Sessions per week, then the days: "Any day" lets the plan pick them each week;
+                    // "Choose days" sends the exact days (server/plan-training-days.ts). The slider and
+                    // the picked days stay in step (picking days sets the count).
+                    Text("Sessions per week: $daysPerWeek", style = AppTextStyles.body.copy(fontWeight = FontWeight.Medium), color = Colors.textPrimary)
+                    Slider(
+                        value = daysPerWeek.toFloat(),
+                        onValueChange = { viewModel.setDaysPerWeek(it.roundToInt()) },
+                        valueRange = 1f..7f,
+                        steps = 5,
+                        colors = SliderDefaults.colors(thumbColor = Colors.primary, activeTrackColor = Colors.primary),
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("1", style = AppTextStyles.small, color = Colors.textMuted)
+                        Text("7", style = AppTextStyles.small, color = Colors.textMuted)
+                    }
+                    Spacer(modifier = Modifier.height(Spacing.md))
+                    Text("Which days?", style = AppTextStyles.body.copy(fontWeight = FontWeight.Medium), color = Colors.textPrimary)
+                    Spacer(modifier = Modifier.height(Spacing.sm))
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.fillMaxWidth()) {
+                        TrainingDaysModeChip("Any day", selected = anyTrainingDays, modifier = Modifier.weight(1f)) { viewModel.setAnyTrainingDays(true) }
+                        TrainingDaysModeChip("Choose days", selected = !anyTrainingDays, modifier = Modifier.weight(1f)) { viewModel.setAnyTrainingDays(false) }
+                    }
+                    Spacer(modifier = Modifier.height(Spacing.sm))
+                    if (anyTrainingDays) {
+                        Text("Your coach picks the best days for $daysPerWeek ${if (daysPerWeek == 1) "session" else "sessions"} each week, spaced for recovery.", style = AppTextStyles.small, color = Colors.textSecondary)
+                    } else {
+                        Text("Tap the days you can run. Your plan uses exactly these days.", style = AppTextStyles.small, color = Colors.textSecondary)
+                        Spacer(modifier = Modifier.height(Spacing.sm))
+                        live.airuncoach.airuncoach.ui.components.TrainingDayPicker(
+                            days = trainingDays,
+                            longRunDay = longRunDay,
+                            onDaysChange = { viewModel.setTrainingDays(it) },
+                            onLongRunDayChange = { viewModel.setLongRunDay(it) },
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(Spacing.lg))
 
@@ -1865,5 +1886,20 @@ private fun PlanTargetDatePickerDialog(onDismiss: () -> Unit, onConfirm: (String
         colors = DatePickerDefaults.colors(containerColor = Colors.backgroundSecondary)
     ) {
         DatePicker(state = state)
+    }
+}
+
+@Composable
+private fun TrainingDaysModeChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Colors.primary else Colors.backgroundTertiary)
+            .clickable(onClick = onClick)
+            .padding(vertical = Spacing.md),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, style = AppTextStyles.body.copy(fontWeight = FontWeight.SemiBold),
+            color = if (selected) Colors.buttonText else Colors.textPrimary)
     }
 }

@@ -52,10 +52,30 @@ export function hasBackToBack(days: number[]): boolean {
   return [...s].some(o => s.has((o + 1) % 7));
 }
 
-export function trainingDaysPrompt(p: TrainingDayPrefs): string {
+/**
+ * Week 1's days (2026-12-17, Daniel): the chosen days still ahead of the first session day, plus
+ * that first day itself when the runner picked one ("today"/"tomorrow"), even if it isn't one of
+ * their days. Without this, a plan made on a Thursday for Tue/Thu/Sun put week 1 on the days
+ * already gone and the save dropped them all, Sunday included. `firstDay` is 1 = Mon … 7 = Sun.
+ * If the long-run day has passed, week 1's long run goes on its last day.
+ */
+export function weekOneTrainingDays(prefs: TrainingDayPrefs, firstDay: number, includeFirstDay: boolean): TrainingDayPrefs {
+  const days = prefs.days.filter(d => d >= firstDay);
+  if (includeFirstDay && !days.includes(firstDay)) days.push(firstDay);
+  days.sort((a, b) => a - b);
+  if (!days.length) return { days, longRunDay: null };
+  const longRunDay = prefs.longRunDay && days.includes(prefs.longRunDay)
+    ? prefs.longRunDay
+    : days.length > 1 ? days[days.length - 1] : null;
+  return { days, longRunDay };
+}
+
+export function trainingDaysPrompt(p: TrainingDayPrefs, weekOne?: TrainingDayPrefs): string {
+  const list = (days: number[]) => days.map(d => `${DAY_NAMES[off(d)]} (dayOfWeek ${d})`).join(", ");
   return `
 ━━━ TRAINING DAYS (the athlete's choice — mandatory) ━━━
-Schedule sessions ONLY on: ${p.days.map(d => `${DAY_NAMES[off(d)]} (dayOfWeek ${d})`).join(", ")} — exactly one session on each of these days per week (fewer only where week 1 has already started).${p.longRunDay ? `
+Schedule sessions ONLY on: ${list(p.days)} — exactly one session on each of these days per week${weekOne ? "" : " (fewer only where week 1 has already started)"}.${weekOne ? `
+Week 1 has already started: its sessions are on ${weekOne.days.length ? list(weekOne.days) : "no days (leave week 1 empty)"} — exactly one session on each, the first of them is the runner's first session.${weekOne.longRunDay ? ` Week 1's long run is on ${DAY_NAMES[off(weekOne.longRunDay)]}.` : ""}` : ""}${p.longRunDay ? `
 The long run is on ${DAY_NAMES[off(p.longRunDay)]} (dayOfWeek ${p.longRunDay}) every week.` : ""}${hasBackToBack(p.days) ? `
 Some of these days are consecutive. That is the athlete's choice — keep it, but never put two hard sessions (quality or long run) on consecutive days: the session next to a hard one is easy.` : ""}
 `;
@@ -157,14 +177,28 @@ export function spaceHardSessions(weeks: Array<{ weekNumber?: number; workouts: 
 }
 
 /** Whole generated block onto the chosen days (plan generation and next blocks). Mutates; returns changes. */
-export function fitToTrainingDays(weeks: any[], prefs: TrainingDayPrefs, pinned: (wo: any) => boolean = () => false): string[] {
+export function fitToTrainingDays(weeks: any[], prefs: TrainingDayPrefs, pinned: (wo: any) => boolean = () => false, weekOne?: TrainingDayPrefs): string[] {
   const changes: string[] = [];
   for (const [wi, week] of weeks.entries()) {
+    const isWeekOne = weekOne && Number(week.weekNumber ?? wi + 1) === 1;
+    const weekPrefs = isWeekOne ? weekOne : prefs;
     const all: any[] = Array.isArray(week.workouts) ? week.workouts : [];
     const sessions = all.filter(wo => cat(wo) !== "rest");
     const before = sessions.map(wo => dayOfWeekOf(wo)).join(",");
-    const dropped = placeWeek(sessions, prefs, pinned);
+    const dropped = placeWeek(sessions, weekPrefs, pinned);
     week.workouts = sessions.filter(wo => !dropped.includes(wo)); // rest entries aren't sessions
+    // Week 1 keeps every day it has left: an empty one gets an easy run shaped like the plan's
+    // shortest easy session (the model often gives a part week fewer sessions than days).
+    if (isWeekOne) {
+      const used = new Set(week.workouts.map((wo: any) => dayOfWeekOf(wo)));
+      const easy = weeks.flatMap((w: any) => w.workouts ?? []).filter((wo: any) => cat(wo) === "easy" || cat(wo) === "recovery")
+        .sort((a: any, b: any) => km(a) - km(b))[0];
+      if (easy) for (const d of weekPrefs.days.filter(d => !used.has(d))) {
+        week.workouts.push({ ...easy, dayOfWeek: d });
+        changes.push(`Week 1: added an easy run on ${DAY_NAMES[off(d)]} (a training day with no session)`);
+      }
+      week.workouts.sort((a: any, b: any) => dayOfWeekOf(a) - dayOfWeekOf(b));
+    }
     const after = week.workouts.map((wo: any) => dayOfWeekOf(wo)).join(",");
     if (before !== after) changes.push(`Week ${week.weekNumber ?? wi + 1}: sessions on ${describeDays(week.workouts.map((wo: any) => dayOfWeekOf(wo)).sort())}`);
     for (const d of dropped) changes.push(`Week ${week.weekNumber ?? wi + 1}: dropped "${d.description ?? d.workoutType}" — more sessions than training days`);
