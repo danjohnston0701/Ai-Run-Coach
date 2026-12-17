@@ -19267,6 +19267,15 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
     };
   }
 
+  /** Badges & Awards template and the Badges sticker need the runner's badges; nothing else does. */
+  async function shareBadgesIfUsed(userId: string, runId: string, templateId: string, stickers: any): Promise<any> {
+    const used = templateId === "achievement"
+      || (Array.isArray(stickers) && stickers.some((s: any) => s?.widgetId === "badges-earned"));
+    if (!used) return undefined;
+    const { loadShareBadges } = await import("./routes-badges");
+    return loadShareBadges(userId, runId);
+  }
+
   app.get("/api/share/templates", async (req: Request, res: Response) => {
     try {
       const { TEMPLATES, STICKER_WIDGETS } = await import("./share-image-service");
@@ -19305,7 +19314,7 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         templateId,
         aspectRatio: aspectRatio || "9:16",
         stickers: stickers || [],
-        runData: buildShareRunData(run, userTimezone),
+        runData: { ...buildShareRunData(run, userTimezone), badges: await shareBadgesIfUsed(req.user!.userId, runId, templateId, stickers) },
         userName: user?.name || undefined,
         customBackground: customBackground || undefined,
         backgroundColor: backgroundColor || undefined,
@@ -19357,7 +19366,7 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         templateId,
         aspectRatio: aspectRatio || "9:16",
         stickers: stickers || [],
-        runData: buildShareRunData(run, userTimezone),
+        runData: { ...buildShareRunData(run, userTimezone), badges: await shareBadgesIfUsed(req.user!.userId, runId, templateId, stickers) },
         userName: user?.name || undefined,
         customBackground: customBackground || undefined,
         backgroundColor: backgroundColor || undefined,

@@ -2,6 +2,8 @@ import sharp from "sharp";
 import path from "path";
 import { fileURLToPath } from "url";
 import { DateTime } from "luxon";
+import { BADGE_ICON_SVG } from "./badge-icons";
+import type { ShareBadge, ShareBadgesData } from "./routes-badges";
 
 export interface ShareTemplate {
   id: string;
@@ -99,6 +101,8 @@ export interface RunDataForImage {
   /** Phased sessions' timeline as run (runs.session_phases). */
   sessionPhases?: SessionPhase[];
   workoutType?: string;
+  /** Badges and PBs for the Badges & Awards template and Badges sticker (loaded only when used). */
+  badges?: ShareBadgesData | null;
 }
 
 export interface SessionPhase {
@@ -298,8 +302,8 @@ export const TEMPLATES: ShareTemplate[] = [
   },
   {
     id: "achievement",
-    name: "Achievement",
-    description: "Celebrate your personal bests and milestones",
+    name: "Badges & Awards",
+    description: "The badges and personal bests this run earned, or your trophy cabinet",
     category: "achievement",
     preview: "achievement",
     aspectRatios: ["1:1", "9:16", "4:5"],
@@ -335,6 +339,7 @@ export const STICKER_WIDGETS: StickerWidget[] = [
   { id: "chart-elevation", type: "chart", category: "charts", label: "Elevation Profile", icon: "bar-chart", width: CHART_W, height: CHART_H },
   { id: "chart-pace", type: "chart", category: "charts", label: "Pace Chart", icon: "bar-chart", width: CHART_W, height: CHART_H },
   { id: "chart-heartrate", type: "chart", category: "charts", label: "Heart Rate Chart", icon: "bar-chart", width: CHART_W, height: CHART_H },
+  { id: "badges-earned", type: "badge", category: "badges", label: "Badges Earned", icon: "award", width: 380, height: 170 },
   { id: "badge-difficulty", type: "badge", category: "badges", label: "Difficulty Badge", icon: "shield", width: 170, height: 48 },
   { id: "badge-weather", type: "badge", category: "badges", label: "Weather", icon: "cloud", width: 190, height: 48 },
   { id: "text-custom", type: "text", category: "text", label: "Custom Text", icon: "type", width: 320, height: 50 },
@@ -1360,72 +1365,6 @@ function buildSplitSummarySvg(w: number, h: number, run: RunDataForImage, userNa
   `;
 }
 
-function buildAchievementSvg(w: number, h: number, run: RunDataForImage, userName?: string): string {
-  const cx = w / 2;
-  const contentEndY = h - LOGO_ZONE_H;
-  const cy = contentEndY * 0.38;
-  const ringR = Math.min(w, contentEndY) * 0.2;
-
-  const distProgress = Math.min((run.distance || 0) / 15, 1);
-  const circumference = 2 * Math.PI * ringR;
-  const dashLen = circumference * distProgress;
-  const gap = circumference - dashLen;
-
-  const rings = `
-    <circle cx="${cx}" cy="${cy}" r="${ringR + 50}" fill="none" stroke="${C.cyan}" stroke-width="0.5" opacity="0.06"/>
-    <circle cx="${cx}" cy="${cy}" r="${ringR + 30}" fill="none" stroke="${C.cyan}" stroke-width="0.5" opacity="0.1"/>
-    <circle cx="${cx}" cy="${cy}" r="${ringR + 10}" fill="none" stroke="${C.cyan}" stroke-width="1" opacity="0.12"/>
-    <circle cx="${cx}" cy="${cy}" r="${ringR}" fill="none" stroke="${C.border}" stroke-width="10" opacity="0.08"/>
-    <circle cx="${cx}" cy="${cy}" r="${ringR}" fill="none" stroke="url(#cyanRingGrad)" stroke-width="10" stroke-linecap="round" stroke-dasharray="${dashLen} ${gap}" transform="rotate(-90 ${cx} ${cy})" filter="url(#ringGlow)"/>
-  `;
-
-  const center = `
-    <text x="${cx}" y="${cy - 30}" font-family="${FONT}" font-size="14" font-weight="600" fill="${C.textMuted}" text-anchor="middle" letter-spacing="4">RUN COMPLETE</text>
-    <text x="${cx}" y="${cy + 26}" font-family="${FONT}" font-size="72" font-weight="900" fill="${C.textDark}" text-anchor="middle">${esc(run.distance?.toFixed(2) || "0")}</text>
-    <text x="${cx}" y="${cy + 54}" font-family="${FONT}" font-size="18" font-weight="700" fill="${C.cyan}" text-anchor="middle" letter-spacing="6">KILOMETERS</text>
-  `;
-
-  const statsY = cy + ringR + 50;
-  const thirds = w / 3;
-  const statItems = [
-    { label: "PACE", value: run.avgPace || "--:--", color: C.orange },
-    { label: "TIME", value: formatDuration(run.duration || 0), color: C.blue },
-    { label: "AVG HR", value: `${run.avgHeartRate || "--"}`, color: C.red },
-  ];
-
-  let statsRow = "";
-  statItems.forEach((s, i) => {
-    const sx = thirds * i + thirds / 2;
-    statsRow += `
-      <text x="${sx}" y="${statsY}" font-family="${FONT}" font-size="11" font-weight="600" fill="${C.textMuted}" text-anchor="middle" letter-spacing="2">${s.label}</text>
-      <text x="${sx}" y="${statsY + 34}" font-family="${FONT}" font-size="30" font-weight="800" fill="${s.color}" text-anchor="middle">${esc(s.value)}</text>
-    `;
-  });
-
-  statsRow += `
-    <line x1="${thirds}" y1="${statsY - 8}" x2="${thirds}" y2="${statsY + 42}" stroke="${C.border}" stroke-width="1"/>
-    <line x1="${thirds * 2}" y1="${statsY - 8}" x2="${thirds * 2}" y2="${statsY + 42}" stroke="${C.border}" stroke-width="1"/>
-  `;
-
-  const topY = cy - ringR - 50;
-  let topSection = "";
-  if (userName) {
-    topSection += `<text x="${cx}" y="${topY}" font-family="${FONT}" font-size="20" font-weight="700" fill="${C.textDark}" text-anchor="middle">${esc(userName)}</text>`;
-    topSection += `<text x="${cx}" y="${topY + 22}" font-family="${FONT}" font-size="13" fill="${C.textLight}" text-anchor="middle">${esc(formatDate(run.completedAt, run.timezone))}</text>`;
-  } else {
-    topSection += `<text x="${cx}" y="${topY + 12}" font-family="${FONT}" font-size="13" fill="${C.textLight}" text-anchor="middle">${esc(formatDate(run.completedAt, run.timezone))}</text>`;
-  }
-
-  return `
-    ${globalDefs(w, h)}
-    <rect width="${w}" height="${h}" fill="${C.bg}"/>
-    ${topSection}
-    ${rings}
-    ${center}
-    ${statsRow}
-  `;
-}
-
 function buildMinimalSvg(w: number, h: number, run: RunDataForImage, userName?: string): string {
   const cx = w / 2;
   const contentEndY = h - LOGO_ZONE_H;
@@ -1834,6 +1773,247 @@ function buildHeartRateChartSticker(px: number, py: number, s: number, transBg: 
   });
 }
 
+// ── Badges & Awards (template "achievement" + "badges-earned" sticker) ───────
+
+/** Same tier metals as the apps' medals (Android BadgeMedal.kt tierStyle, iOS BadgeMedal). */
+const TIER_STYLE: Record<string, { label: string; rim: string[]; accent: string }> = {
+  bronze:    { label: "Bronze",    rim: ["#F2B98A", "#9A5B2C", "#E09A62", "#7A4520", "#F2B98A"], accent: "#F0A86E" },
+  silver:    { label: "Silver",    rim: ["#F4F7FA", "#9AA5B1", "#E3E8EE", "#7C8794", "#F4F7FA"], accent: "#DCE3EA" },
+  gold:      { label: "Gold",      rim: ["#FFF0A8", "#D9A21B", "#FFE070", "#B07D0E", "#FFF0A8"], accent: "#FFD54F" },
+  platinum:  { label: "Platinum",  rim: ["#E8FBFF", "#5CCFF2", "#CFF4FF", "#2A9CC4", "#E8FBFF"], accent: "#7FE3FF" },
+  legendary: { label: "Legendary", rim: ["#B66DFF", "#FF5FA2", "#FFB347", "#6E8BFF", "#B66DFF"], accent: "#FF8AD8" },
+};
+const tierOf = (t: string) => TIER_STYLE[t] ?? TIER_STYLE.bronze;
+
+/** Scalloped rosette (16 bumps), as the apps draw it. */
+function rosettePathD(cx: number, cy: number, outer: number, inner: number, bumps = 16): string {
+  const steps = bumps * 8;
+  let d = "";
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * 2 * Math.PI - Math.PI / 2;
+    const r = inner + (outer - inner) * ((Math.cos(a * bumps) + 1) / 2);
+    d += `${i === 0 ? "M" : "L"}${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`;
+  }
+  return d + "Z";
+}
+
+let medalSeq = 0;
+/** The badge medal at (cx, cy), radius r: glow, metal rosette, dark face, accent ring, sheen, icon. */
+function buildMedalSvg(cx: number, cy: number, r: number, tier: string, icon: string): string {
+  const st = tierOf(tier);
+  const id = `md${medalSeq++}`;
+  const outer = r * 0.92, face = outer * 0.76;
+  const iconSize = r * 0.74, sc = iconSize / 24;
+  const stops = st.rim.map((c, i) => `<stop offset="${(i / (st.rim.length - 1)) * 100}%" stop-color="${c}"/>`).join("");
+  const sheenR = face * 0.8;
+  const a1 = (200 * Math.PI) / 180, a2 = (310 * Math.PI) / 180;
+  return `
+    <defs>
+      <radialGradient id="${id}g" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${st.accent}" stop-opacity="0.45"/><stop offset="100%" stop-color="${st.accent}" stop-opacity="0"/></radialGradient>
+      <linearGradient id="${id}r" x1="0" y1="0" x2="1" y2="1">${stops}</linearGradient>
+      <radialGradient id="${id}f" cx="35%" cy="30%" r="80%"><stop offset="0%" stop-color="#1C2638"/><stop offset="100%" stop-color="#0A0F1A"/></radialGradient>
+    </defs>
+    <circle cx="${cx}" cy="${cy}" r="${r * 1.25}" fill="url(#${id}g)"/>
+    <path d="${rosettePathD(cx, cy, outer, outer * 0.9)}" fill="url(#${id}r)"/>
+    <circle cx="${cx}" cy="${cy}" r="${face}" fill="url(#${id}f)"/>
+    <circle cx="${cx}" cy="${cy}" r="${face * 0.9}" fill="none" stroke="${st.accent}" stroke-opacity="0.85" stroke-width="${(r * 0.035).toFixed(1)}"/>
+    <path d="M${(cx + sheenR * Math.cos(a1)).toFixed(1)},${(cy + sheenR * Math.sin(a1)).toFixed(1)} A${sheenR},${sheenR} 0 0 1 ${(cx + sheenR * Math.cos(a2)).toFixed(1)},${(cy + sheenR * Math.sin(a2)).toFixed(1)}" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="${(r * 0.06).toFixed(1)}" stroke-linecap="round"/>
+    <g transform="translate(${(cx - iconSize / 2).toFixed(1)},${(cy - iconSize / 2).toFixed(1)}) scale(${sc.toFixed(3)})" fill="none" stroke="${st.accent}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${BADGE_ICON_SVG[icon] ?? BADGE_ICON_SVG.trophy}</g>`;
+}
+
+/** Text wrapped to at most `maxLines` lines of ~`maxChars` characters (ellipsis on overflow). */
+function wrapText(text: string, maxChars: number, maxLines: number): string[] {
+  const words = text.split(/\s+/);
+  const lines: string[] = [];
+  let cur = "";
+  for (const w of words) {
+    if ((cur + " " + w).trim().length > maxChars && cur) { lines.push(cur); cur = w; } else cur = (cur + " " + w).trim();
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, "") + "…"; }
+  return lines;
+}
+
+function rarityLine(p: number): string {
+  if (!(p > 0)) return "";
+  if (p < 1) return "Held by fewer than 1% of Ai Run Coach runners";
+  return `Held by ${Math.round(p)}% of Ai Run Coach runners`;
+}
+
+function buildAchievementSvg(w: number, h: number, run: RunDataForImage, userName?: string): string {
+  const cx = w / 2;
+  const contentEnd = h - LOGO_ZONE_H - LOGO_GRADIENT_H * 0.5;
+  const BG = "#070B14", TXT = "#F1F5F9", TXT2 = "#94A3B8", BDR = "rgba(255,255,255,0.10)", CARD = "rgba(255,255,255,0.04)";
+  const tall = h / w > 1.5, square = h / w < 1.1;
+  const b = run.badges;
+  const onRun = b?.earnedOnRun ?? [];
+  const pbs = b?.personalBests ?? [];
+  const hero: ShareBadge | null = onRun[0] ?? (pbs.length
+    ? { name: pbs[0].title.replace(/^Personal Best\s*/i, "") + " personal best", description: pbs[0].title, tier: "gold", icon: "trophy", points: 0, rarityPercent: 0 }
+    : null);
+  const mode: "badges" | "pb" | "cabinet" = onRun.length ? "badges" : pbs.length ? "pb" : "cabinet";
+  const heroTier = tierOf(hero?.tier ?? "gold");
+
+  let svg = `${globalDefs(w, h)}<rect width="${w}" height="${h}" fill="${BG}"/>
+    <defs><radialGradient id="achSpot" cx="50%" cy="34%" r="60%">
+      <stop offset="0%" stop-color="${heroTier.accent}" stop-opacity="0.16"/><stop offset="100%" stop-color="${heroTier.accent}" stop-opacity="0"/>
+    </radialGradient></defs>
+    <rect width="${w}" height="${h}" fill="url(#achSpot)"/>`;
+
+  let y = tall ? 74 : 54;
+  const who = userName ? `${esc(userName)}  ·  ${esc(formatDate(run.completedAt, run.timezone))}` : esc(formatDate(run.completedAt, run.timezone));
+  svg += `<text x="${cx}" y="${y}" font-family="${FONT}" font-size="17" font-weight="600" fill="${TXT2}" text-anchor="middle">${who}</text>`;
+  y += square ? 44 : 64;
+  const kicker = mode === "badges" ? (onRun.length > 1 ? `${onRun.length} BADGES UNLOCKED` : "BADGE UNLOCKED")
+    : mode === "pb" ? (pbs.length > 1 ? `${pbs.length} PERSONAL BESTS` : "NEW PERSONAL BEST") : "TROPHY CABINET";
+  svg += `<text x="${cx}" y="${y}" font-family="${FONT}" font-size="${square ? 22 : 26}" font-weight="800" fill="${heroTier.accent}" text-anchor="middle" letter-spacing="6">${kicker}</text>`;
+
+  // Bottom strip: the run, then the cabinet count
+  const stripH = square ? 92 : 110;
+  const stripTop = contentEnd - stripH;
+  const strip = () => {
+    let s = `<line x1="60" y1="${stripTop}" x2="${w - 60}" y2="${stripTop}" stroke="${BDR}"/>`;
+    const items: Array<[string, string]> = [
+      ["DISTANCE", `${(run.distance || 0).toFixed(2)} km`], ["TIME", formatDuration(run.duration || 0)], ["PACE", run.avgPace ? `${run.avgPace} /km` : "--"],
+    ];
+    if (b) items.push(["BADGES", `${b.cabinet.earned} / ${b.cabinet.total}`]);
+    const cw = (w - 80) / items.length;
+    items.forEach(([l, v], i) => {
+      const sx = 40 + cw * i + cw / 2;
+      s += `<text x="${sx}" y="${stripTop + 34}" font-family="${FONT}" font-size="13" font-weight="700" fill="${TXT2}" text-anchor="middle" letter-spacing="2">${l}</text>`;
+      s += `<text x="${sx}" y="${stripTop + (square ? 72 : 78)}" font-family="${FONT}" font-size="${square ? 28 : 32}" font-weight="800" fill="${TXT}" text-anchor="middle">${esc(v)}</text>`;
+    });
+    return s;
+  };
+
+  if (mode === "cabinet") {
+    // Top earned badges in a grid, best tier first
+    const top = b?.cabinet.top ?? [];
+    y += square ? 30 : 60;
+    if (b) {
+      svg += `<text x="${cx}" y="${y + 40}" font-family="${FONT}" font-size="${square ? 70 : 88}" font-weight="900" fill="${TXT}" text-anchor="middle" letter-spacing="-2">${b.cabinet.earned}<tspan font-size="${square ? 30 : 36}" fill="${TXT2}" font-weight="700"> / ${b.cabinet.total}</tspan></text>`;
+      svg += `<text x="${cx}" y="${y + (square ? 80 : 90)}" font-family="${FONT}" font-size="16" font-weight="700" fill="${TXT2}" text-anchor="middle" letter-spacing="3">BADGES EARNED  ·  ${b.cabinet.points} POINTS</text>`;
+      y += square ? 110 : 140;
+    }
+    const cols = tall ? 3 : 4, maxRows = tall ? 3 : 2;
+    const rows = Math.min(maxRows, Math.ceil(top.length / cols));
+    const cellW = (w - 80) / cols;
+    const avail = stripTop - y - 20;
+    const cellH = Math.min(cellW * 1.25, avail / Math.max(rows, 1));
+    const mr = Math.min(cellW * 0.3, cellH * 0.3);
+    top.slice(0, cols * maxRows).forEach((bd, i) => {
+      const col = i % cols, row = Math.floor(i / cols);
+      const rowCount = Math.min(cols, top.length - row * cols);
+      const offset = (cols - rowCount) * cellW / 2;
+      const mx = 40 + offset + cellW * col + cellW / 2, my = y + cellH * row + mr + 10;
+      svg += buildMedalSvg(mx, my, mr, bd.tier, bd.icon);
+      wrapText(bd.name, 13, 2).forEach((ln, j) => {
+        svg += `<text x="${mx}" y="${my + mr + 30 + j * 20}" font-family="${FONT}" font-size="16" font-weight="700" fill="${TXT}" text-anchor="middle">${esc(ln)}</text>`;
+      });
+    });
+    if (!top.length) svg += `<text x="${cx}" y="${(y + stripTop) / 2}" font-family="${FONT}" font-size="22" fill="${TXT2}" text-anchor="middle">Your first badge is one run away</text>`;
+    return svg + strip();
+  }
+
+  // ── Hero medal ─────────────────────────────────────────────────────
+  let extras = mode === "badges" ? onRun.slice(1, 5) : [];
+  let pbLines = mode === "badges" ? pbs.slice(0, 3) : pbs.slice(1, 4);
+  // Name, tier pill, description (+ rarity) and the gap below, as drawn further down.
+  const textH = mode === "badges"
+    ? (square ? 174 : 224) + (rarityLine(hero!.rarityPercent) ? 32 : 0)
+    : (square ? 134 : 174);
+  const minR = square ? 95 : 130;
+  const heights = () => ({
+    extrasH: extras.length ? (square ? 150 : 200) : 0,
+    pbH: pbLines.length ? 52 + pbLines.length * 46 + 20 : 0,
+  });
+  const space = stripTop - y - 40;
+  // Drop PB lines, then other badges, until the hero medal gets a decent size.
+  const free = () => space - textH - heights().extrasH - heights().pbH;
+  while (free() / 2 < minR && (pbLines.length > 1 || extras.length > 0)) {
+    if (pbLines.length > 1) pbLines = pbLines.slice(0, pbLines.length - 1);
+    else extras = extras.slice(0, extras.length - 1);
+  }
+  if (free() / 2 < minR && pbLines.length) pbLines = [];
+  const { extrasH, pbH } = heights();
+  const r = Math.max(70, Math.min(w * 0.22, free() / 2 - 10));
+  const used = r * 2 + 20 + textH + extrasH + pbH;
+  const top0 = y + 20 + Math.max(0, (space - used) / 2);
+  const my = top0 + r + 10;
+  svg += buildMedalSvg(cx, my, r, hero!.tier, hero!.icon);
+  let ty = my + r + (square ? 54 : 70);
+  svg += `<text x="${cx}" y="${ty}" font-family="${FONT}" font-size="${square ? 44 : 54}" font-weight="900" fill="${TXT}" text-anchor="middle">${esc(hero!.name)}</text>`;
+  ty += square ? 40 : 48;
+  if (mode === "badges") {
+    const pill = `${heroTier.label.toUpperCase()}  ·  ${hero!.points} PTS`;
+    const pw = pill.length * 11 + 40;
+    svg += `<rect x="${cx - pw / 2}" y="${ty - 25}" width="${pw}" height="36" rx="18" fill="${heroTier.accent}" fill-opacity="0.14" stroke="${heroTier.accent}" stroke-opacity="0.6"/>`;
+    svg += `<text x="${cx}" y="${ty - 1}" font-family="${FONT}" font-size="16" font-weight="800" fill="${heroTier.accent}" text-anchor="middle" letter-spacing="2">${pill}</text>`;
+    ty += square ? 40 : 50;
+    svg += `<text x="${cx}" y="${ty}" font-family="${FONT}" font-size="20" fill="${TXT}" text-anchor="middle" opacity="0.85">${esc(hero!.description)}</text>`;
+    const rl = rarityLine(hero!.rarityPercent);
+    if (rl) { ty += 32; svg += `<text x="${cx}" y="${ty}" font-family="${FONT}" font-size="17" font-weight="600" fill="${TXT2}" text-anchor="middle">${esc(rl)}</text>`; }
+  } else {
+    const imp = pbs[0].improvementPercent;
+    svg += `<text x="${cx}" y="${ty}" font-family="${FONT}" font-size="20" fill="${TXT}" text-anchor="middle" opacity="0.85">${imp && imp > 0 ? `${imp.toFixed(1)}% faster than your previous best` : "Your fastest yet"}</text>`;
+  }
+  ty += square ? 40 : 56;
+
+  // Other badges from this run
+  if (extras.length) {
+    const cw = (w - 120) / extras.length;
+    const er = Math.min(cw * 0.3, square ? 42 : 56);
+    extras.forEach((bd, i) => {
+      const ex = 60 + cw * i + cw / 2, ey = ty + er;
+      svg += buildMedalSvg(ex, ey, er, bd.tier, bd.icon);
+      wrapText(bd.name, 14, 2).forEach((ln, j) => {
+        svg += `<text x="${ex}" y="${ey + er + 26 + j * 19}" font-family="${FONT}" font-size="15" font-weight="700" fill="${TXT}" text-anchor="middle">${esc(ln)}</text>`;
+      });
+    });
+    ty += extrasH;
+  }
+
+  // Personal bests
+  if (pbLines.length) {
+    svg += `<rect x="60" y="${ty}" width="${w - 120}" height="${pbH - 30}" rx="20" fill="${CARD}" stroke="${BDR}"/>`;
+    svg += `<text x="88" y="${ty + 34}" font-family="${FONT}" font-size="13" font-weight="700" fill="${TXT2}" letter-spacing="2.5">${mode === "badges" ? "PERSONAL BESTS" : "ALSO A PERSONAL BEST"}</text>`;
+    pbLines.forEach((pb, i) => {
+      const ly = ty + 72 + i * 46;
+      svg += `<g transform="translate(88,${ly - 19}) scale(1)" fill="none" stroke="${TIER_STYLE.gold.accent}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${BADGE_ICON_SVG.trophy}</g>`;
+      svg += `<text x="124" y="${ly}" font-family="${FONT}" font-size="21" font-weight="700" fill="${TXT}">${esc(pb.title)}</text>`;
+      if (pb.improvementPercent && pb.improvementPercent > 0) {
+        svg += `<text x="${w - 88}" y="${ly}" font-family="${FONT}" font-size="19" font-weight="700" fill="${C.green}" text-anchor="end">${pb.improvementPercent.toFixed(1)}% faster</text>`;
+      }
+    });
+  }
+  return svg + strip();
+}
+
+/** Badges sticker: the badges this run earned (else the best of the cabinet), as medals. */
+function buildBadgesSticker(px: number, py: number, s: number, transBg: boolean, run: RunDataForImage): string {
+  const w = Math.round(380 * s), h = Math.round(170 * s);
+  const fs = (n: number) => Math.round(n * s);
+  const b = run.badges;
+  const list = b?.earnedOnRun.length ? b.earnedOnRun : (b?.cabinet.top ?? []);
+  const title = b?.earnedOnRun.length ? (b.earnedOnRun.length > 1 ? `${b.earnedOnRun.length} BADGES UNLOCKED` : "BADGE UNLOCKED") : "TROPHY CABINET";
+  let svg = transBg ? "" : `<rect x="${px}" y="${py}" width="${w}" height="${h}" rx="${fs(18)}" fill="#0B1220" fill-opacity="0.94" filter="url(#softShadow)"/>
+    <rect x="${px}" y="${py}" width="${w}" height="${h}" rx="${fs(18)}" fill="none" stroke="rgba(255,255,255,0.12)"/>`;
+  svg += `<text x="${px + w / 2}" y="${py + fs(28)}" font-family="${FONT}" font-size="${fs(13)}" font-weight="800" fill="${tierOf(list[0]?.tier ?? "gold").accent}" text-anchor="middle" letter-spacing="${(2.5 * s).toFixed(1)}">${title}</text>`;
+  const shown = list.slice(0, 3);
+  if (!shown.length) {
+    return svg + `<text x="${px + w / 2}" y="${py + h / 2 + fs(10)}" font-family="${FONT}" font-size="${fs(15)}" fill="#94A3B8" text-anchor="middle">No badges yet</text>`;
+  }
+  const cw = (w - fs(20)) / shown.length;
+  const mr = Math.min(cw * 0.3, fs(36));
+  shown.forEach((bd, i) => {
+    const mx = px + fs(10) + cw * i + cw / 2, my = py + fs(44) + mr;
+    svg += buildMedalSvg(mx, my, mr, bd.tier, bd.icon);
+    const name = bd.name.length > 16 ? bd.name.slice(0, 15) + "…" : bd.name;
+    svg += `<text x="${mx}" y="${my + mr + fs(22)}" font-family="${FONT}" font-size="${fs(13)}" font-weight="700" fill="#F1F5F9" text-anchor="middle">${esc(name)}</text>`;
+  });
+  return svg;
+}
+
 function buildStickerSvg(sticker: PlacedSticker, run: RunDataForImage, canvasW: number, canvasH: number): string {
   let px = Math.round(sticker.x * canvasW);
   let py = Math.round(sticker.y * canvasH);
@@ -1879,6 +2059,8 @@ function buildStickerSvg(sticker: PlacedSticker, run: RunDataForImage, canvasW: 
       return buildElevationChartSticker(px, py, s, sticker.transparentBackground === true, run);
     case "chart-pace":
       return buildPaceChartSticker(px, py, s, sticker.transparentBackground === true, run);
+    case "badges-earned":
+      return buildBadgesSticker(px, py, s, sticker.transparentBackground === true, run);
     case "chart-heartrate":
       return buildHeartRateChartSticker(px, py, s, sticker.transparentBackground === true, run);
     case "text-custom": {

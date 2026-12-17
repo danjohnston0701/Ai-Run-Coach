@@ -26,6 +26,58 @@ function summaryOf(views: BadgeView[]) {
   };
 }
 
+/** What the share images show of badges and awards (Badges & Awards template, Badges sticker). */
+export interface ShareBadge { name: string; description: string; tier: string; icon: string; points: number; rarityPercent: number }
+export interface ShareBadgesData {
+  earnedOnRun: ShareBadge[];
+  personalBests: Array<{ title: string; improvementPercent?: number }>;
+  cabinet: { earned: number; total: number; points: number; top: ShareBadge[] };
+}
+
+const TIER_RANK: Record<string, number> = { legendary: 5, platinum: 4, gold: 3, silver: 2, bronze: 1 };
+const toShare = (v: BadgeView): ShareBadge => ({
+  name: v.name, description: v.description, tier: v.tier, icon: v.icon, points: v.points, rarityPercent: v.rarityPercent,
+});
+
+/**
+ * Same data as GET /api/runs/:runId/badges, shaped for the share image. Null when the
+ * run isn't the user's or loading fails (the image then shows the run without badges).
+ */
+export async function loadShareBadges(userId: string, runId: string): Promise<ShareBadgesData | null> {
+  try {
+    const own = await pool.query(
+      `SELECT id, distance, avg_pace, km_splits FROM runs WHERE id = $1 AND user_id = $2`, [runId, userId],
+    );
+    if (own.rows.length === 0) return null;
+    const run = own.rows[0];
+    const [{ earned, state }, rarity] = await Promise.all([syncBadges(userId), badgeRarity()]);
+    const views = buildBadgeViews(earned, state, rarity);
+    const earnedViews = views.filter(v => v.earned);
+    const onRun = earnedViews.filter(v => v.runId === runId).sort((a, b) => b.points - a.points || a.rarityPercent - b.rarityPercent);
+    let personalBests: any[] = [];
+    try {
+      personalBests = await achievementsService.calculateRunAchievements(
+        userId, runId, Number(run.distance) || 0, run.avg_pace, run.km_splits,
+      );
+    } catch { /* PBs are optional on the image */ }
+    const top = [...earnedViews].sort((a, b) =>
+      (TIER_RANK[b.tier] ?? 0) - (TIER_RANK[a.tier] ?? 0) || a.rarityPercent - b.rarityPercent);
+    return {
+      earnedOnRun: onRun.map(toShare),
+      personalBests: personalBests.map((p: any) => ({ title: String(p.title), improvementPercent: typeof p.improvementPercent === "number" ? p.improvementPercent : undefined })),
+      cabinet: {
+        earned: earnedViews.length,
+        total: views.length,
+        points: earnedViews.reduce((a, v) => a + v.points, 0),
+        top: top.slice(0, 9).map(toShare),
+      },
+    };
+  } catch (e: any) {
+    console.warn("[Badges] share badges failed:", e?.message ?? e);
+    return null;
+  }
+}
+
 export function registerBadgeRoutes(app: Express): void {
   app.get("/api/badges", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     const userId = req.user?.userId;

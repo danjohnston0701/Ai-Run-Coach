@@ -1746,6 +1746,7 @@ private fun stickerIcon(iconName: String): ImageVector {
         "bar-chart" -> Icons.Default.BarChart
         "shield" -> Icons.Default.Shield
         "cloud" -> Icons.Default.Cloud
+        "award" -> Icons.Default.MilitaryTech
         "type" -> Icons.Default.TextFields
         else -> Icons.Default.Star
     }
