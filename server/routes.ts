@@ -1,6 +1,7 @@
 import { normalizeEmail } from "./utils/normalize-email";
 import { syncCurrentWeek } from "./plan-current-week";
 import type { Express, Request, Response, NextFunction } from "express";
+import { nameUseRule, noteCueSpoken } from "./coach-name-use";
 import { ageFromDob } from "./heart-rate-zones";
 import { sendNewPlanReviewEmail } from "./plan-review-email";
 import { ensureRunWeather, weatherCodeToCondition, weatherFromClientFields } from "./run-weather";
@@ -12449,6 +12450,23 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
     return { coachGender, coachAccent, coachTone, coachName };
   };
 
+  // How often the coach says the runner's name (coach-name-use.ts): set the prompt line for
+  // this cue before generating, and note the cue once it's going to be spoken.
+  const coachNameFor = (body: any) => {
+    const uid = body.userId ?? body.user_id ?? null;
+    const name = userLoadedForRequest(body, uid ? String(uid) : null)?.name
+      ?? body.runnerName ?? body.runner_name ?? body.user_name ?? null;
+    return { uid: uid ? String(uid) : null, name };
+  };
+  const applyNameUse = (body: any) => {
+    const { uid, name } = coachNameFor(body);
+    body.nameUseRule = nameUseRule(uid, name, body.recentCoachingMessages ?? body.recent_coaching_messages);
+  };
+  const noteNameUse = (body: any, text: string | null | undefined) => {
+    const { uid, name } = coachNameFor(body);
+    noteCueSpoken(uid, name, text);
+  };
+
   // Normalizes the field-naming mismatch found across every in-run coaching endpoint (pace-update,
   // elite-coaching, phase-coaching, struggle-coaching): iOS's request structs consistently use
   // `distanceKm`/`distance_km` and `elapsedMinutes`/`elapsed_minutes`, while every generate*Coaching()
@@ -12608,6 +12626,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         pace: req.body.splitPace || req.body.currentPace,
         ...(req.body.splitPace ? {} : { confirmPace: req.body.averagePace ?? null }),
       });
+      applyNameUse(req.body);
       const message = await aiService.generatePaceUpdate({ ...req.body, runnerProfile });
       // Generation failed or came back empty (ai-service no longer returns canned fallback
       // lines — a recited "Keep it up!" is worse than a moment of silence). Return the same
@@ -12629,6 +12648,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         console.warn("Pace update TTS failed, returning text only:", ttsError);
       }
 
+      noteNameUse(req.body, message);
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({
         message,
@@ -12731,6 +12751,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       req.body.coachName   = dbCoachName;
       markCue(res, "ready");
 
+      applyNameUse(req.body);
       const message = await aiService.generateSessionTriggerMessage({
         ...req.body,
         runnerProfile,
@@ -12749,6 +12770,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       }
       markCue(res, "voice");
 
+      noteNameUse(req.body, message);
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({
         message,
@@ -12814,6 +12836,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
 
       const aiService = await import("./ai-service");
       const runnerProfile = await getCoachingProfile(req.body);
+      applyNameUse(req.body);
       const message = await aiService.generateStruggleCoaching({ ...req.body, runnerProfile });
       // Generation failed or came back empty (ai-service no longer returns canned fallback
       // lines — a recited "Keep it up!" is worse than a moment of silence). Return the same
@@ -12835,6 +12858,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         console.warn("Struggle coaching TTS failed, returning text only:", ttsError);
       }
 
+      noteNameUse(req.body, message);
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({ 
         message,
@@ -12865,6 +12889,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       req.body.coachName   = dbCoachName;   // DB-authoritative coach name
       const aiService = await import("./ai-service");
       const runnerProfile = await getCoachingProfile(req.body);
+      applyNameUse(req.body);
       const message = await aiService.generateCadenceCoaching({ ...req.body, runnerProfile });
       // Generation failed or came back empty (ai-service no longer returns canned fallback
       // lines — a recited "Keep it up!" is worse than a moment of silence). Return the same
@@ -12887,6 +12912,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         console.warn("Cadence coaching TTS failed, returning text only:", ttsError);
       }
 
+      noteNameUse(req.body, message);
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({ 
         message,
@@ -12914,6 +12940,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       req.body.coachName   = dbCoachName;   // DB-authoritative coach name
       const aiService = await import("./ai-service");
       const runnerProfile = await getCoachingProfile(req.body);
+      applyNameUse(req.body);
       const message = await aiService.getElevationCoaching({ ...req.body, runnerProfile });
       // Generation failed or came back empty (ai-service no longer returns canned fallback
       // lines — a recited "Keep it up!" is worse than a moment of silence). Return the same
@@ -12936,6 +12963,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         console.warn("Elevation coaching TTS failed, returning text only:", ttsError);
       }
 
+      noteNameUse(req.body, message);
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({ 
         message,
@@ -13020,6 +13048,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       ]);
       req.body.easyPaceNote = easyPaceNote;
       markCue(res, "ready");
+      applyNameUse(req.body);
       const message = await aiService.generateEliteCoaching({ ...req.body, runnerProfile });
       markCue(res, "text");
 
@@ -13042,6 +13071,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       }
       markCue(res, "voice");
 
+      noteNameUse(req.body, message);
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({
         message,
@@ -13119,6 +13149,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
 
       const aiService = await import("./ai-service");
       const runnerProfile = await getCoachingProfile(req.body);
+      applyNameUse(req.body);
       const message = await aiService.generatePhaseCoaching({ ...req.body, runnerProfile });
       // Generation failed or came back empty (ai-service no longer returns canned fallback
       // lines — a recited "Keep it up!" is worse than a moment of silence). Return the same
@@ -13140,6 +13171,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         console.warn("Phase coaching TTS failed, returning text only:", ttsError);
       }
 
+      noteNameUse(req.body, message);
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({ 
         message,
@@ -13171,6 +13203,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       
       const aiService = await import("./ai-service");
       const runnerProfile = await getCoachingProfile(req.body);
+      applyNameUse(req.body);
       const message = await aiService.generateIntervalCoaching({ ...req.body, runnerProfile });
       // Generation failed or came back empty (ai-service no longer returns canned fallback
       // lines — a recited "Keep it up!" is worse than a moment of silence). Return the same
@@ -13192,6 +13225,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         console.warn("Interval coaching TTS failed, returning text only:", ttsError);
       }
 
+      noteNameUse(req.body, message);
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({
         message,
@@ -13346,7 +13380,9 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const aiService = await import("./ai-service");
       // Prefer age sent from the device (req.body.runnerAge), fall back to profile
       const runnerAge = req.body.runnerAge ?? (user as any)?.age ?? undefined;
+      applyNameUse(req.body);
       const response = await aiService.generateHeartRateCoaching({
+        nameUseRule: req.body.nameUseRule,
         currentHR,
         avgHR,
         maxHR: maxHR || 190,
@@ -13423,6 +13459,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         console.warn("HR coaching TTS failed, returning text only:", ttsError);
       }
 
+      noteNameUse(req.body, response);
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({ 
         message: response,

@@ -11,6 +11,12 @@ import type { PaceUpdatePromptContext, StruggleCoachingPromptContext } from "./c
 import { getWorkoutPhilosophy, formatPhilosophyForPrompt } from "./workoutPhilosophy";
 import { firstNameOf } from "./utils/first-name";
 
+/** The live cue's "use / don't use the runner's name" line (coach-name-use.ts), set by the route. */
+const nameRuleOf = (params: unknown): string => {
+  const rule = (params as { nameUseRule?: unknown } | null)?.nameUseRule;
+  return typeof rule === "string" ? rule : "";
+};
+
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
 
@@ -1383,7 +1389,7 @@ CRITICAL: No GPS elevation data available for this ${isWalkSession ? 'walk' : 'r
   const completion = await openai.chat.completions.create({
     model: "gpt-4o-mini",
     messages: [
-      { role: "system", content: system },
+      { role: "system", content: system + nameRuleOf(params) },
       { role: "user", content: (walkingRule ? `${user}\n\n${walkingRule}` : user) + ((params as any).easyPaceNote || '') }
     ],
     max_tokens: 110,
@@ -1739,7 +1745,7 @@ CRITICAL: No GPS elevation data for this ${isWalkActivity ? 'walk' : 'run'}. Do 
     const navCompletion = await openai.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
-        { role: "system", content: navSystemMsg },
+        { role: "system", content: navSystemMsg + nameRuleOf(params) },
         { role: "user", content: navPrompt }
       ],
       max_tokens: 40,
@@ -1860,7 +1866,7 @@ STOP nagging about the target. Switch to: acknowledge the effort they ARE puttin
     const paceCompletion = await openai.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
-        { role: "system", content: paceSystemMsg },
+        { role: "system", content: paceSystemMsg + nameRuleOf(params) },
         { role: "user", content: pacePrompt }
       ],
       max_tokens: 120,
@@ -2164,7 +2170,7 @@ STOP nagging about the target. Switch to: acknowledge the effort they ARE puttin
   const completion = await openai.chat.completions.create({
     model: "gpt-4o-mini",
     messages: [
-      { role: "system", content: systemMsg },
+      { role: "system", content: systemMsg + nameRuleOf(params) },
       { role: "user", content: prompt }
     ],
     max_tokens: 130,
@@ -2281,7 +2287,7 @@ export async function generateIntervalCoaching(params: {
     const completion = await openai.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
-        { role: "system", content: systemMsg },
+        { role: "system", content: systemMsg + nameRuleOf(params) },
         { role: "user", content: prompt }
       ],
       // Was 80 — the prompt asks for 1–2 punchy sentences plus, on recovery, a training-goal
@@ -2424,7 +2430,7 @@ CRITICAL: No GPS elevation data for this ${isWalkStruggle ? 'walk' : 'run'}. Do 
   const completion = await openai.chat.completions.create({
     model: "gpt-4o-mini",
     messages: [
-      { role: "system", content: system },
+      { role: "system", content: system + nameRuleOf(params) },
       { role: "user", content: user }
     ],
     // Was 100 — too tight for this prompt's actual output length (empathy framing + a
@@ -2530,7 +2536,7 @@ export async function generateCadenceCoaching(params: {
     const walkCompletion = await openai.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
-        { role: "system", content: walkSystemMsg },
+        { role: "system", content: walkSystemMsg + nameRuleOf(params) },
         { role: "user", content: walkPrompt }
       ],
       max_tokens: 120,
@@ -2654,7 +2660,7 @@ Their cadence is efficient right now. You may briefly acknowledge it, then pivot
   const completion = await openai.chat.completions.create({
     model: "gpt-4o-mini",
     messages: [
-      { role: "system", content: cadenceSystemMsg },
+      { role: "system", content: cadenceSystemMsg + nameRuleOf(params) },
       { role: "user", content: prompt }
     ],
     max_tokens: 200,
@@ -2990,7 +2996,7 @@ Give concise terrain-specific coaching based on their current metrics and split 
   const completion = await openai.chat.completions.create({
     model: "gpt-4o-mini",
     messages: [
-      { role: "system", content: systemPrompt },
+      { role: "system", content: systemPrompt + nameRuleOf(params) },
       { role: "user", content: prompt }
     ],
     max_tokens: 150,
@@ -4483,7 +4489,7 @@ export async function generateHeartRateCoaching(params: {
     const completion = await openai.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
-        { role: "system", content: hrSystemMsg },
+        { role: "system", content: hrSystemMsg + nameRuleOf(params) },
         { role: "user", content: prompt }
       ],
       // Was 80 for a 2-sentence ask with zone guidance — truncated mid-sentence.
@@ -6699,7 +6705,7 @@ Keep it to 2-3 spoken sentences (under 20 seconds of audio). Every word must add
     const completion = await openai.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
-        { role: "system", content: systemMsg },
+        { role: "system", content: systemMsg + nameRuleOf(params) },
         { role: "user", content: prompt }
       ],
       max_tokens: 160,
@@ -7799,7 +7805,7 @@ ${toneDirective(coachTone)}${accentDirective(coachAccent)}${runnerProfileBlock(r
   const completion = await openai.chat.completions.create({
     model: "gpt-4o-mini",
     messages: [
-      { role: "system", content: systemPrompt },
+      { role: "system", content: systemPrompt + nameRuleOf(params) },
       { role: "user", content: prompt },
     ],
     max_tokens: 80,
