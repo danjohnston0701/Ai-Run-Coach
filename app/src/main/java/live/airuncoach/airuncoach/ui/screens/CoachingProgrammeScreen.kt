@@ -1838,7 +1838,7 @@ fun AiPlanSummary(details: TrainingPlanDetails) {
                     "This plan builds your fitness step by step with mostly easy, comfortable sessions, " +
                     "so moving regularly becomes a habit you can keep."
                 else
-                "This plan will build your aerobic base through consistent Zone 2 running, " +
+                "This plan will build your aerobic base through consistent easy running (Zone 2 on our running scale, so slower than most people expect), " +
                 "develop your speed and power with targeted intensity sessions, " +
                 "and prepare you to achieve your ${formatGoalType(details.plan.goalType).lowercase()} goal.",
                 style = AppTextStyles.small,

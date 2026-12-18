@@ -127,23 +127,23 @@ function HrZonesCard({ run }: { run: Run }) {
   const total = counts.reduce((a, b) => a + b, 0);
   if (total <= 0) return null;
   const rows = [
-    { name: "Zone 5", label: "Maximum", color: "#E53935", range: `${t[3]}–${maxHr}`, secs: counts[4] },
+    { name: "Zone 5", label: "Hard", color: "#E53935", range: `${t[3]}–${maxHr}`, secs: counts[4] },
     { name: "Zone 4", label: "Threshold", color: "#FF9800", range: `${t[2]}–${t[3] - 1}`, secs: counts[3] },
-    { name: "Zone 3", label: "Aerobic", color: "#FFC107", range: `${t[1]}–${t[2] - 1}`, secs: counts[2] },
+    { name: "Zone 3", label: "Steady", color: "#FFC107", range: `${t[1]}–${t[2] - 1}`, secs: counts[2] },
     { name: "Zone 2", label: "Easy", color: "#4CAF50", range: `${t[0]}–${t[1] - 1}`, secs: counts[1] },
-    { name: "Zone 1", label: "Warm up", color: "#42A5F5", range: `< ${t[0]}`, secs: counts[0] },
+    { name: "Zone 1", label: "Recovery", color: "#42A5F5", range: `< ${t[0]}`, secs: counts[0] },
   ];
   return (
-    <ChartCard title="Heart rate zones" subtitle={`Based on max HR ${maxHr} bpm`} right={<Heart className="h-4 w-4 text-danger" />}>
+    <ChartCard title="Time in each zone" subtitle={`Your running zones, based on max heart rate ${maxHr} bpm (68–79% of max is Easy). Your watch's own zones may differ.`} right={<Heart className="h-4 w-4 text-danger" />}>
       <div className="space-y-2.5">
         {rows.map((z) => {
           const pct = (z.secs / total) * 100;
           return (
             <div key={z.name} className="grid grid-cols-[132px_1fr_auto] items-center gap-3 text-sm">
               <div>
-                <div className="font-medium text-ink">{z.name}</div>
+                <div className="font-medium text-ink">{z.label}</div>
                 <div className="text-[11px] text-ink-3">
-                  {z.label} · {z.range}
+                  {z.name} · {z.range}
                 </div>
               </div>
               <div className="h-2.5 overflow-hidden rounded-full bg-surface-3/40">

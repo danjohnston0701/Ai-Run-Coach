@@ -1508,6 +1508,8 @@ export const trainingPlans = pgTable("training_plans", {
   // The runner's training days, Monday-first 1–7 (plan-training-days.ts); null = the AI picks.
   trainingDays: jsonb("training_days").$type<number[]>(),
   longRunDay: integer("long_run_day"),
+  // Regular sessions (club runs, parkrun), Monday-first days (server/plan-regular-sessions.ts).
+  regularSessions: jsonb("regular_sessions").$type<Array<{ name: string; dayOfWeek: number; time?: string; distanceKm?: number; countsTowardWeeklyTotal: boolean }>>(),
   // Injury/safety — populated by AI when active injuries are present at plan creation time.
   // Stored as a JSON string: { medicalClearanceRequired, prerequisiteChecks, stopCriteria, progressionGates, disclaimer }
   safetyDisclaimer: text("safety_disclaimer"),

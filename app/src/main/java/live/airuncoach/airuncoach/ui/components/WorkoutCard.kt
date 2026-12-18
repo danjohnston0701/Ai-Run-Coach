@@ -119,7 +119,11 @@ fun TodayWorkoutCard(
                 }
                 // Row 2: Intensity
                 workout.intensity?.let {
-                    val zoneLabel = it.replace(Regex("^z([1-5])$")) { match -> "Zone ${match.groupValues[1].uppercase()}" }
+                    // "Easy · 124–145 bpm", effort name first (HeartRateZones.EFFORT_NAMES).
+                    val zone = Regex("^z([1-5])$").find(it)?.groupValues?.get(1)?.toIntOrNull()
+                    val zoneLabel = if (zone != null)
+                        live.airuncoach.airuncoach.domain.model.HeartRateZones.targetLabel(zone, workout.hrZoneMinBpm, workout.hrZoneMaxBpm)
+                    else it
                     PlanStatChip(R.drawable.icon_heart_vector, zoneLabel)
                 }
                 // Row 3: Pace (if available)

@@ -1,5 +1,8 @@
 package live.airuncoach.airuncoach.ui.screens
 
+import live.airuncoach.airuncoach.ui.components.AboutYourZonesSheet
+import live.airuncoach.airuncoach.ui.components.AboutZonesLink
+
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import live.airuncoach.airuncoach.util.SINGLE_SESSION_GOAL_TYPE
@@ -342,6 +345,20 @@ fun WorkoutDetailScreen(
             // HR zones only when the server gave this session one: a runner with no heart-rate
             // source gets effort targets only (server/hr-source.ts, 2026-11-23).
             val hasHeartRateZones = workout.hrZoneNumber != null || workout.hrZoneMinBpm != null
+            // Steady sessions with a heart-rate band are coached on heart rate alone; their pace is
+            // only a guide (server/hr-led-coaching.ts, 2026-12-18).
+            val isSteadyHrSession = hasHeartRateZones && workout.workoutType.lowercase() !in
+                setOf("hill_repeats", "intervals", "fartlek", "tempo", "threshold") &&
+                Regex("easy|recovery|long|aerobic|base|stride").containsMatchIn(workout.workoutType.lowercase())
+            var showZonesSheet by remember { mutableStateOf(false) }
+            if (showZonesSheet) {
+                val z = resolveZoneNumber(workout, userMaxHR)
+                AboutYourZonesSheet(
+                    zone = z, minBpm = workout.hrZoneMinBpm, maxBpm = workout.hrZoneMaxBpm,
+                    maxHr = HeartRateZones.maxHrFromZoneTop(z, workout.hrZoneMaxBpm) ?: userMaxHR.takeIf { it > 0 },
+                    onDismiss = { showZonesSheet = false },
+                )
+            }
             // ── Key stats ─────────────────────────────────────────────────────
             if (workout.workoutType != "rest") {
                 // Top row: Distance + Intensity (50/50)
@@ -359,11 +376,14 @@ fun WorkoutDetailScreen(
                         val baseZone = if (isIntervalType) resolveBaseZoneNumber(workout, userMaxHR) else peakZone
                         val peakZoneInfo = HeartRateZones.getZoneInfo(peakZone)
                         // For interval workouts show the zone range (e.g. "Z2 → Z4"), else single zone
-                        val zoneLabel = if (isIntervalType && baseZone != peakZone)
-                            "Z$baseZone → Z$peakZone" else "Zone $peakZone"
                         val effortLabel = peakZoneInfo.effort
-                        if (hasHeartRateZones) {
-                            WorkoutStatCard(label = "Intensity", value = zoneLabel, subtitleValue = effortLabel, icon = R.drawable.icon_heart_vector, modifier = Modifier.weight(1f))
+                        if (hasHeartRateZones && isIntervalType && baseZone != peakZone) {
+                            WorkoutStatCard(label = "Intensity", value = "Z$baseZone → Z$peakZone", subtitleValue = effortLabel, icon = R.drawable.icon_heart_vector, modifier = Modifier.weight(1f))
+                        } else if (hasHeartRateZones) {
+                            // Lead with the effort name and the runner's bpm; the zone number is second.
+                            val lo = workout.hrZoneMinBpm; val hi = workout.hrZoneMaxBpm
+                            val bpm = if (lo != null && hi != null && lo in 51 until hi) "$lo–$hi bpm · " else ""
+                            WorkoutStatCard(label = "Heart rate", value = HeartRateZones.effortName(peakZone), subtitleValue = "${bpm}Zone $peakZone", icon = R.drawable.icon_heart_vector, modifier = Modifier.weight(1f))
                         } else {
                             // No heart-rate source: the server sends no zone (server/hr-source.ts), so effort only.
                             WorkoutStatCard(label = "Effort", value = effortLabel, icon = R.drawable.icon_heart_vector, modifier = Modifier.weight(1f))
@@ -382,7 +402,12 @@ fun WorkoutDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.md)
                 ) {
                     workout.displayTargetPace?.let {
-                        WorkoutStatCard(label = "Target Pace", value = it, icon = R.drawable.icon_timer_vector, modifier = Modifier.weight(1f))
+                        WorkoutStatCard(
+                            label = if (isSteadyHrSession) "Pace guide" else "Target Pace",
+                            value = it,
+                            subtitleValue = if (isSteadyHrSession) "Heart rate decides, not pace" else null,
+                            icon = R.drawable.icon_timer_vector, modifier = Modifier.weight(1f),
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(Spacing.lg))
@@ -408,11 +433,14 @@ fun WorkoutDetailScreen(
                     Text(
                         if (isIntervalType && baseZone != peakZone)
                             "This session moves between zones. The recovery/base phase runs at Zone $baseZone (${HeartRateZones.getZoneInfo(baseZone).effort.lowercase()}), and the work intervals push into Zone $peakZone (${zoneInfo.effort.lowercase()}). Zone 1 is very easy recovery pace, Zone 5 is all-out sprint."
+                        else if (isSteadyHrSession)
+                            "Go by heart rate today, not pace. Slow down, or walk the climbs, whenever you need to stay in range. Our zones are set for running, so your watch's own zones may call part of this range Zone 3."
                         else
-                            "Intensity zones (1-5) guide your effort level. Zone 1 is very easy recovery pace, Zone 5 is all-out sprint. RPE (Rated Perceived Exertion) is simply how hard the effort feels to you.",
+                            "Zones 1–5 run from Recovery to Hard and are set for running, so your watch's own zones may differ. RPE (Rated Perceived Exertion) is simply how hard the effort feels to you.",
                         style = AppTextStyles.small,
                         color = Colors.textSecondary
                     )
+                    AboutZonesLink(onClick = { showZonesSheet = true })
                     Spacer(modifier = Modifier.height(Spacing.md))
 
                     // Peak zone card (work interval / session zone)
@@ -455,7 +483,9 @@ fun WorkoutDetailScreen(
                                 )
                             } else if (!basePace.isNullOrBlank() && !isIntervalType) {
                                 Text(
-                                    "Your target pace for this session: ${basePace}/km",
+                                    if (isSteadyHrSession)
+                                        "A guide only: about ${basePace}/km on a cool, flat day. Heart rate decides, and slower is fine on hills or in the heat."
+                                    else "Your target pace for this session: ${basePace}/km",
                                     style = AppTextStyles.small,
                                     color = Colors.textSecondary
                                 )
@@ -474,20 +504,20 @@ fun WorkoutDetailScreen(
                                 Spacer(modifier = Modifier.height(Spacing.sm))
                                 val hrLabel = if (workHrMin != null) "Work interval heart rate:" else "Target heart rate:"
                                 Text(hrLabel, style = AppTextStyles.small.copy(fontWeight = FontWeight.SemiBold), color = Colors.textSecondary)
-                                Text("Keep your HR between $hrMin and $hrMax bpm", style = AppTextStyles.small, color = Colors.textSecondary)
+                                Text("Keep your heart rate between $hrMin and $hrMax bpm", style = AppTextStyles.small, color = Colors.textSecondary)
                                 if (isIntervalType && workout.restHeartRateMax != null) {
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    Text("Recovery target: HR below ${workout.restHeartRateMax} bpm", style = AppTextStyles.small, color = Colors.textSecondary)
+                                    Text("Recovery target: heart rate below ${workout.restHeartRateMax} bpm", style = AppTextStyles.small, color = Colors.textSecondary)
                                 }
                             } else if (userMaxHR > 0) {
                                 val fallbackRange = HeartRateZones.getTargetHRRange(peakZone, userMaxHR)
                                 Spacer(modifier = Modifier.height(Spacing.sm))
                                 val hrLabel = if (isIntervalType) "Work interval heart rate:" else "Target heart rate:"
                                 Text(hrLabel, style = AppTextStyles.small.copy(fontWeight = FontWeight.SemiBold), color = Colors.textSecondary)
-                                Text("Keep your HR between ${fallbackRange.first} and ${fallbackRange.last} bpm", style = AppTextStyles.small, color = Colors.textSecondary)
+                                Text("Keep your heart rate between ${fallbackRange.first} and ${fallbackRange.last} bpm", style = AppTextStyles.small, color = Colors.textSecondary)
                                 if (isIntervalType && workout.restHeartRateMax != null) {
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    Text("Recovery target: HR below ${workout.restHeartRateMax} bpm", style = AppTextStyles.small, color = Colors.textSecondary)
+                                    Text("Recovery target: heart rate below ${workout.restHeartRateMax} bpm", style = AppTextStyles.small, color = Colors.textSecondary)
                                 }
                             }
 
@@ -524,7 +554,7 @@ fun WorkoutDetailScreen(
                                 if (workout.restHeartRateMax != null) {
                                     Spacer(modifier = Modifier.height(Spacing.sm))
                                     Text("Recovery heart rate:", style = AppTextStyles.small.copy(fontWeight = FontWeight.SemiBold), color = Colors.textSecondary)
-                                    Text("HR below ${workout.restHeartRateMax} bpm", style = AppTextStyles.small, color = Colors.textSecondary)
+                                    Text("Heart rate below ${workout.restHeartRateMax} bpm", style = AppTextStyles.small, color = Colors.textSecondary)
                                 }
                             }
                         }

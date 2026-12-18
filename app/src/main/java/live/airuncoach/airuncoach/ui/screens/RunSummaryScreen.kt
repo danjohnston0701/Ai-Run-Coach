@@ -2,6 +2,9 @@
 
 package live.airuncoach.airuncoach.ui.screens
 
+import live.airuncoach.airuncoach.ui.components.AboutYourZonesSheet
+import live.airuncoach.airuncoach.ui.components.AboutZonesLink
+
 
 import live.airuncoach.airuncoach.domain.model.HeartRateZones
 import live.airuncoach.airuncoach.ui.components.SessionBreakdownCard
@@ -5794,11 +5797,11 @@ private fun HeartRateZonesCardFlagship(heartRateData: List<Int>?) {
                 }
 
                 val zones = listOf(
-                    Triple("Zone 5", "Maximum", (z5.toInt()..maxHr)),
+                    Triple("Zone 5", "Hard", (z5.toInt()..maxHr)),
                     Triple("Zone 4", "Threshold", (z4.toInt()..(z5.toInt() - 1))),
-                    Triple("Zone 3", "Aerobic", (z3.toInt()..(z4.toInt() - 1))),
+                    Triple("Zone 3", "Steady", (z3.toInt()..(z4.toInt() - 1))),
                     Triple("Zone 2", "Easy", (z2.toInt()..(z3.toInt() - 1))),
-                    Triple("Zone 1", "Warm Up", (0..(z2.toInt() - 1))),
+                    Triple("Zone 1", "Recovery", (0..(z2.toInt() - 1))),
                 )
 
                 zones.forEach { (name, label, range) ->
@@ -5806,7 +5809,7 @@ private fun HeartRateZonesCardFlagship(heartRateData: List<Int>?) {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("$name • $label", style = AppTextStyles.body, color = Colors.textSecondary)
+                        Text("$label · $name", style = AppTextStyles.body, color = Colors.textSecondary)
                         Text("${pct(range)}%", style = AppTextStyles.body, color = Colors.textSecondary)
                     }
                 }
@@ -6815,7 +6818,7 @@ private fun HRPaceScatterCard(run: RunSession, userAge: Int?) {
             val avgHr = points.map { it.hrBpm }.average().roundToInt()
             val zone2Points = points.count { it.zone == 2 }
             val zone3PlusPoints = points.count { it.zone >= 3 }
-            val dominantZone = if (zone2Points > zone3PlusPoints) "Zone 2 (aerobic)" else "Zone ${points.groupBy { it.zone }.maxByOrNull { it.value.size }?.key ?: 2}"
+            val dominantZone = if (zone2Points > zone3PlusPoints) "Easy (Zone 2)" else (points.groupBy { it.zone }.maxByOrNull { it.value.size }?.key ?: 2).let { z -> "${HeartRateZones.effortName(z)} (Zone $z)" }
             Text(
                 "Avg HR: $avgHr bpm · Most time in $dominantZone",
                 style = AppTextStyles.caption,
@@ -6855,11 +6858,11 @@ private fun HeartRateZonesVisualCard(heartRateData: List<Int>?, run: RunSession?
         val z2 = (HeartRateZones.ZONE_BOUNDS[1] * maxHr).toInt(); val z3 = (HeartRateZones.ZONE_BOUNDS[2] * maxHr).toInt()
         val z4 = (HeartRateZones.ZONE_BOUNDS[3] * maxHr).toInt(); val z5 = (HeartRateZones.ZONE_BOUNDS[4] * maxHr).toInt()
         zones = listOf(
-            ZoneInfo("Zone 5","Maximum",  Color(0xFFE53935), z5..maxHr,   ((t5*100)/total).toInt(), t5),
+            ZoneInfo("Zone 5","Hard",  Color(0xFFE53935), z5..maxHr,   ((t5*100)/total).toInt(), t5),
             ZoneInfo("Zone 4","Threshold",Color(0xFFFF9800), z4 until z5, ((t4*100)/total).toInt(), t4),
-            ZoneInfo("Zone 3","Aerobic",  Color(0xFFFFC107), z3 until z4, ((t3*100)/total).toInt(), t3),
+            ZoneInfo("Zone 3","Steady",  Color(0xFFFFC107), z3 until z4, ((t3*100)/total).toInt(), t3),
             ZoneInfo("Zone 2","Easy",     Color(0xFF4CAF50), z2 until z3, ((t2*100)/total).toInt(), t2),
-            ZoneInfo("Zone 1","Warm Up",  Color(0xFF42A5F5), 0 until z2,  ((t1*100)/total).toInt(), t1),
+            ZoneInfo("Zone 1","Recovery",  Color(0xFF42A5F5), 0 until z2,  ((t1*100)/total).toInt(), t1),
         )
         sourceLabel = "Server-computed zones"
     } else {
@@ -6872,11 +6875,11 @@ private fun HeartRateZonesVisualCard(heartRateData: List<Int>?, run: RunSession?
         val z4 = (HeartRateZones.ZONE_BOUNDS[3] * maxHr).toInt(); val z5 = (HeartRateZones.ZONE_BOUNDS[4] * maxHr).toInt()
         val total = hr.size
         zones = listOf(
-            Triple("Zone 5","Maximum",  Color(0xFFE53935)) to (z5..maxHr),
+            Triple("Zone 5","Hard",  Color(0xFFE53935)) to (z5..maxHr),
             Triple("Zone 4","Threshold",Color(0xFFFF9800)) to (z4 until z5),
-            Triple("Zone 3","Aerobic",  Color(0xFFFFC107)) to (z3 until z4),
+            Triple("Zone 3","Steady",  Color(0xFFFFC107)) to (z3 until z4),
             Triple("Zone 2","Easy",     Color(0xFF4CAF50)) to (z2 until z3),
-            Triple("Zone 1","Warm Up",  Color(0xFF42A5F5)) to (0 until z2),
+            Triple("Zone 1","Recovery",  Color(0xFF42A5F5)) to (0 until z2),
         ).map { (info, range) ->
             val count = hr.count { it in range }
             ZoneInfo(info.first, info.second, info.third, range,
@@ -6892,12 +6895,17 @@ private fun HeartRateZonesVisualCard(heartRateData: List<Int>?, run: RunSession?
         border = BorderStroke(1.dp, Colors.border.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Heart Rate Zones", style = AppTextStyles.body.copy(fontWeight = FontWeight.ExtraBold), color = Colors.textPrimary)
-            Text("$sourceLabel · max HR $maxHr bpm", style = AppTextStyles.caption, color = Colors.textMuted)
+            var showZonesSheet by remember { mutableStateOf(false) }
+            if (showZonesSheet) {
+                AboutYourZonesSheet(zone = null, minBpm = null, maxBpm = null, maxHr = maxHr, onDismiss = { showZonesSheet = false })
+            }
+            Text("Time in each zone", style = AppTextStyles.body.copy(fontWeight = FontWeight.ExtraBold), color = Colors.textPrimary)
+            Text("Your running zones, based on max heart rate $maxHr bpm. Your watch's own zones may differ.", style = AppTextStyles.caption, color = Colors.textMuted)
+            AboutZonesLink(onClick = { showZonesSheet = true })
             zones.forEach { zone ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${zone.name} • ${zone.label}", style = AppTextStyles.caption.copy(fontWeight = FontWeight.SemiBold), color = Colors.textPrimary)
+                        Text("${zone.label} · ${zone.name}", style = AppTextStyles.caption.copy(fontWeight = FontWeight.SemiBold), color = Colors.textPrimary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(formatSecondsToHMS(zone.timeSeconds), style = AppTextStyles.caption, color = Colors.textSecondary)
                             Text("${zone.percent}%", style = AppTextStyles.caption.copy(fontWeight = FontWeight.Bold), color = zone.color)

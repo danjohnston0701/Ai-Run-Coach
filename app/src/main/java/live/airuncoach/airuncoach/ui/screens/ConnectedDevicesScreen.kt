@@ -693,6 +693,13 @@ private fun WatchFeatureChips() {
                 }
             }
         }
+        // Watches' built-in zones use a general-fitness scale (Zone 2 = 60–70% of max); ours are
+        // set for running (HeartRateZones.ZONE_BOUNDS). 2026-12-18.
+        Text(
+            "Your watch's built-in heart rate zones may not match your plan's. During a session, the Ai Run Coach watch app uses your plan's zones.",
+            style = AppTextStyles.caption,
+            color = Colors.textMuted,
+        )
     }
 }
 

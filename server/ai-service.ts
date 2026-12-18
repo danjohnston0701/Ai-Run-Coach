@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { tanakaMaxHR, zoneForHR, ZONE_BOUNDS } from "./heart-rate-zones";
 import { classifySession } from "./plan-quality";
+import { isHrLedCue, isSteadySessionType, isFinalStretchType, isCompletionType, finalStretchLine, completionLine, hrLedPromptBlock, hrLedViolation, hrBandStatus, hrLedFallback, isWalkingOrClimbing } from "./hr-led-coaching";
 import { COACHING_PHASE_PROMPT, determinePhase, type CoachingPhase } from "../shared/coaching-statements";
 import { runnerProfileBlock, profileIndicatesRaceDay, accountDataWindowNote } from "./runner-profile-service";
 import { resolveActivityType, activityVocab } from "./coaching-activity";
@@ -7589,6 +7590,25 @@ export async function generateSessionTriggerMessage(params: {
   const safeSessionPhase = sessionPhase || 'main';
   const safeDistanceKm = typeof distanceKm === 'number' ? distanceKm : 0;
 
+  // Easy / recovery / long runs with a heart-rate band are coached on heart rate alone
+  // (hr-led-coaching.ts). The finish is never a correction: fixed lines, no AI.
+  const hrLed = isHrLedCue({ sessionType, phaseHRMax, currentRepNumber });
+  const steadySession = isSteadySessionType(sessionType) && !currentRepNumber;
+  const finalKey = [safeTriggerType, triggerId ?? ''].find(isFinalStretchType);
+  if (steadySession && finalKey) {
+    return finalStretchLine(finalKey, Math.round(safeDistanceKm * 10));
+  }
+  // Over the band while walking a climb: they're already doing the right thing. Say that, in a
+  // fixed line (the model kept answering "ease your effort" to someone walking up a 9% hill).
+  if (hrLed && /hr_zone_high|hr_high|heart_rate_high/.test(safeTriggerType) &&
+      hrBandStatus(currentHR, phaseHRMin, phaseHRMax) === 'above' && isWalkingOrClimbing(currentCadence, currentGrade)) {
+    return hrLedFallback({ triggerType: safeTriggerType, hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number,
+      cadence: currentCadence, grade: currentGrade, distanceKm: safeDistanceKm, targetDistanceKm, runnerName });
+  }
+  if (steadySession && isCompletionType(safeTriggerType)) {
+    return completionLine(safeDistanceKm, targetDistanceKm, runnerName, resolveActivityType(params) === 'walk');
+  }
+
   const hrTrendDirection   = params.hrTrendDirection;
   const paceTrendDirection = params.paceTrendDirection;
   const isAthleteAlreadyResponding = params.isAthleteAlreadyResponding ?? false;
@@ -7617,7 +7637,9 @@ export async function generateSessionTriggerMessage(params: {
         : `IN ZONE — ${currentHR} bpm (range ${phaseHRMin ?? '?'}–${phaseHRMax} bpm)`
     : currentHR > 0 ? `${currentHR} bpm (no zone target set)` : "unavailable";
 
-  const paceStatus = (phasePaceMinSecPerKm || phasePaceMaxSecPerKm) && currentPaceSecPerKm
+  const paceStatus = hrLed
+    ? `${paceFormatted} — information only. Heart rate decides this session; pace is a result, not a target.`
+    : (phasePaceMinSecPerKm || phasePaceMaxSecPerKm) && currentPaceSecPerKm
     ? phasePaceMaxSecPerKm && currentPaceSecPerKm > phasePaceMaxSecPerKm
       ? `SLOWER than target — ${paceFormatted} vs ceiling ${formatPaceForPrompt(phasePaceMaxSecPerKm)} (+${currentPaceSecPerKm - phasePaceMaxSecPerKm}s/km too slow)`
       : phasePaceMinSecPerKm && currentPaceSecPerKm < phasePaceMinSecPerKm
@@ -7674,9 +7696,10 @@ export async function generateSessionTriggerMessage(params: {
 
   const sessionContextBlock = [
     sessionInstructions ? `WORKOUT DESCRIPTION: ${sessionInstructions}` : null,
-    preRunBrief ? `PRE-RUN BRIEF (what the athlete was told): "${preRunBrief}"` : null,
+    // A brief or structure quoting a pace band would put the pace target back into a heart-rate-led prompt.
+    preRunBrief && !(hrLed && /per kilomet|\/km|\d:\d\d/i.test(preRunBrief)) ? `PRE-RUN BRIEF (what the athlete was told): "${preRunBrief}"` : null,
     whyThisSession ? `WHY THIS SESSION: ${whyThisSession}` : null,
-    phasesSummary ? `FULL SESSION STRUCTURE: ${phasesSummary}` : null,
+    phasesSummary ? `FULL SESSION STRUCTURE: ${hrLed ? phasesSummary.replace(/\s*@\d+:\d{2}-\d+:\d{2}\/km/g, '') : phasesSummary}` : null,
     cueingStrategy ? `COACHING STRATEGY: ${cueingStrategy}` : null,
     (totalSessionDurationMin || totalSessionDistanceKm)
       ? `SESSION TARGETS: ${totalSessionDistanceKm ? `${totalSessionDistanceKm}km total` : ''} ${totalSessionDurationMin ? `${totalSessionDurationMin} min total` : ''}`.trim()
@@ -7713,7 +7736,7 @@ ${splitSummary}
 
 Phase targets: ${[
   phaseHRMin || phaseHRMax ? `heart rate ${phaseHRMin ?? '?'}–${phaseHRMax ?? '?'} bpm` : null,
-  targetPaceRange ? `pace ${targetPaceRange}` : null,
+  targetPaceRange && !hrLed ? `pace ${targetPaceRange}` : null,
 ].filter(Boolean).join(', ') || 'none specified'}
 ${recentMessagesBlock}
 
@@ -7751,7 +7774,9 @@ Deliver ONE message (max 20 words, spoken aloud) that reacts to what is ACTUALLY
 - Use session memory to pick the most valuable coaching focus for THIS moment — vary topics, don't repeat
 - Write "heart rate" never "HR"
 ${PACE_FORMAT_RULE}
-${VARIETY_INSTRUCTION}`;
+${VARIETY_INSTRUCTION}${hrLed ? `
+
+${hrLedPromptBlock({ hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number, cadence: currentCadence, grade: currentGrade, triggerType: safeTriggerType, elapsedMin: elapsedMinutes })}` : ''}`;
 
   const systemPrompt = `You are ${coachName}, a ${coachTone} ${triggerCoachLabel} with full knowledge of this ${triggerPersonLabel}'s training session objectives.${triggerWalkProhibition}
 You have been given the complete session context above — use it. A tempo trigger is not the same as an easy session trigger. An interval session rep 3 of 5 message should acknowledge where they are in the session.
@@ -7769,8 +7794,19 @@ ${toneDirective(coachTone)}${accentDirective(coachAccent)}${runnerProfileBlock(r
     temperature: 0.7,
   });
 
-  return completion.choices[0].message.content?.trim()
-    ?? `Heart rate at ${currentHR}${phaseHRMax && currentHR > phaseHRMax ? ` — ease back, over your zone ceiling of ${phaseHRMax}` : ' — keep this effort'}.`;
+  const reply = completion.choices[0].message.content?.trim() ?? '';
+  if (hrLed) {
+    // The model still slips a pace back in now and then; a broken reply is never spoken.
+    const why = hrLedViolation(reply, hrBandStatus(currentHR, phaseHRMin, phaseHRMax));
+    if (why) {
+      console.log(`[SessionTrigger] HR-led reply replaced (${why}) [${safeTriggerType}]: "${reply}"`);
+      return hrLedFallback({ triggerType: safeTriggerType, hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number,
+        cadence: currentCadence, grade: currentGrade, distanceKm: safeDistanceKm, targetDistanceKm, runnerName,
+        isWalk: isTriggerWalk });
+    }
+  }
+  return reply
+    || `Heart rate at ${currentHR}${phaseHRMax && currentHR > phaseHRMax ? ` — ease back, over your zone ceiling of ${phaseHRMax}` : ' — keep this effort'}.`;
 }
 
 /**

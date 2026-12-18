@@ -627,3 +627,29 @@ export function deriveRunFields(
   };
   return { patch, legacy };
 }
+
+/**
+ * When a phone upload merges into a run the watch saved first (2026-12-18). The watch run's
+ * blanks are filled straight away by the derived-field pass (ai_coach_enabled false,
+ * workout_type "free", recording_source "garmin_watch", a time-of-day name), so the merges'
+ * "only fill a gap" rule never let the phone's real values in: Daniel's coached plan run was
+ * saved as "Lunch Run", AI coach off, no time in zones. Only the phone knows these, so its values
+ * win over those defaults. Mutates `merge`.
+ */
+export function phoneWinsOverWatchDefaults(existing: Record<string, any>, phone: Record<string, any>, merge: Record<string, any>): void {
+  // Coaching notes mean the coach spoke, whatever flag came with them.
+  const notes = Array.isArray(phone.aiCoachingNotes) && phone.aiCoachingNotes.length > 0;
+  const ai = notes ? true : (phone.aiCoachEnabled ?? phone.ai_coach_enabled);
+  if (typeof ai === "boolean" && existing.aiCoachEnabled !== ai) merge.aiCoachEnabled = ai;
+  const wt = typeof phone.workoutType === "string" ? phone.workoutType.trim() : "";
+  if (wt && !NON_PLAN_WORKOUT_TYPES.has(wt.toLowerCase()) && (!existing.workoutType || NON_PLAN_WORKOUT_TYPES.has(String(existing.workoutType).toLowerCase()))) {
+    merge.workoutType = wt;
+  }
+  const zones = [1, 2, 3, 4, 5].map(z => phone[`timeInZone${z}`]);
+  const existingZones = [1, 2, 3, 4, 5].map(z => existing[`timeInZone${z}`]);
+  if (zones.every(v => typeof v === "number" && v >= 0) && zones.some(v => v > 0) && existingZones.every(v => v == null)) {
+    zones.forEach((v, i) => { merge[`timeInZone${i + 1}`] = Math.round(v); });
+  }
+  const src = String(existing.recordingSource ?? "");
+  if (src === "garmin_watch" || src === "wear_os_watch" || src === "apple_watch") merge.recordingSource = `phone_${src}`;
+}

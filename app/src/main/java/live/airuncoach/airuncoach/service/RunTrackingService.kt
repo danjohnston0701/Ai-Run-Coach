@@ -474,6 +474,13 @@ class RunTrackingService : Service(), SensorEventListener {
     private var hrZoneExceededMax: Int = 0
     private var lastHrRecoveryAcknowledgedAtKm: Double = -5.0  // Distance when last ack fired
 
+    // Heart-rate-led steady sessions (easy / recovery / long, no reps; Daniel's Zone 2 run,
+    // 2026-12-18): 18 heart-rate cues in 38 min as his heart rate hovered either side of 145.
+    // A high alert now needs heart rate over the ceiling for 20 s, HR cues are 3 min apart,
+    // and "back in range" waits until it is clearly back (ceiling − 3), at least 60 s on.
+    private var hrOverCeilingSinceMs: Long = 0L
+    private var lastHrCueMs: Long = 0L
+
     // ── Rolling pace buffer (for trend detection) ──────────────────────────────
     // The last PACE_TREND_WINDOW pace readings (sec/km) from GPS updates.
     // Used to detect whether the athlete is already slowing when HR zone high fires.
@@ -1130,6 +1137,17 @@ class RunTrackingService : Service(), SensorEventListener {
         private val _phaseStrip = MutableStateFlow<PhaseStripState?>(null)
         val phaseStrip: StateFlow<PhaseStripState?> = _phaseStrip
 
+        /** The session's heart-rate range right now, for the run screen's heart-rate strip
+         *  (2026-12-18). Null when the session has no heart-rate target. */
+        data class HrBandState(
+            val minBpm: Int?,
+            val maxBpm: Int,
+            val effortName: String,   // "Easy", from HeartRateZones.EFFORT_NAMES
+            val hrLed: Boolean,       // heart rate decides this session; pace is only a guide
+        )
+        private val _hrBand = MutableStateFlow<HrBandState?>(null)
+        val hrBand: StateFlow<HrBandState?> = _hrBand
+
         // Talk-to-Coach trigger — set to true when watch taps to request coach conversation.
         // Observed by RunSessionViewModel; reset to false after handled.
         private val _watchTalkToCoachRequest = MutableStateFlow(false)
@@ -1592,6 +1610,25 @@ class RunTrackingService : Service(), SensorEventListener {
     // cue waits this long into a walk break — HR lags the change of effort by a minute or more.
     private val REACTIVE_AFTER_TRANSITION_QUIET_MS = 30_000L
     private val RECOVERY_HR_HIGH_GRACE_SEC = 90.0
+    private val HR_LED_SUSTAIN_MS = 20_000L
+    private val HR_LED_MIN_GAP_MS = 180_000L
+    private val HR_LED_ACK_MIN_AFTER_MS = 60_000L
+    private val HR_LED_ACK_MARGIN_BPM = 3
+
+    /**
+     * Easy / recovery / long session with no reps: coached on heart rate alone, with calmer
+     * heart-rate alerts. Mirrors the server's isHrLedPlan (server/hr-led-coaching.ts) and iOS
+     * RunSessionViewModel.isHrLedSteadyPlan — change all three together.
+     */
+    private fun isHrLedSteadyPlan(plan: live.airuncoach.airuncoach.network.model.DynamicSessionCoachingPlan): Boolean {
+        val t = (plan.sessionType ?: "").lowercase()
+        if (t.contains("walk_run") || t.contains("run_walk")) return false
+        val steady = t.contains("easy") || t.contains("recovery") || t.contains("long") ||
+            t.contains("aerobic") || t.contains("base") || t.contains("stride")
+        if (!steady) return false
+        if (plan.phases.any { (it.repetitions ?: 1) > 1 }) return false
+        return plan.phases.any { (it.targetHRMax ?: 0) > 0 } || (plan.targetMetrics.mainEffortHRMax ?: 0) > 0
+    }
 
     // Whether there is an active coaching plan (either system) — used to suppress generic prompts
     private val isCoachingPlanActive: Boolean
@@ -1923,7 +1960,7 @@ class RunTrackingService : Service(), SensorEventListener {
                     hrAtTimelineEntryStart = null
                     headsUpFiredEntries.clear()
                     dynamicCurrentPhase = null
-                    _phaseStrip.value = null
+                    _phaseStrip.value = null; _hrBand.value = null
                     recordedPhases.clear()
                     lastExpandedTimeline = emptyList()
                     dynamicCurrentPhaseName = null
@@ -2222,7 +2259,7 @@ class RunTrackingService : Service(), SensorEventListener {
         isInWatchStandby = false
         preCacheSystemAudio()  // Warm the pause/resume audio cache before any pause can happen
         _currentRunSession.value = null  // Clear stale data from previous run
-        _phaseStrip.value = null
+        _phaseStrip.value = null; _hrBand.value = null
         _uploadComplete.value = null
         _isServiceRunning.value = true
         _firstGpsPoint.value = null      // Reset route recognition for new run
@@ -2335,6 +2372,8 @@ class RunTrackingService : Service(), SensorEventListener {
         hrTrendBuffer.clear()
         hrZoneExceededMax = 0
         lastHrRecoveryAcknowledgedAtKm = -5.0
+        hrOverCeilingSinceMs = 0L
+        lastHrCueMs = 0L
         recentPaceSecPerKm.clear()
         // Reset watch dynamics accumulators
         watchGctSum = 0f;    watchGctCount = 0
@@ -4716,6 +4755,7 @@ class RunTrackingService : Service(), SensorEventListener {
         hasCoachingFiredThisTick = false
 
         publishPhaseStrip(displayDistanceKm)
+        publishHrBand()
 
         // ── 25/50/75% CHECK-INS — on time or not at all (see ProgressMilestones) ──
         // Evaluated before every other cue so a milestone inside its few-second window gets first
@@ -6862,7 +6902,7 @@ class RunTrackingService : Service(), SensorEventListener {
         // we should leave the state intact for the START_STICKY restart to find it.
         if (!isTracking) {
             _currentRunSession.value = null
-            _phaseStrip.value = null
+            _phaseStrip.value = null; _hrBand.value = null
             Log.d("RunTrackingService", "onDestroy: cleared companion _currentRunSession (was not tracking)")
         }
         // Tell the watch if a run ended without stopTracking(). Not while one is live or paused:
@@ -7493,6 +7533,13 @@ class RunTrackingService : Service(), SensorEventListener {
         // Base phase name (without rep suffix) — used for "phase == recovery_walk" conditions
         val currentPhaseBaseName = currentPhase?.name
 
+        val hrLedSteady = isHrLedSteadyPlan(plan)
+        if (hrLedSteady) {
+            val over = phaseHRMax != null && currentHeartRate > 0 &&
+                currentHeartRate > phaseHRMax * HR_ZONE_BUFFER_MULTIPLIER
+            hrOverCeilingSinceMs = if (over) (if (hrOverCeilingSinceMs == 0L) now else hrOverCeilingSinceMs) else 0L
+        }
+
         // ═══════════════════════════════════════════════════════════════════════
         // PASS 1 — PROGRESS TRIGGERS (frequency="once", not yet fired)
         // ═══════════════════════════════════════════════════════════════════════
@@ -7686,6 +7733,13 @@ class RunTrackingService : Service(), SensorEventListener {
                 // (Damion heard "walk until your breathing settles" mid-walk, 2026-10-10).
                 val isHrHigh = trigger.type.contains("hr_zone_high") || trigger.type.contains("hr_high") ||
                     trigger.type.contains("heart_rate_high")
+                val isHrCondition = isHrHigh || Regex("(^|\\s)hr\\s*[<>]").containsMatchIn(trigger.condition)
+                if (hrLedSteady && isHrCondition) {
+                    // Calmer heart-rate alerts on steady sessions (see hrOverCeilingSinceMs).
+                    if (isHrHigh && (hrOverCeilingSinceMs == 0L || now - hrOverCeilingSinceMs < HR_LED_SUSTAIN_MS)) continue
+                    if (lastHrCueMs > 0L && now - lastHrCueMs < HR_LED_MIN_GAP_MS) continue
+                    lastHrCueMs = now
+                }
                 var triggerToFire = trigger
                 if (isHrHigh && !dynamicPhaseIsWorkInterval && dynamicCurrentPhaseName != null) {
                     val recoverySec = (currentWatchClockMs() / 60_000.0 - dynamicPhaseTimeStartMin) * 60.0
@@ -7740,7 +7794,10 @@ class RunTrackingService : Service(), SensorEventListener {
             currentHeartRate <= hrZoneExceededMax &&
             computeHRTrend() != "rising" &&
             (currentDistanceKm - lastHrRecoveryAcknowledgedAtKm) >= HR_RECOVERY_ACK_MIN_KM &&
-            isHRReadingConfident()) {
+            isHRReadingConfident() &&
+            (!hrLedSteady || (currentHeartRate <= hrZoneExceededMax - HR_LED_ACK_MARGIN_BPM &&
+                now - lastHrCueMs >= HR_LED_ACK_MIN_AFTER_MS))) {
+            if (hrLedSteady) lastHrCueMs = now
 
             val recoveryTrigger = live.airuncoach.airuncoach.network.model.DynamicCoachingTrigger(
                 id = "hr_recovery_ack",
@@ -7986,15 +8043,16 @@ class RunTrackingService : Service(), SensorEventListener {
                         phaseName = phaseName,
                         overrideAudio = response.audio,
                         overrideAudioFormat = response.format,
+                        slotClaimed = true,
                     )
                 } else {
                     Log.w("RunTrackingService", "⚠️ Live trigger timed out or skipped — using fallback for [${trigger.type}]")
-                    fireDynamicTrigger(fallbackMessage, trigger.type, phaseName)
+                    fireDynamicTrigger(fallbackMessage, trigger.type, phaseName, slotClaimed = true)
                 }
             } catch (e: Exception) {
                 if (deliverIf != null && !deliverIf()) return@launch
                 Log.w("RunTrackingService", "⚠️ Live trigger API failed (${e.message}) — using fallback for [${trigger.type}]")
-                fireDynamicTrigger(fallbackMessage, trigger.type, phaseName)
+                fireDynamicTrigger(fallbackMessage, trigger.type, phaseName, slotClaimed = true)
             }
         }
     }
@@ -8479,6 +8537,28 @@ class RunTrackingService : Service(), SensorEventListener {
         )
         if (_phaseStrip.value != state) _phaseStrip.value = state
         sendPhaseToWatches(state)
+    }
+
+    /** Heart-rate range of the current phase (or the plan's main effort), every tick. */
+    private fun publishHrBand() {
+        val plan = dynamicCoachingPlan
+        val phase = dynamicCurrentPhase
+        val max = (phase?.targetHRMax ?: plan?.targetMetrics?.mainEffortHRMax)?.takeIf { it > 0 }
+        val state = if (plan == null || max == null) null else {
+            val min = (phase?.targetHRMin ?: plan.targetMetrics.mainEffortHRMin)?.takeIf { it in 40 until max }
+            // The phase's effort word, in the zone names used everywhere (HeartRateZones.EFFORT_NAMES).
+            val effort = (phase?.effort ?: plan.phases.firstOrNull { it.targetHRMax != null }?.effort ?: "").lowercase()
+            val name = when {
+                effort.contains("recover") -> "Recovery"
+                effort.contains("easy") -> "Easy"
+                effort.contains("moderate") || effort.contains("steady") -> "Steady"
+                effort.contains("threshold") || effort.contains("tempo") -> "Threshold"
+                effort.contains("hard") || effort.contains("max") -> "Hard"
+                else -> "Target"
+            }
+            HrBandState(min, max, name, isHrLedSteadyPlan(plan))
+        }
+        if (_hrBand.value != state) _hrBand.value = state
     }
 
     private var lastWatchPhaseLabel: String? = null
@@ -9169,9 +9249,14 @@ class RunTrackingService : Service(), SensorEventListener {
         // Pre-fetched audio from live AI response — skips Polly lookup if provided
         overrideAudio: String? = null,
         overrideAudioFormat: String? = null,
+        // True when the slot was claimed when the cue was requested (fireLiveTriggerMessage).
+        // Its reply lands on a background thread; a fast one (a cooldown skip, ~0.3 s) used to
+        // arrive before the next tick cleared hasCoachingFiredThisTick and was silently dropped.
+        // Likely why Daniel's km-split cues never played (2026-12-18).
+        slotClaimed: Boolean = false,
     ) {
         if (!aiCoachEnabledForSession) return
-        if (hasCoachingFiredThisTick) return
+        if (hasCoachingFiredThisTick && !slotClaimed) return
         hasCoachingFiredThisTick = true
         recordCoachingFired()
 

@@ -125,6 +125,14 @@ export function consistencyFraction(run: Run): number | null {
  */
 export const ZONE_BOUNDS = [0.55, 0.68, 0.79, 0.87, 0.93, 1.0] as const;
 
+/**
+ * The one set of effort names for zones 1–5 (2026-12-18). Lead with the name and the runner's bpm;
+ * the zone number comes second, because Google and most watches use a general-fitness scale
+ * (Zone 2 = 60–70% of max). Android HeartRateZones.EFFORT_NAMES, iOS HeartRateZoneModel.effortNames.
+ */
+export const ZONE_EFFORT_NAMES = ["Recovery", "Easy", "Steady", "Threshold", "Hard"] as const;
+export const zoneEffortName = (zone: number) => ZONE_EFFORT_NAMES[Math.min(5, Math.max(1, Math.round(zone))) - 1];
+
 export function hrZoneOf(hr: number, maxHr: number) {
   if (maxHr <= 0) return 1;
   const pct = hr / maxHr;

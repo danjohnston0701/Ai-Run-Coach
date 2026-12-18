@@ -162,6 +162,13 @@ export async function checkCooldown(
   if (endpointName === 'session-trigger-live' && isPlanStructureCue(triggerType)) {
     return { allowed: true, isMilestone: true };
   }
+  // Plan progress cues (km splits, halfway, final stretch) happen once at a point the runner
+  // passes. Refusing one lost it: the phone fires each only once. Daniel's Zone 2 run
+  // (2026-12-18) had no km split or halfway cue at all — each heart-rate cue counts as a
+  // milestone and opened a 45 s quiet window that the progress cue then fell into.
+  if (endpointName === 'session-trigger-live' && isPlanProgressCue(triggerType, body.triggerId)) {
+    return { allowed: true, isMilestone: true };
+  }
 
   // ── 2. User-setting-gated milestones ────────────────────────────────────────
   // 500m check-in (first 500m into the run)
@@ -214,6 +221,12 @@ export async function checkCooldown(
 export function isPlanStructureCue(triggerType: string | null | undefined): boolean {
   const t = String(triggerType ?? '');
   return /^(rep_start|recovery_start|rep_end|rep_midpoint|phase_start|phase_end|session_complete|session_end|hr_zone_high|hr_high|heart_rate_high|hr_recovery_acknowledgement)/.test(t);
+}
+
+/** Session-plan progress cues: once-only moments at a distance the runner passes. */
+export function isPlanProgressCue(triggerType: string | null | undefined, triggerId?: string | null): boolean {
+  const t = `${triggerType ?? ''} ${triggerId ?? ''}`;
+  return /\b(progress_update|performance_summary|km_split\w*|milestone|halfway\w*|final_(500|250|100)m\w*)\b/.test(t);
 }
 
 /**

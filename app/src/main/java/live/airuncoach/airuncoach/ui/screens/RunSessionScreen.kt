@@ -406,6 +406,8 @@ fun RunSessionScreen(
     // Phased sessions (warm-up / reps / recoveries / cool-down): where the runner is, from the
     // service's timeline — the same one the coach announces from.
     val phaseStrip by live.airuncoach.airuncoach.service.RunTrackingService.phaseStrip.collectAsState()
+    // The session's heart-rate range against live heart rate (2026-12-18).
+    val hrBand by live.airuncoach.airuncoach.service.RunTrackingService.hrBand.collectAsState()
 
     // ✅ NEW ARCHITECTURE
     Scaffold(
@@ -612,6 +614,7 @@ fun RunSessionScreen(
                         )
 
                         phaseStrip?.let { PhaseStrip(it, Modifier.padding(horizontal = Spacing.md).padding(top = Spacing.sm)) }
+                        hrBand?.let { HrBandStrip(it, runState.heartRate.toIntOrNull() ?: 0, Modifier.padding(horizontal = Spacing.md).padding(top = Spacing.sm)) }
 
                         // 1B️⃣ Interval Phase Display (if interval training)
                         if (phaseStrip == null && runState.isIntervalWorkout && runState.intervalPhase != null) {
@@ -655,6 +658,7 @@ fun RunSessionScreen(
                         )
 
                         phaseStrip?.let { PhaseStrip(it, Modifier.padding(horizontal = Spacing.md).padding(top = Spacing.sm)) }
+                        hrBand?.let { HrBandStrip(it, runState.heartRate.toIntOrNull() ?: 0, Modifier.padding(horizontal = Spacing.md).padding(top = Spacing.sm)) }
 
                         GarminElitePlusDashboard(
                             time = runState.time,
@@ -683,6 +687,7 @@ fun RunSessionScreen(
                         )
 
                         phaseStrip?.let { PhaseStrip(it, Modifier.padding(horizontal = Spacing.md).padding(top = Spacing.sm)) }
+                        hrBand?.let { HrBandStrip(it, runState.heartRate.toIntOrNull() ?: 0, Modifier.padding(horizontal = Spacing.md).padding(top = Spacing.sm)) }
 
                         FreeRunEliteDashboard(
                             time = runState.time,
@@ -3518,6 +3523,79 @@ internal fun RunSavingOverlay(activityType: String = "run") {
  * the target pace on work entries and what comes next. Work entries are red-tinted, recoveries,
  * warm-up and cool-down green. iOS `PhaseStripView` (HomeScreens.swift) mirrors it.
  */
+/**
+ * "HEART RATE 138 · EASY 124–145" with where live heart rate sits in the range (2026-12-18).
+ * Green in range, amber above, blue below; for heart-rate-led sessions the line under it says
+ * what to do, the same rule the coach follows (server/hr-led-coaching.ts). iOS `HrBandStripView`
+ * in HomeScreens.swift: change both together.
+ */
+@Composable
+fun HrBandStrip(
+    band: live.airuncoach.airuncoach.service.RunTrackingService.Companion.HrBandState,
+    heartRate: Int,
+    modifier: Modifier = Modifier
+) {
+    val min = band.minBpm
+    val max = band.maxBpm
+    val status = when {
+        heartRate <= 0 -> 0
+        heartRate > max -> 1
+        min != null && heartRate < min -> -1
+        else -> 0
+    }
+    val tint = when {
+        heartRate <= 0 -> Colors.textMuted
+        status > 0 -> Color(0xFFFFB300)
+        status < 0 -> Color(0xFF42A5F5)
+        else -> Color(0xFF4CAF50)
+    }
+    val range = if (min != null) "$min–$max" else "under $max"
+    val advice = when {
+        heartRate <= 0 -> "Waiting for heart rate"
+        status > 0 -> if (band.hrLed) "Above range: ease off, walk the climbs if you need to" else "Above range"
+        status < 0 -> if (band.hrLed) "Below range: that's fine, keep it comfortable" else "Below range"
+        else -> if (band.hrLed) "In range: pace doesn't matter today" else "In range"
+    }
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(Spacing.md),
+        colors = CardDefaults.cardColors(containerColor = tint.copy(alpha = 0.14f))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md, vertical = 10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "HEART RATE ${if (heartRate > 0) heartRate else "--"}",
+                    color = tint, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 0.5.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(text = "${band.effortName} $range", color = Colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            }
+            if (min != null && heartRate > 0) {
+                Spacer(modifier = Modifier.height(6.dp))
+                // Range shown in the middle half of the bar, with room either side.
+                val span = (max - min).coerceAtLeast(1)
+                val lo = min - span / 2f
+                val hi = max + span / 2f
+                val pos = ((heartRate - lo) / (hi - lo)).coerceIn(0f, 1f)
+                Box(modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Colors.backgroundTertiary.copy(alpha = 0.4f))) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Spacer(Modifier.weight(0.25f))
+                        Box(Modifier.weight(0.5f).fillMaxHeight().background(Color(0xFF4CAF50).copy(alpha = 0.45f)))
+                        Spacer(Modifier.weight(0.25f))
+                    }
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (pos > 0f) Spacer(Modifier.weight(pos))
+                        Box(Modifier.width(4.dp).fillMaxHeight().background(tint))
+                        if (pos < 1f) Spacer(Modifier.weight(1f - pos))
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(text = advice, color = Colors.textSecondary, fontSize = 12.sp)
+        }
+    }
+}
+
 @Composable
 fun PhaseStrip(
     state: live.airuncoach.airuncoach.service.RunTrackingService.Companion.PhaseStripState,

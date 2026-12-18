@@ -341,9 +341,9 @@ private fun HRZonePaceInsight(
     val dominantPct  = zones[dominantZone]?.toInt() ?: 0
     val efficiencyText = when (dominantZone) {
         "Z1", "Z2" -> "Easy effort run — good for recovery and aerobic base building."
-        "Z3"       -> "Aerobic effort — solid steady-state training, efficient pacing."
+        "Z3"       -> "Steady effort — solid steady-state training, efficient pacing."
         "Z4"       -> "Threshold effort — pushing hard, great for race fitness."
-        "Z5"       -> "Max effort — high intensity, monitor recovery carefully."
+        "Z5"       -> "Hard effort — high intensity, monitor recovery carefully."
         else       -> "Mixed effort across heart rate zones."
     }
 

@@ -21,6 +21,7 @@ import { eq, and, desc, lt, inArray, ne, sql } from "drizzle-orm";
 import { enrichWorkoutBlock, enrichmentSucceeded, getWorkoutIdsForPlanWeeks, markPlanEnrichedThroughWeek } from "./session-enrichment-service";
 import { checkAndGeneratePendingBlocks } from "./training-plan-service";
 import { isWorkoutLocked } from "./plan-trial-cap";
+import { syncCurrentWeek } from "./plan-current-week";
 
 // ── Enrich weeks 1-2 once the orientation session is done ────────────────
 // Every way an orientation can become complete must call this — auto-complete from a saved
@@ -247,20 +248,19 @@ async function completeWorkoutRow(wid: string, runId: string, userId: string): P
     enrichWeeksAfterOrientation((pw as any).trainingPlanId, userId, "autoComplete");
   }
 
-  // Advance the week if all workouts in this week are now done
+  // The run's plan week is the week of the session it completed (the apps sent the plan's
+  // current week, which could be wrong), and the plan's current week follows the calendar
+  // (plan-current-week.ts) instead of "every session done → next week".
   if ((pw as any).weeklyPlanId && (pw as any).trainingPlanId) {
-    const weekWorkouts = await db.select().from(plannedWorkouts)
-      .where(eq(plannedWorkouts.weeklyPlanId, (pw as any).weeklyPlanId));
-    if (weekWorkouts.every((w: any) => w.isCompleted)) {
-      const [week] = await db.select().from(weeklyPlans)
-        .where(eq(weeklyPlans.id, (pw as any).weeklyPlanId)).limit(1);
-      if (week) {
-        await db.update(trainingPlans)
-          .set({ currentWeek: (week as any).weekNumber + 1 })
-          .where(eq(trainingPlans.id, (pw as any).trainingPlanId));
-        console.log(`📅 [autoComplete] Week ${(week as any).weekNumber} complete — advanced to ${(week as any).weekNumber + 1}`);
-      }
+    const [week] = await db.select({ weekNumber: weeklyPlans.weekNumber }).from(weeklyPlans)
+      .where(eq(weeklyPlans.id, (pw as any).weeklyPlanId)).limit(1);
+    const [plan] = await db.select({ totalWeeks: trainingPlans.totalWeeks }).from(trainingPlans)
+      .where(eq(trainingPlans.id, (pw as any).trainingPlanId)).limit(1);
+    if (week) {
+      await db.update(runs).set({ planProgressWeek: week.weekNumber, ...(plan?.totalWeeks ? { planProgressWeeks: plan.totalWeeks } : {}) } as any)
+        .where(eq(runs.id, runId));
     }
+    await syncCurrentWeek((pw as any).trainingPlanId);
   }
 }
 

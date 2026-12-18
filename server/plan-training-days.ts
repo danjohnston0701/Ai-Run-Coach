@@ -14,6 +14,9 @@ import { plannedWorkouts, trainingPlans, weeklyPlans, users } from "@shared/sche
 import { and, eq, gte } from "drizzle-orm";
 import { classifySession, type SessionCategory } from "./plan-quality";
 import { localDay } from "./plan-pause";
+import { readRegularSessions, regularStandIns, threeInARowNote, type StoredRegularSession } from "./plan-regular-sessions";
+import { isFixedSession } from "./plan-quality";
+import { syncScheduleTextForPlan } from "./plan-schedule-text";
 
 export interface TrainingDayPrefs {
   days: number[];          // 1 = Mon … 7 = Sun, sorted, unique
@@ -141,10 +144,13 @@ export function spaceHardSessions(weeks: Array<{ weekNumber?: number; workouts: 
     .filter(wo => cat(wo) !== "rest")
     .map(wo => ({ wo, wi, abs: wi * 7 + off(dayOfWeekOf(wo)) })))
     .sort((a, b) => a.abs - b.abs);
+  // Pairs nothing can fix (two long runs, a long run next to a regular session, both fixed or
+  // completed) are left as they are and skipped, so later pairs still get fixed.
+  const unfixable = new Set<any>();
   const conflicts = () => {
     const t = timeline().filter(e => isHard(cat(e.wo)));
     const out: Array<[typeof t[number], typeof t[number]]> = [];
-    for (let i = 1; i < t.length; i++) if (t[i].abs - t[i - 1].abs === 1) out.push([t[i - 1], t[i]]);
+    for (let i = 1; i < t.length; i++) if (t[i].abs - t[i - 1].abs === 1 && !(unfixable.has(t[i - 1].wo) && unfixable.has(t[i].wo))) out.push([t[i - 1], t[i]]);
     return out;
   };
   for (let guard = 0; guard < 40; guard++) {
@@ -152,7 +158,7 @@ export function spaceHardSessions(weeks: Array<{ weekNumber?: number; workouts: 
     if (!pair) break;
     // Move the quality one (never the long run, which has its own day); prefer the later.
     const q = [pair[1], pair[0]].find(e => isQualityCat(cat(e.wo)) && !pinned(e.wo) && !locked(e.wo));
-    if (!q) break; // two long runs, or both fixed/completed: leave it
+    if (!q) { unfixable.add(pair[0].wo); unfixable.add(pair[1].wo); continue; }
     const week = weeks[q.wi];
     const before = conflicts().length;
     let fixed = false;
@@ -177,7 +183,7 @@ export function spaceHardSessions(weeks: Array<{ weekNumber?: number; workouts: 
 }
 
 /** Whole generated block onto the chosen days (plan generation and next blocks). Mutates; returns changes. */
-export function fitToTrainingDays(weeks: any[], prefs: TrainingDayPrefs, pinned: (wo: any) => boolean = () => false, weekOne?: TrainingDayPrefs): string[] {
+export function fitToTrainingDays(weeks: any[], prefs: TrainingDayPrefs, pinned: (wo: any) => boolean = () => false, weekOne?: TrainingDayPrefs, regular: StoredRegularSession[] = []): string[] {
   const changes: string[] = [];
   for (const [wi, week] of weeks.entries()) {
     const isWeekOne = weekOne && Number(week.weekNumber ?? wi + 1) === 1;
@@ -203,9 +209,23 @@ export function fitToTrainingDays(weeks: any[], prefs: TrainingDayPrefs, pinned:
     if (before !== after) changes.push(`Week ${week.weekNumber ?? wi + 1}: sessions on ${describeDays(week.workouts.map((wo: any) => dayOfWeekOf(wo)).sort())}`);
     for (const d of dropped) changes.push(`Week ${week.weekNumber ?? wi + 1}: dropped "${d.description ?? d.workoutType}" — more sessions than training days`);
   }
-  changes.push(...spaceHardSessions(weeks, pinned));
+  changes.push(...spaceWithRegularSessions(weeks, regular, pinned));
   for (const w of weeks) for (const wo of w.workouts ?? []) delete wo.__downgraded;
   return changes;
+}
+
+/**
+ * spaceHardSessions with the runner's extra regular sessions (parkrun on top of the plan) in
+ * each week as fixed hard days, so no quality session sits right before or after one
+ * (plan-regular-sessions.ts). The stand-ins are removed again.
+ */
+export function spaceWithRegularSessions(weeks: Array<{ weekNumber?: number; workouts: any[] }>, regular: StoredRegularSession[], pinned: (wo: any) => boolean = () => false, locked: (wo: any) => boolean = () => false): string[] {
+  if (regular.length) for (const w of weeks) w.workouts = [...(w.workouts ?? []), ...regularStandIns(regular)];
+  try {
+    return spaceHardSessions(weeks, wo => !!wo.__regular || pinned(wo), wo => !!wo.__regular || locked(wo));
+  } finally {
+    if (regular.length) for (const w of weeks) w.workouts = (w.workouts ?? []).filter((wo: any) => !wo.__regular);
+  }
 }
 
 export class TrainingDaysError extends Error {
@@ -225,6 +245,10 @@ export async function changeTrainingDays(planId: string, userId: string, body: a
   if (!prefs) throw new TrainingDaysError("Pick your training days");
   const [plan] = await db.select().from(trainingPlans).where(and(eq(trainingPlans.id, planId), eq(trainingPlans.userId, userId))).limit(1);
   if (!plan) throw new TrainingDaysError("Plan not found", 404);
+  const regular = readRegularSessions((plan as any).regularSessions);
+  // A regular session that's one of the plan's sessions (named after it) keeps its day.
+  const fixedOpts = { fixedSessions: regular.filter(r => r.countsTowardWeeklyTotal).map(r => ({ name: r.name, dayOfWeek: r.dayOfWeek })) } as any;
+  const isRegular = (wo: any) => isFixedSession(wo, fixedOpts);
   if (!["active", "paused"].includes(plan.status ?? "")) throw new TrainingDaysError("This plan isn't active", 409);
   const perWeek = plan.daysPerWeek ?? prefs.days.length;
   if (prefs.days.length !== perWeek) throw new TrainingDaysError(`Pick ${perWeek} days — your plan has ${perWeek} sessions a week`);
@@ -252,11 +276,13 @@ export async function changeTrainingDays(planId: string, userId: string, body: a
   for (const w of weeks) {
     const open = w.items.filter(wo => !locked(wo));
     const taken = w.items.filter(locked).map(wo => wo.dayOfWeek);
-    const overflow = placeWeek(open, prefs, () => false, taken);
+    const overflow = placeWeek(open, prefs, isRegular, taken);
     // More open sessions than free days only happens if a week already had extras: they keep their day.
     overflow.forEach(wo => { wo.dayOfWeek = ((new Date(wo.__orig.scheduledDate).getUTCDay() + 6) % 7) + 1; });
   }
-  const spaced = spaceHardSessions(weeks.map(w => ({ weekNumber: w.weekNumber, workouts: w.items })), () => false, locked);
+  const spaceWeeks = weeks.map(w => ({ weekNumber: w.weekNumber, workouts: w.items }));
+  const spaced = spaceWithRegularSessions(spaceWeeks, regular, isRegular, locked);
+  spaceWeeks.forEach((sw, i) => { weeks[i].items = sw.workouts; });
 
   let moved = 0, eased = 0;
   await db.transaction(async (tx) => {
@@ -284,8 +310,12 @@ export async function changeTrainingDays(planId: string, userId: string, body: a
 
   const from = weeks[0]?.monday ?? nextMonday;
   const fromText = from.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  const crowded = threeInARowNote(prefs.days, regular);
   const message = `From ${fromText}, your sessions are on ${describeDays(prefs.days)}${prefs.longRunDay ? `, with your long run on ${DAY_NAMES[off(prefs.longRunDay)]}` : ""}.${
-    eased ? ` ${eased === 1 ? "One quality session sat" : `${eased} quality sessions sat`} next to another hard day, so ${eased === 1 ? "it's" : "they're"} now an easy run.` : ""}`;
+    eased ? ` ${eased === 1 ? "One quality session sat" : `${eased} quality sessions sat`} next to another hard day, so ${eased === 1 ? "it's" : "they're"} now an easy run.` : ""}${crowded ? ` ${crowded}` : ""}`;
+  // Session and week text that names a day ("the day after parkrun", "the Tuesday / Thursday /
+  // Sunday rhythm") is rewritten for the new days, in the background (plan-schedule-text.ts).
+  if (moved > 0) void syncScheduleTextForPlan(planId, now).catch(err => console.error(`[TrainingDays] text sync failed for ${planId}:`, err));
   console.log(`[TrainingDays] plan ${planId}: ${describeDays(prefs.days)} long ${prefs.longRunDay}; moved ${moved}, eased ${eased}${spaced.length ? `\n  ${spaced.join("\n  ")}` : ""}`);
   return { trainingDays: prefs.days, longRunDay: prefs.longRunDay, moved, eased, message };
 }

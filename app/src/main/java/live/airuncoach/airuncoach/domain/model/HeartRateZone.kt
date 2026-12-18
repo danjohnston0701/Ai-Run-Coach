@@ -36,6 +36,28 @@ object HeartRateZones {
         return 1
     }
 
+    /**
+     * The one set of effort names for zones 1–5, everywhere a zone is shown (2026-12-18). Lead
+     * with the name and the runner's bpm; the zone number comes second. Google, gym machines
+     * and most watches use a general-fitness scale (Zone 2 = 60–70% of max), so "Zone 2" alone
+     * reads as wrong next to a watch. Mirrors iOS HeartRateZoneModel.effortNames and web
+     * client/src/lib/analytics.ts ZONE_EFFORT_NAMES — change all three together.
+     */
+    val EFFORT_NAMES = listOf("Recovery", "Easy", "Steady", "Threshold", "Hard")
+
+    fun effortName(zone: Int): String = EFFORT_NAMES[zone.coerceIn(1, 5) - 1]
+
+    /** "Easy · 124–145 bpm" (bpm left out when unknown). */
+    fun targetLabel(zone: Int, minBpm: Int?, maxBpm: Int?): String =
+        if (minBpm != null && maxBpm != null && minBpm in 51 until maxBpm) "${effortName(zone)} · $minBpm–$maxBpm bpm"
+        else effortName(zone)
+
+    /** Max HR implied by a stored zone ceiling (the server's estimate, which run peaks can raise). */
+    fun maxHrFromZoneTop(zone: Int, zoneMaxBpm: Int?): Int? {
+        if (zoneMaxBpm == null || zoneMaxBpm <= 0 || zone !in 1..4) return null
+        return Math.round(zoneMaxBpm / ZONE_BOUNDS[zone]).toInt()
+    }
+
     /** Upper bound in bpm of zone 1–4 (zone 5's is max HR). */
     fun zoneTop(zone: Int, maxHr: Number): Int = (maxHr.toDouble() * ZONE_BOUNDS[zone.coerceIn(1, 5)]).toInt()
 
@@ -52,7 +74,7 @@ object HeartRateZones {
         return when (zone) {
             1 -> HeartRateZoneInfo(
                 zone = 1,
-                name = "Zone 1: Active Recovery",
+                name = "Recovery (Zone 1)",
                 hrPercentMin = 55,
                 hrPercentMax = 68,
                 description = "Very easy, restorative running. Perfect for recovery days and easy warm-ups.",
@@ -62,7 +84,7 @@ object HeartRateZones {
             )
             2 -> HeartRateZoneInfo(
                 zone = 2,
-                name = "Zone 2: Endurance/Aerobic",
+                name = "Easy (Zone 2)",
                 hrPercentMin = 68,
                 hrPercentMax = 79,
                 description = "Comfortable, sustainable effort — about 68–79% of your max heart rate. The \"talk test\" zone: you can hold a full conversation without gasping. Should feel like a 3–4 out of 10 effort. This is genuinely easy, not moderate.",
@@ -72,7 +94,7 @@ object HeartRateZones {
             )
             3 -> HeartRateZoneInfo(
                 zone = 3,
-                name = "Zone 3: Steady",
+                name = "Steady (Zone 3)",
                 hrPercentMin = 79,
                 hrPercentMax = 87,
                 description = "Challenging but sustainable. Can speak in short sentences only.",
@@ -82,7 +104,7 @@ object HeartRateZones {
             )
             4 -> HeartRateZoneInfo(
                 zone = 4,
-                name = "Zone 4: Threshold",
+                name = "Threshold (Zone 4)",
                 hrPercentMin = 87,
                 hrPercentMax = 93,
                 description = "Comfortably hard tempo/threshold effort. Short phrases only.",
@@ -92,7 +114,7 @@ object HeartRateZones {
             )
             5 -> HeartRateZoneInfo(
                 zone = 5,
-                name = "Zone 5: VO2 Max",
+                name = "Hard (Zone 5)",
                 hrPercentMin = 93,
                 hrPercentMax = 100,
                 description = "Maximum intensity, all-out sprint effort. No talking.",

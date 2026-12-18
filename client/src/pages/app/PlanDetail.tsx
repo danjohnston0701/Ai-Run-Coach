@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CalendarDays, Check, ChevronDown, Loader2, Pause, Play, ShieldCheck, SkipForward, Timer, X } from "lucide-react";
 import { api } from "@/lib/queryClient";
+import { zoneEffortName } from "@/lib/analytics";
 import type { PlannedWorkout, PlanWeek, TrainingPlan } from "@/lib/types";
 import { fmtClock, fmtDate, fmtHuman, fmtKm, fmtPace, fmtPlanDate, goalTypeLabel, planDayKey, planWorkoutName, titleCase, todayKey } from "@/lib/format";
 import { ErrorState, Loading, PageHeader, Panel, Pill, ProgressBar, SectionTitle, StatTile, type Tone } from "@/components/app/kit";
@@ -45,7 +46,7 @@ export function workoutSummary(w: PlannedWorkout) {
   } else if (w.distance) parts.push(`${fmtKm(w.distance, w.distance % 1 ? 1 : 0)} km`);
   if (w.duration) parts.push(fmtHuman(w.duration));
   if (w.targetPace) parts.push(`${w.targetPace}/km`);
-  if (w.hrZoneNumber) parts.push(`Zone ${w.hrZoneNumber}`);
+  if (w.hrZoneNumber) parts.push(w.hrZoneMinBpm && w.hrZoneMaxBpm ? `${zoneEffortName(w.hrZoneNumber)} · ${w.hrZoneMinBpm}–${w.hrZoneMaxBpm} bpm` : zoneEffortName(w.hrZoneNumber));
   return parts.join(" · ");
 }
 
@@ -162,7 +163,7 @@ function WorkoutDialog({ w, planId, editable, onClose }: { w: PlannedWorkout | n
           {w.duration ? <StatTile label="Duration" value={fmtHuman(w.duration)} tone="green" size="sm" /> : null}
           {w.targetPace ? <StatTile label="Target pace" value={w.targetPace} unit="/km" tone="orange" size="sm" /> : null}
           {w.hrZoneNumber ? (
-            <StatTile label="Heart rate" value={`Z${w.hrZoneNumber}`} tone="red" size="sm" hint={w.hrZoneMinBpm && w.hrZoneMaxBpm ? `${w.hrZoneMinBpm}–${w.hrZoneMaxBpm} bpm` : undefined} />
+            <StatTile label="Heart rate" value={zoneEffortName(w.hrZoneNumber)} tone="red" size="sm" hint={w.hrZoneMinBpm && w.hrZoneMaxBpm ? `${w.hrZoneMinBpm}–${w.hrZoneMaxBpm} bpm · Zone ${w.hrZoneNumber}` : `Zone ${w.hrZoneNumber}`} />
           ) : null}
         </div>
 

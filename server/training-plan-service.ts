@@ -29,6 +29,8 @@ import {
 } from "./plan-quality";
 import { planChat } from "./plan-ai";
 import { reviewPlanText } from "./plan-review";
+import { toStoredRegularSessions, readRegularSessions, regularSessionsPrompt, describeRegularSession } from "./plan-regular-sessions";
+import { rewriteScheduleText } from "./plan-schedule-text";
 import { fitToTrainingDays, trainingDaysPrompt, parseTrainingDays, weekOneTrainingDays, type TrainingDayPrefs } from "./plan-training-days";
 import { isWellbeingPlanType, buildWellbeingGoalContext, describeWellbeingGoal, type WellbeingPlanType } from "./plan-wellbeing";
 
@@ -949,6 +951,7 @@ export async function generateTrainingPlan(
     // Easy pace for time ↔ distance conversions: from the best recent effort when there is one.
     const easyPaceSecs = paceAnchor ? (paceAnchor.easy.min + paceAnchor.easy.max) / 2 : level.easyPaceSecs;
     const guardPaceMinPerKm = paceAnchor ? easyPaceSecs / 60 : avgPaceSecs ? Math.max(avgPaceSecs / 60, 5) : 9;
+    const storedRegular = toStoredRegularSessions(regularSessions);
     const loadRuleOpts: LoadRuleOptions = {
       daysPerWeek,
       baselineWeeklyKm: weeklyMileageBase,
@@ -1684,9 +1687,11 @@ App capabilities available in every session: real-time GPS pace/distance, live a
     // The runner's own days (plan-training-days.ts): sessions on exactly those days, long run on
     // its day, no two hard days back to back. Last, so no earlier repair moves them off.
     if (trainingDayPrefs) {
-      const fitted = fitToTrainingDays(planData.weeks, trainingDayPrefs, wo => isFixedSession(wo, loadRuleOpts), weekOneDayPrefs);
+      const fitted = fitToTrainingDays(planData.weeks, trainingDayPrefs, wo => isFixedSession(wo, loadRuleOpts), weekOneDayPrefs, storedRegular);
       if (fitted.length) console.log(`[Training Plan] Training days ${trainingDayPrefs.days.join(",")}:\n  ${fitted.join("\n  ")}`);
       recomputeWeekTotals(planData.weeks, needsProgressionGuard ? guardPaceMinPerKm * 60 : easyPaceSecs);
+      // The model wrote its text for the days it picked; sessions may have moved since.
+      await rewriteScheduleText(planData.weeks, storedRegular, 'Training Plan');
     }
     await reviewPlanText(planData.weeks, {
       goal: wellbeingPlan
@@ -1767,6 +1772,7 @@ App capabilities available in every session: real-time GPS pace/distance, live a
         daysPerWeek: safeDaysPerWeek,
         trainingDays: trainingDayPrefs?.days ?? null,
         longRunDay: trainingDayPrefs?.longRunDay ?? null,
+        regularSessions: storedRegular.length ? storedRegular : null,
         includeSpeedWork: true,
         includeHillWork: true,
         includeLongRuns: true,
@@ -2185,6 +2191,7 @@ async function generateNextBlockInner(planId: string, userId: string): Promise<v
   const needsProgressionGuard = isNovice || hasActiveInjuries;
   // The runner's own days, stored on the plan (plan-training-days.ts).
   const blockDayPrefs: TrainingDayPrefs | null = parseTrainingDays({ trainingDays: (plan as any).trainingDays, longRunDay: (plan as any).longRunDay });
+  const blockRegular = readRegularSessions((plan as any).regularSessions);
   // Easy pace from the athlete's best recent effort (plan-quality.ts), else their level.
   const blockLevel = levelBaseline(plan.experienceLevel || blockUser?.fitnessLevel);
   const blockRecentRuns = await db.select({
@@ -2219,6 +2226,9 @@ async function generateNextBlockInner(planId: string, userId: string): Promise<v
     priorWeeklyKms,
     longRunCeilingKm: longRunCeilingKm(plan.targetDistance, plan.experienceLevel || blockUser?.fitnessLevel),
     runnerChoseDays: !!blockDayPrefs,
+    // Regular sessions stored on the plan (plan-regular-sessions.ts); before 2026-12-18 later
+    // blocks never knew about them.
+    fixedSessions: blockRegular.filter(r => r.countsTowardWeeklyTotal).map(r => ({ name: r.name, dayOfWeek: r.dayOfWeek })),
   };
 
   // ── 4. Build the next-block prompt ────────────────────────────────────────
@@ -2255,7 +2265,7 @@ ${plan.targetDate ? `Target date: ${new Date(plan.targetDate).toDateString()}` :
 ${wellbeingContext}`
   : `Full plan: ${plan.goalType.toUpperCase()} — ${plan.targetDistance}km over ${totalWeeks} weeks
 ${plan.targetDate ? `Race date: ${new Date(plan.targetDate).toDateString()}` : ''}`}
-Sessions per week: ${daysPerWeek}${blockDayPrefs ? trainingDaysPrompt(blockDayPrefs) : ""}
+Sessions per week: ${daysPerWeek}${blockDayPrefs ? trainingDaysPrompt(blockDayPrefs) : ""}${regularSessionsPrompt(blockRegular, daysPerWeek)}
 This is Block ${blockNumber} of ${totalBlocks} — covering weeks ${nextBlockStart} to ${nextBlockEnd}.
 ${isLastBlock
   ? (wellbeingPlan ? `⚡ FINAL BLOCK: no taper. The last week reaches the plan's milestone; end with a session that celebrates it.` : `⚡ FINAL BLOCK: Include a taper in the last 1-2 weeks — reduce volume and intensity to arrive at the event fresh and race-ready.`)
@@ -2381,14 +2391,16 @@ STRUCTURAL CONSTRAINTS:
     recomputeWeekTotals(blockData.weeks, guardPaceMinPerKm * 60);
   }
   if (blockDayPrefs) {
-    const fitted = fitToTrainingDays(blockData.weeks, blockDayPrefs);
+    const fitted = fitToTrainingDays(blockData.weeks, blockDayPrefs, wo => isFixedSession(wo, blockLoadOpts), undefined, blockRegular);
     if (fitted.length) console.log(`[NextBlock] Training days ${blockDayPrefs.days.join(",")}:\n  ${fitted.join("\n  ")}`);
     recomputeWeekTotals(blockData.weeks, needsProgressionGuard ? guardPaceMinPerKm * 60 : blockEasyPaceSecs);
+    await rewriteScheduleText(blockData.weeks, blockRegular, 'NextBlock');
   }
   await reviewPlanText(blockData.weeks, {
     goal: wellbeingPlan ? describeWellbeingGoal(plan.goalType as WellbeingPlanType, blockGoal ?? null) + `, weeks ${nextBlockStart}–${nextBlockEnd} of ${totalWeeks}` : `${plan.goalType} (${plan.targetDistance} km)${plan.targetTime ? `, target ${fmtDuration(plan.targetTime)}` : ", no target time"}${plan.targetDate ? ` on ${new Date(plan.targetDate).toDateString()}` : ""}, weeks ${nextBlockStart}–${nextBlockEnd} of ${totalWeeks}`,
     fitnessLevel: plan.experienceLevel || blockUser?.fitnessLevel || "regular",
     easyPaceSecs: needsProgressionGuard ? guardPaceMinPerKm * 60 : blockEasyPaceSecs,
+    regularSessions: blockRegular.map(describeRegularSession),
   }, 'NextBlock');
   explainLongerThanGoal(blockData.weeks, plan.targetDistance, blockEasyPaceSecs);
 

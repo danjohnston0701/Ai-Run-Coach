@@ -1,4 +1,5 @@
 import { normalizeEmail } from "./utils/normalize-email";
+import { syncCurrentWeek } from "./plan-current-week";
 import type { Express, Request, Response } from "express";
 import { ageFromDob } from "./heart-rate-zones";
 import { sendNewPlanReviewEmail } from "./plan-review-email";
@@ -130,7 +131,7 @@ import { createPlanJob, finishPlanJob, failPlanJob, getPlanJob, getGeneratingPla
 import { whileRunnerWaits } from "./plan-ai";
 import { recognizeRoute, updateKnownRoutes, dropMismatchedRouteContext } from "./route-recognition-service";
 import { resolveGarminUser, resolveGarminUserByActivity } from "./garmin-user-resolver";
-import { normalizeSeriesFields, RECORDING_SOURCES, NON_PLAN_WORKOUT_TYPES, parseWeightKg, localDateTime, defaultRunName, upgradedSessionName } from "./utils/run-derivation";
+import { normalizeSeriesFields, RECORDING_SOURCES, NON_PLAN_WORKOUT_TYPES, parseWeightKg, localDateTime, defaultRunName, upgradedSessionName, phoneWinsOverWatchDefaults } from "./utils/run-derivation";
 import { firstNameOf } from "./utils/first-name";
 import { parseGoalDate } from "./utils/parse-goal-date";
 import { findGoalForPlan, MAX_RACE_PLAN_WEEKS, weeksToRace } from "./plan-goal-match";
@@ -3123,6 +3124,7 @@ function transformRunForAndroid(run: any) {
         }, c2Merge);
 
         if (Array.isArray(runData.sessionPhases) && !(garminDup as any).sessionPhases) c2Merge.sessionPhases = runData.sessionPhases;
+        phoneWinsOverWatchDefaults(garminDup as any, runData, c2Merge);
         if (Object.keys(c2Merge).length > 0) {
           { const nm = upgradedSessionName((garminDup as any).name, (garminDup as any).sessionType, c2Merge.workoutType ?? (garminDup as any).workoutType); if (nm && nm !== (garminDup as any).name) c2Merge.name = nm; }
           await db.update(runs).set(c2Merge).where(eq(runs.id, garminDup.id));
@@ -3346,6 +3348,7 @@ function transformRunForAndroid(run: any) {
             if (groupRunId) await linkRunToGroupRun(groupRunId, userId, existingByExternalId.id);
 
             if (Array.isArray(runData.sessionPhases) && !(existingByExternalId as any).sessionPhases) mergeFields.sessionPhases = runData.sessionPhases;
+            phoneWinsOverWatchDefaults(existingByExternalId as any, runData, mergeFields);
             { const nm = upgradedSessionName((existingByExternalId as any).name, (existingByExternalId as any).sessionType, mergeFields.workoutType ?? (existingByExternalId as any).workoutType); if (nm && nm !== (existingByExternalId as any).name) mergeFields.name = nm; }
             if (Object.keys(mergeFields).length > 0) {
               console.log(`[POST /api/runs] Merging ${Object.keys(mergeFields).join(', ')} into run ${existingByExternalId.id}`);
@@ -3353,6 +3356,7 @@ function transformRunForAndroid(run: any) {
                 .set(mergeFields)
                 .where(eq(runs.id, existingByExternalId.id))
                 .returning();
+              afterWatchRunSaved(existingByExternalId.id); // time in zones, derived fields, route memory
               // Refresh the runner profile now that we've merged richer data (coaching notes etc.)
               refreshRunnerProfile(userId).catch(err =>
                 console.error('[POST /api/runs] Case 0 merge: runner profile refresh failed:', err)
@@ -3444,10 +3448,12 @@ function transformRunForAndroid(run: any) {
           if (groupRunId) await linkRunToGroupRun(groupRunId, userId, rapidDup.id);
 
           if (Array.isArray(runData.sessionPhases) && !(rapidDup as any).sessionPhases) c1Merge.sessionPhases = runData.sessionPhases;
+          phoneWinsOverWatchDefaults(rapidDup as any, runData, c1Merge);
           if (Object.keys(c1Merge).length > 0) {
           { const nm = upgradedSessionName((rapidDup as any).name, (rapidDup as any).sessionType, c1Merge.workoutType ?? (rapidDup as any).workoutType); if (nm && nm !== (rapidDup as any).name) c1Merge.name = nm; }
             await db.update(runs).set(c1Merge).where(eq(runs.id, rapidDup.id));
             console.log(`[POST /api/runs] Case 1 merge applied to run ${rapidDup.id}:`, Object.keys(c1Merge).join(', '));
+            afterWatchRunSaved(rapidDup.id); // time in zones, derived fields, route memory
             const [updated1] = await db.select().from(runs).where(eq(runs.id, rapidDup.id)).limit(1);
             autoCompleteLinkedWorkout(rapidDup.id).catch(err =>
               console.error('[POST /api/runs] Case 1: workout auto-complete failed (non-fatal):', err)
@@ -3866,7 +3872,9 @@ function transformRunForAndroid(run: any) {
       if (typeof req.body.wasTargetAchieved === 'boolean' && r.wasTargetAchieved == null) patch.wasTargetAchieved = req.body.wasTargetAchieved;
       if (typeof req.body.totalSteps === 'number' && req.body.totalSteps > 0 && r.totalSteps == null) patch.totalSteps = req.body.totalSteps;
       if (typeof req.body.calories === 'number' && req.body.calories > 0 && r.calories == null) patch.calories = req.body.calories;
-      if (typeof req.body.aiCoachEnabled === 'boolean' && r.aiCoachEnabled == null) patch.aiCoachEnabled = req.body.aiCoachEnabled;
+      // The phone that sent coaching notes knows whether it coached (watch runs default to false).
+      if (typeof req.body.aiCoachEnabled === 'boolean') patch.aiCoachEnabled = req.body.aiCoachEnabled;
+      else if (aiCoachingNotes.length > 0 && r.aiCoachEnabled !== true) patch.aiCoachEnabled = true;
       const updated = await storage.updateRun(req.params.id, patch);
       console.log(`[PATCH /api/runs/:id/coaching-notes] Patched ${aiCoachingNotes.length} note(s) + [${Object.keys(patch).filter(k => k !== 'aiCoachingNotes').join(', ') || 'no extra context'}] onto run ${req.params.id}`);
       res.json(updated);
@@ -17614,6 +17622,8 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       
       // For each plan, count total workouts and completed workouts
       const plansWithCounts = await Promise.all(plans.map(async (plan) => {
+        // Current week from the session dates (plan-current-week.ts).
+        if (plan.status === "active") plan.currentWeek = (await syncCurrentWeek(plan.id)) ?? plan.currentWeek;
         const totalWorkouts = await db
           .select({ count: count() })
           .from(plannedWorkouts)
@@ -17661,6 +17671,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       if (!plan[0]) {
         return res.status(404).json({ error: "Training plan not found" });
       }
+      if (plan[0].status === "active") plan[0].currentWeek = (await syncCurrentWeek(plan[0].id)) ?? plan[0].currentWeek;
       
       // Free-trial cap: lifted here if the runner has AI Plans now (and the rest generated).
       const trialSessionCap = await activePlanCap(plan[0]);
@@ -18548,21 +18559,8 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
       console.log(`✅ Confirmed: workout ${workoutId} isCompleted=${workout.isCompleted}`);
       
       if (workout.weeklyPlanId && workout.trainingPlanId) {
-        // Check if all workouts in this week are complete
-        const weekWorkouts = await db.select().from(plannedWorkouts)
-          .where(eq(plannedWorkouts.weeklyPlanId, workout.weeklyPlanId));
-        
-        const allComplete = weekWorkouts.every(w => w.isCompleted);
-        if (allComplete) {
-          // Advance to next week
-          const [week] = await db.select().from(weeklyPlans).where(eq(weeklyPlans.id, workout.weeklyPlanId));
-          if (week) {
-            console.log(`📅 Week ${week.weekNumber} complete, advancing to week ${week.weekNumber + 1}`);
-            await db.update(trainingPlans)
-              .set({ currentWeek: week.weekNumber + 1 })
-              .where(eq(trainingPlans.id, workout.trainingPlanId));
-          }
-        }
+        // The current week follows the calendar, not "every session done" (plan-current-week.ts).
+        await syncCurrentWeek(workout.trainingPlanId);
         
         // Fetch and return updated plan progress
         const [plan] = await db.select().from(trainingPlans).where(eq(trainingPlans.id, workout.trainingPlanId));

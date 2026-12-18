@@ -51,6 +51,11 @@ export async function runAutoMigrations(): Promise<void> {
       name: "training_plans.long_run_day",
       sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS long_run_day INTEGER",
     },
+    // Regular sessions stored on the plan (server/plan-regular-sessions.ts)
+    {
+      name: "training_plans.regular_sessions",
+      sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS regular_sessions JSONB",
+    },
     {
       name: "training_plans.schedule_shift_days",
       sql: "ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS schedule_shift_days INTEGER DEFAULT 0",
