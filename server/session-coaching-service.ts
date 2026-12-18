@@ -12,6 +12,7 @@ import {
 import { getRunnerProfile, runnerProfileBlock } from "./runner-profile-service";
 import { applyHrTriggerGuard } from "./session-hr-trigger-guard";
 import { sanitizeSessionPlanForDelivery } from "./hr-led-coaching";
+import { personalCadenceTarget } from "./cadence-target";
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
@@ -640,7 +641,8 @@ export async function getOrGenerateSessionCoaching(
         if (parseSemver(cachedVersion) >= parseSemver(CURRENT_PLAN_VERSION)) {
           console.log(`[getOrGenerateSessionCoaching] Cache hit v${cachedVersion} for workout ${plannedWorkoutId}`);
           // Applied on read too, so plans cached before the guard get it without regenerating.
-          return sanitizeSessionPlanForDelivery(applyHrTriggerGuard(structure as SessionCoachingPlan));
+          return sanitizeSessionPlanForDelivery(applyHrTriggerGuard(structure as SessionCoachingPlan),
+            { cadenceTarget: await personalCadenceTarget(userId) });
         }
         // Plan exists but is an older version — fall through and regenerate silently
         console.log(`[getOrGenerateSessionCoaching] Cached plan v${cachedVersion} < v${CURRENT_PLAN_VERSION} — regenerating for workout ${plannedWorkoutId}`);
@@ -831,7 +833,8 @@ export async function getOrGenerateSessionCoaching(
     `intervals=${params.intervalCount} jogSec=${params.intervalDurationSeconds} walkSec=${params.recoveryDurationSeconds}`,
     `hrWork=${params.intervalHRMin}–${params.intervalHRMax} hrWalk<${params.recoveryHRMax}`,
   );
-  const plan = sanitizeSessionPlanForDelivery(applyHrTriggerGuard(await generateSessionCoaching(params)));
+  const plan = sanitizeSessionPlanForDelivery(applyHrTriggerGuard(await generateSessionCoaching(params)),
+    { cadenceTarget: await personalCadenceTarget(userId) });
 
   // 7. Persist to DB — upsert into sessionInstructions
   //    Store the full plan in sessionStructure (jsonb) alongside the existing fields
@@ -891,7 +894,8 @@ export async function getOrGenerateSessionCoaching(
  * Returns null if no plan exists yet (run hasn't been prepared).
  */
 export async function loadSessionCoachingPlan(
-  plannedWorkoutId: string
+  plannedWorkoutId: string,
+  userId?: string,
 ): Promise<SessionCoachingPlan | null> {
   const record = await db
     .select()
@@ -905,7 +909,8 @@ export async function loadSessionCoachingPlan(
 
   // Ensure it's the new format (v2.0 with phases/triggers)
   if (structure?.phases && structure?.triggers && structure?.cueingStrategy) {
-    return sanitizeSessionPlanForDelivery(applyHrTriggerGuard(structure as SessionCoachingPlan));
+    return sanitizeSessionPlanForDelivery(applyHrTriggerGuard(structure as SessionCoachingPlan),
+      { cadenceTarget: await personalCadenceTarget(userId) });
   }
 
   // Old format — return null, will be regenerated on next prepare

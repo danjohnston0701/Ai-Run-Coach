@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import { tanakaMaxHR, zoneForHR, ZONE_BOUNDS } from "./heart-rate-zones";
 import { classifySession } from "./plan-quality";
-import { isHrLedCue, isProgressMilestone, isSteadySessionType, isFinalStretchType, isCompletionType, finalStretchLine, completionLine, hrLedPromptBlock, hrLedViolation, hrBandStatus, hrLedFallback, isWalkingOrClimbing } from "./hr-led-coaching";
+import { isHrLedCue, isProgressMilestone, COACH_PREFIX, coachLine, type SplitInfo, isSteadySessionType, isFinalStretchType, isCompletionType, finalStretchLine, completionLine, hrLedPromptBlock, hrLedViolation, hrLedMissing, momentBrief, hrBandStatus, hrLedFallback, isWalkingOrClimbing } from "./hr-led-coaching";
 import { COACHING_PHASE_PROMPT, determinePhase, type CoachingPhase } from "../shared/coaching-statements";
 import { runnerProfileBlock, profileIndicatesRaceDay, accountDataWindowNote } from "./runner-profile-service";
 import { resolveActivityType, activityVocab } from "./coaching-activity";
@@ -7537,7 +7537,7 @@ export async function generateSessionTriggerMessage(params: {
 
   // Recent context
   recentCoachingMessages?: string[];
-  recentSplits?: Array<{ km: number; pace: string }>;
+  recentSplits?: Array<{ km: number; pace: string; avgHr?: number | null; climbM?: number | null }>;
 
   // Coach profile
   coachName: string;
@@ -7595,25 +7595,28 @@ export async function generateSessionTriggerMessage(params: {
   const hrLed = isHrLedCue({ sessionType, phaseHRMax, currentRepNumber });
   const steadySession = isSteadySessionType(sessionType) && !currentRepNumber;
   const finalKey = [safeTriggerType, triggerId ?? ''].find(isFinalStretchType);
-  if (steadySession && finalKey) {
-    return finalStretchLine(finalKey, Math.round(safeDistanceKm * 10));
-  }
-  // Over the band while walking a climb: they're already doing the right thing. Say that, in a
-  // fixed line (the model kept answering "ease your effort" to someone walking up a 9% hill).
-  if (hrLed && /hr_zone_high|hr_high|heart_rate_high/.test(safeTriggerType) &&
-      hrBandStatus(currentHR, phaseHRMin, phaseHRMax) === 'above' && isWalkingOrClimbing(currentCadence, currentGrade)) {
-    return hrLedFallback({ triggerType: safeTriggerType, hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number,
-      cadence: currentCadence, grade: currentGrade, distanceKm: safeDistanceKm, targetDistanceKm, runnerName });
-  }
-  // km splits and halfway on a heart-rate session: the fixed line. The AI's version of halfway
-  // ("You're cruising… right on target!") never said halfway (replay of Daniel's run, 2026-12-18).
-  if (hrLed && isProgressMilestone(safeTriggerType, triggerId)) {
-    return hrLedFallback({ triggerType: safeTriggerType, triggerId, hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number,
-      cadence: currentCadence, grade: currentGrade, distanceKm: safeDistanceKm, targetDistanceKm, runnerName });
-  }
-  if (steadySession && isCompletionType(safeTriggerType)) {
-    return completionLine(safeDistanceKm, targetDistanceKm, runnerName, resolveActivityType(params) === 'walk');
-  }
+  // Heart-rate-led sessions: every cue is written by the AI from the data and a brief of the moment
+  // (hrLedPromptBlock → momentBrief), and checked after. A fixed line is only the fallback for a
+  // reply that breaks the rules (Daniel, 2026-12-18: no recycled pre-written statements).
+  const hrLedFixedFallback = (): string => {
+    const seed = Math.floor(safeDistanceKm * 10) + (currentHR || 0);
+    if (finalKey) return finalStretchLine(finalKey, seed);
+    if (isCompletionType(safeTriggerType)) return completionLine(safeDistanceKm, targetDistanceKm, runnerName, resolveActivityType(params) === 'walk');
+    if (triggerId?.startsWith(COACH_PREFIX)) {
+      const line = coachLine({ triggerId, cadence: currentCadence, hrMax: phaseHRMax, seed });
+      if (line) return line;
+    }
+    return hrLedFallback({ triggerType: safeTriggerType, triggerId, splits: recentSplits as SplitInfo[] | undefined, hr: currentHR,
+      hrMin: phaseHRMin, hrMax: phaseHRMax as number, cadence: currentCadence, grade: currentGrade, distanceKm: safeDistanceKm,
+      targetDistanceKm, runnerName, isWalk: resolveActivityType(params) === 'walk' });
+  };
+  // Steady sessions without a heart-rate band: the finish and "complete" cues get the same brief
+  // (calm finish, no sprint) and the same check; the fixed line is only their fallback.
+  const steadyFinishBrief = steadySession && !hrLed && (finalKey || isCompletionType(safeTriggerType))
+    ? momentBrief({ hr: currentHR, hrMax: phaseHRMax ?? 0, cadence: currentCadence, grade: currentGrade, triggerType: safeTriggerType,
+        triggerId, splits: recentSplits as SplitInfo[] | undefined, distanceKm: safeDistanceKm, targetDistanceKm },
+        hrBandStatus(currentHR, phaseHRMin, phaseHRMax), false)
+    : null;
 
   const hrTrendDirection   = params.hrTrendDirection;
   const paceTrendDirection = params.paceTrendDirection;
@@ -7782,7 +7785,10 @@ Deliver ONE message (max 20 words, spoken aloud) that reacts to what is ACTUALLY
 ${PACE_FORMAT_RULE}
 ${VARIETY_INSTRUCTION}${hrLed ? `
 
-${hrLedPromptBlock({ hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number, cadence: currentCadence, grade: currentGrade, triggerType: safeTriggerType, elapsedMin: elapsedMinutes })}` : ''}`;
+${hrLedPromptBlock({ hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number, cadence: currentCadence, grade: currentGrade, triggerType: safeTriggerType, elapsedMin: elapsedMinutes,
+  triggerId, splits: recentSplits as SplitInfo[] | undefined, distanceKm: safeDistanceKm, targetDistanceKm })}` : ''}${steadyFinishBrief ? `
+
+${steadyFinishBrief}` : ''}`;
 
   const systemPrompt = `You are ${coachName}, a ${coachTone} ${triggerCoachLabel} with full knowledge of this ${triggerPersonLabel}'s training session objectives.${triggerWalkProhibition}
 You have been given the complete session context above — use it. A tempo trigger is not the same as an easy session trigger. An interval session rep 3 of 5 message should acknowledge where they are in the session.
@@ -7803,12 +7809,20 @@ ${toneDirective(coachTone)}${accentDirective(coachAccent)}${runnerProfileBlock(r
   const reply = completion.choices[0].message.content?.trim() ?? '';
   if (hrLed) {
     // The model still slips a pace back in now and then; a broken reply is never spoken.
-    const why = hrLedViolation(reply, hrBandStatus(currentHR, phaseHRMin, phaseHRMax), safeTriggerType);
+    const why = hrLedViolation(reply, hrBandStatus(currentHR, phaseHRMin, phaseHRMax), safeTriggerType)
+      ?? hrLedMissing(reply, safeTriggerType, triggerId, safeDistanceKm);
     if (why) {
       console.log(`[SessionTrigger] HR-led reply replaced (${why}) [${safeTriggerType}]: "${reply}"`);
-      return hrLedFallback({ triggerType: safeTriggerType, hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number,
-        cadence: currentCadence, grade: currentGrade, distanceKm: safeDistanceKm, targetDistanceKm, runnerName,
-        isWalk: isTriggerWalk });
+      return hrLedFixedFallback();
+    }
+  }
+  if (steadyFinishBrief) {
+    const why = hrLedMissing(reply, safeTriggerType, triggerId, safeDistanceKm)
+      ?? (/\bpush\b|dig deep|\bsprint\b|\bgo,? go\b|empty the tank|\b(go|run|bit|little) faster\b/i.test(reply) ? "race-style finish" : null);
+    if (why || !reply) {
+      console.log(`[SessionTrigger] Steady finish reply replaced (${why ?? "empty"}) [${safeTriggerType}]: "${reply}"`);
+      return finalKey ? finalStretchLine(finalKey, Math.round(safeDistanceKm * 10))
+        : completionLine(safeDistanceKm, targetDistanceKm, runnerName, isTriggerWalk);
     }
   }
   return reply
@@ -8313,7 +8327,7 @@ Return ONLY valid JSON matching this schema exactly:
   "sessionGoal": "${sessionGoal}",
   "coachingTone": "calm|motivational|energetic|technical|supportive",
   "cueingStrategy": "interval|threshold|paced|freerun",
-  "preRunBrief": "2-4 sentences. For distance-based: lead with distance (${targetDistanceKm} km), mention estimated time (${targetDurationMinutes} min) as a rough guide, state pace and HR targets. For time-based: lead with duration (${targetDurationMinutes} min), state effort and HR targets. For intervals: lead with rep structure. Speak directly to the athlete.",
+  "preRunBrief": "2-4 sentences. ${isSteadySessionType(sessionType) ? `This is an easy/steady session coached on heart rate: lead with the distance or duration, state the heart-rate band if one is given (else the effort, e.g. conversational), say pace doesn't matter and walking climbs is fine, and NEVER state a pace or an estimated finishing time.` : ""} For distance-based: lead with distance (${targetDistanceKm} km), mention estimated time (${targetDurationMinutes} min) as a rough guide, state pace and HR targets. For time-based: lead with duration (${targetDurationMinutes} min), state effort and HR targets. For intervals: lead with rep structure. Speak directly to the athlete.",
   "whyThisSession": "1-2 sentences — why this session matters for their specific goal",
   "phases": [
     {

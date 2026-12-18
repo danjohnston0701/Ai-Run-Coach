@@ -249,6 +249,13 @@ class RunTrackingService : Service(), SensorEventListener {
     private var hasRoute: Boolean = false
     private val routePoints = mutableListOf<LocationPoint>()
     private val kmSplits = mutableListOf<KmSplit>()
+    // Per-km average heart rate and climb, sent with the splits so a heart-rate-led km split can
+    // compare this km with the first ("same heart rate, 12 s quicker"), 2026-12-18.
+    private val kmSplitHr = mutableMapOf<Int, Int>()
+    private val kmSplitClimb = mutableMapOf<Int, Int>()
+    private var splitHrSumAt = 0L
+    private var splitHrCountAt = 0
+    private var splitGainAt = 0.0
     private var lastKmSplit = 0
     // Queue of km splits skipped because the global cooldown was active exactly at the km
     // crossing. Retried, oldest first, on subsequent location updates until the cooldown
@@ -2315,6 +2322,8 @@ class RunTrackingService : Service(), SensorEventListener {
         startIdleTimestamps.clear()
         routePoints.clear()
         kmSplits.clear()
+        kmSplitHr.clear(); kmSplitClimb.clear()
+        splitHrSumAt = 0L; splitHrCountAt = 0; splitGainAt = 0.0
         lastKmSplit = 0
         pendingKmSplitCoachingQueue.clear()  // Clear any deferred splits from previous run
         last500mMilestone = 0  // Reset for new run
@@ -4613,6 +4622,12 @@ class RunTrackingService : Service(), SensorEventListener {
             for (km in (lastKmSplit + 1)..currentKm) {
                 val boundarySplit = if (km == currentKm) split else KmSplit(km = km, time = splitTime, pace = calculatePace(splitSpeedKmh))
                 kmSplits.add(boundarySplit)
+            }
+            run {
+                val n = heartRateSampleCount - splitHrCountAt
+                if (n > 0) kmSplitHr[currentKm] = ((heartRateSum - splitHrSumAt) / n).toInt()
+                kmSplitClimb[currentKm] = ((totalElevationGain - splitGainAt) / numSplitsCrossed).toInt()
+                splitHrSumAt = heartRateSum; splitHrCountAt = heartRateSampleCount; splitGainAt = totalElevationGain
             }
             lastKmSplit = currentKm
             lastSplitTime = now
@@ -7531,7 +7546,13 @@ class RunTrackingService : Service(), SensorEventListener {
             t.contains("hr_zone") || t.contains("hr_high") || t.contains("hr_low") ||
             t.contains("heart_rate_high") || t.contains("heart_rate_low") ||
             t.contains("session_complete") || t.contains("session_end") ||
-            t.contains("phase_start") || t.contains("rep_start") || t.contains("recovery_start")
+            t.contains("phase_start") || t.contains("rep_start") || t.contains("recovery_start") ||
+            // Progress milestones and heart-rate follow-ups are never "tips". The fire-time count
+            // below passes "on_condition", so these used to use up the 12-cue budget: by km 3 of
+            // Daniel's replay (2026-12-18) it was spent and every later tip was silenced.
+            t.contains("progress") || t.contains("performance_summary") || t.contains("km_split") ||
+            t.contains("milestone") || t.contains("halfway") || t.contains("final") ||
+            t.contains("hr_recovery") || t.contains("acknowledg")
     }
 
     /** Minimum gap between reactive trigger re-fires (90 seconds for on_condition triggers) */
@@ -7693,6 +7714,13 @@ class RunTrackingService : Service(), SensorEventListener {
                 if (trigger.type in PHASE_TRANSITION_TRIGGER_TYPES) continue
 
                 val periodMs = (trigger.frequencySeconds ?: 120) * 1_000L
+                // The server's easy-run coaching cues (hr-led-coaching.ts coachingTriggers) follow the
+                // runner's coaching settings, by id (iOS isDynamicTriggerAllowed does the same).
+                if (trigger.id.startsWith("coach_") && !when {
+                        trigger.id.startsWith("coach_cadence") || trigger.id == "coach_late_form" -> coachingFeaturePrefs.cadenceStrideEnabled
+                        trigger.id == "coach_climb" || trigger.id == "coach_descent" -> coachingFeaturePrefs.elevationCoachingEnabled
+                        else -> coachingFeaturePrefs.motivationalCoachingEnabled
+                    }) continue
                 // Don't fire periodic triggers in the first 60 seconds (warmup grace period)
                 if (getActiveRunDuration() < 60_000L) continue
                 val lastFiredMs = triggerLastFiredMs[trigger.id] ?: 0L
@@ -7707,7 +7735,9 @@ class RunTrackingService : Service(), SensorEventListener {
                     if ((now - lastNonCriticalCueMs) < NON_CRITICAL_MIN_GAP_MS) continue
                     // Heart-rate-led easy runs: a form/breathing filler only after 3 quiet minutes
                     // (one used to land 17 s after every heart-rate cue).
-                    if (hrLedSteady && lastCueFiredAtMs > 0L && now - lastCueFiredAtMs < HR_LED_FILLER_QUIET_MS) continue
+                    // Climb/descent cues belong to the moment, so they don't wait.
+                    if (hrLedSteady && !trigger.type.startsWith("terrain") &&
+                        lastCueFiredAtMs > 0L && now - lastCueFiredAtMs < HR_LED_FILLER_QUIET_MS) continue
                 }
 
                 triggerLastFiredMs[trigger.id] = now
@@ -7932,8 +7962,10 @@ class RunTrackingService : Service(), SensorEventListener {
         val recentMessages = coachingHistory.takeLast(2).map { it.message }
 
         // Snapshot recent km splits for trend context
-        val recentSplits = kmSplits.takeLast(3).map { split ->
-            live.airuncoach.airuncoach.network.model.RecentSplit(km = split.km, pace = split.pace)
+        // The first km plus the last three: the server compares the newest with the first.
+        val recentSplits = (kmSplits.take(1) + kmSplits.takeLast(3)).distinctBy { it.km }.map { split ->
+            live.airuncoach.airuncoach.network.model.RecentSplit(km = split.km, pace = split.pace,
+                avgHr = kmSplitHr[split.km], climbM = kmSplitClimb[split.km])
         }
 
         // ── Session memory snapshot ────────────────────────────────────────────

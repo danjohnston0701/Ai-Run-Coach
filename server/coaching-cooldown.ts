@@ -170,6 +170,13 @@ export async function checkCooldown(
     return { allowed: true, isMilestone: true };
   }
 
+  // Easy-run coaching cues (climb, descent, cadence, form; hr-led-coaching.ts coachingTriggers):
+  // the phone spaces them (3 quiet minutes, 90 s between tips), and a climb cue refused here
+  // would be spoken after the climb, or replaced by the phone's fallback.
+  if (endpointName === 'session-trigger-live' && String(body.triggerId ?? '').startsWith('coach_')) {
+    return { allowed: true, isMilestone: false };
+  }
+
   // ── 2. User-setting-gated milestones ────────────────────────────────────────
   // 500m check-in (first 500m into the run)
   if (triggerType === '500m_checkin') {

@@ -416,7 +416,7 @@ export function registerSessionCoachingRoutes(app: Express) {
           return res.status(401).json({ error: "Unauthorized" });
         }
 
-        const plan = await loadSessionCoachingPlan(workoutId);
+        const plan = await loadSessionCoachingPlan(workoutId, userId);
 
         if (!plan) {
           return res.status(404).json({

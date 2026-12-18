@@ -432,6 +432,8 @@ data class SessionTriggerLiveRequest(
 data class RecentSplit(
     @com.google.gson.annotations.SerializedName("km") val km: Int,
     @com.google.gson.annotations.SerializedName("pace") val pace: String,
+    @com.google.gson.annotations.SerializedName("avgHr") val avgHr: Int? = null,
+    @com.google.gson.annotations.SerializedName("climbM") val climbM: Int? = null,
 )
 
 data class SessionTriggerLiveResponse(
