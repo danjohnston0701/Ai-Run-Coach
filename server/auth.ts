@@ -14,6 +14,19 @@ export interface AuthenticatedRequest extends Request {
   user?: JwtPayload;
 }
 
+// The user row read by requireEntitledUser, kept for the rest of the same request. A live
+// coaching cue used to read it three times (entitlement, quota, coach voice), each a database
+// round trip before the AI could start. Keyed by the request body object, which the coaching
+// helpers receive, so it lives exactly as long as the request.
+const usersByRequestBody = new WeakMap<object, any>();
+
+/** The user row this request already loaded, if its id matches; else undefined. */
+export function userLoadedForRequest(body: unknown, userId: string | null | undefined): any | undefined {
+  if (!body || typeof body !== "object" || !userId) return undefined;
+  const user = usersByRequestBody.get(body as object);
+  return user && String(user.id) === String(userId) ? user : undefined;
+}
+
 export function generateToken(payload: JwtPayload): string {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 }
@@ -82,7 +95,7 @@ export async function requireCoachingQuota(req: AuthenticatedRequest, res: Respo
   try {
     const { storage } = await import("./storage");
     const { getUsageWithLimits, FEATURE_LABELS } = await import("./usage-service");
-    const user = await storage.getUser(userId);
+    const user = userLoadedForRequest(req.body, userId) ?? await storage.getUser(userId);
     if (!user) return res.status(401).json({ error: "User not found" });
     const usage = await getUsageWithLimits(
       userId, user.subscriptionTier, user.trialExpiresAt ?? null, user.createdAt ?? null, user.aiPlansEnabled ?? true,
@@ -148,6 +161,7 @@ export async function requireEntitledUser(req: AuthenticatedRequest, res: Respon
         return res.status(403).json({ error: "userId does not match the signed-in user" });
       }
       req.body.userId = payload.userId;
+      usersByRequestBody.set(req.body, user);
     }
     next();
   } catch (error) {

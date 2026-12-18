@@ -1,6 +1,6 @@
 import { normalizeEmail } from "./utils/normalize-email";
 import { syncCurrentWeek } from "./plan-current-week";
-import type { Express, Request, Response } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { ageFromDob } from "./heart-rate-zones";
 import { sendNewPlanReviewEmail } from "./plan-review-email";
 import { ensureRunWeather, weatherCodeToCondition, weatherFromClientFields } from "./run-weather";
@@ -41,6 +41,7 @@ import {
   optionalAuthMiddleware,
   requireEntitledUser,
   requireCoachingQuota,
+  userLoadedForRequest,
   type AuthenticatedRequest 
 } from "./auth";
 import {
@@ -11655,6 +11656,29 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
     };
   }
 
+  // ── Coaching response times ───────────────────────────────────────────────────────
+  // The phones wait 7 s for a live cue, then drop it or use their own fallback, so every
+  // coaching endpoint logs how long it took: `[CueTiming] /session-trigger-live 200 2840ms
+  // (ready 35, text 2190, voice 610)`. Handlers add stages with markCue(res, "text").
+  app.use("/api/coaching", (req: Request, res: Response, next: NextFunction) => {
+    const started = performance.now();
+    res.locals.cueStarted = started;
+    res.locals.cueMarks = [] as string[];
+    res.on("finish", () => {
+      const total = Math.round(performance.now() - started);
+      const marks = (res.locals.cueMarks as string[]).join(", ");
+      console.log(`[CueTiming] ${req.path} ${res.statusCode} ${total}ms${marks ? ` (${marks})` : ""}`);
+    });
+    next();
+  });
+  const markCue = (res: Response, stage: string) => {
+    const marks = res.locals.cueMarks as string[] | undefined;
+    if (!marks) return;
+    const now = performance.now();
+    marks.push(`${stage} ${Math.round(now - (res.locals.cueLast ?? res.locals.cueStarted))}`);
+    res.locals.cueLast = now;
+  };
+
   // Wellness-aware pre-run briefing with Garmin data
   app.post("/api/coaching/pre-run-briefing", authMiddleware, requireCoachingQuota, async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -12370,7 +12394,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
     const sentWeight = Number(body.runnerWeight) > 0;
     if (!needsHeight && !needsWeight && !needsAge && !sentWeight) return;
     try {
-      const user = await storage.getUser(String(uid));
+      const user = userLoadedForRequest(body, String(uid)) ?? await storage.getUser(String(uid));
       if (!user) return;
       // The apps send weight from their cached profile, which may be pounds typed into the old
       // kg-only field — normalise it (unless the runner confirmed the unit) before the BMI note.
@@ -12413,7 +12437,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
     let coachName: string   = body.coachName   || 'AI Coach';
     if (uid) {
       try {
-        const user = await storage.getUser(String(uid));
+        const user = userLoadedForRequest(body, String(uid)) ?? await storage.getUser(String(uid));
         if (user) {
           if (user.coachGender) coachGender = user.coachGender;
           if (user.coachAccent) coachAccent = user.coachAccent;
@@ -12692,22 +12716,26 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       const cooldown = await checkCooldown('session-trigger-live', req.body, coachingUserId);
       if (!cooldown.allowed) return res.json(buildSkipResponse(cooldown));
 
-      // Resolve voice settings from DB
-      const { coachGender, coachAccent, coachTone: dbCoachTone, coachName: dbCoachName } = await resolveVoiceSettings(req.body);
+      // Coach voice, watch running dynamics and runner profile are independent lookups:
+      // run them together so the AI can start sooner (the phone waits only 7 s for a cue).
+      const [voiceSettings, , runnerProfile, aiService] = await Promise.all([
+        resolveVoiceSettings(req.body),
+        enrichReqBodyWithWatchDynamics(req.body),
+        getCoachingProfile(req.body),
+        import("./ai-service"),
+      ]);
+      const { coachGender, coachAccent, coachTone: dbCoachTone, coachName: dbCoachName } = voiceSettings;
       req.body.coachGender = coachGender;
       req.body.coachAccent = coachAccent;
       req.body.coachTone   = dbCoachTone;
       req.body.coachName   = dbCoachName;
-
-      await enrichReqBodyWithWatchDynamics(req.body);
-
-      const aiService = await import("./ai-service");
-      const runnerProfile = await getCoachingProfile(req.body);
+      markCue(res, "ready");
 
       const message = await aiService.generateSessionTriggerMessage({
         ...req.body,
         runnerProfile,
       });
+      markCue(res, "text");
 
       // Generate TTS audio
       let base64Audio: string | null = null;
@@ -12719,6 +12747,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       } catch (ttsError) {
         console.warn("Session trigger TTS failed, returning text only:", ttsError);
       }
+      markCue(res, "voice");
 
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({
@@ -12972,22 +13001,27 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
         }
       }
 
-      const aiService = await import("./ai-service");
-      const runnerProfile = await getCoachingProfile(req.body);
-      // Watch running dynamics (GCT / vertical oscillation / stride / power / respiration) —
-      // every other live coaching route already gets these; elite/technique coaching is the
-      // one trigger explicitly about form, and was the only one coaching without form data.
-      await enrichReqBodyWithWatchDynamics(req.body);
-
-      req.body.easyPaceNote = await (await import("./easy-pace-guard")).easyPaceGuardNote({
-        userId: coachingUserId,
-        workoutType: req.body.workoutType ?? req.body.workout_type,
-        activityType: req.body.activityType ?? req.body.activity_type,
-        // Current pace, confirmed by the average so far being quicker than easy too.
-        pace: req.body.currentPace,
-        confirmPace: req.body.averagePace ?? null,
-      });
+      // Runner profile, watch running dynamics (GCT / vertical oscillation / stride / power /
+      // respiration: elite/technique coaching is the one trigger explicitly about form) and the
+      // easy-at-tempo check are independent lookups: run them together so the AI starts sooner.
+      const easyPaceGuard = await import("./easy-pace-guard");
+      const [aiService, runnerProfile, , easyPaceNote] = await Promise.all([
+        import("./ai-service"),
+        getCoachingProfile(req.body),
+        enrichReqBodyWithWatchDynamics(req.body),
+        easyPaceGuard.easyPaceGuardNote({
+          userId: coachingUserId,
+          workoutType: req.body.workoutType ?? req.body.workout_type,
+          activityType: req.body.activityType ?? req.body.activity_type,
+          // Current pace, confirmed by the average so far being quicker than easy too.
+          pace: req.body.currentPace,
+          confirmPace: req.body.averagePace ?? null,
+        }),
+      ]);
+      req.body.easyPaceNote = easyPaceNote;
+      markCue(res, "ready");
       const message = await aiService.generateEliteCoaching({ ...req.body, runnerProfile });
+      markCue(res, "text");
 
       // Skip TTS if AI returned empty (e.g. no terrain coaching for route-less runs)
       if (!message || !message.trim()) {
@@ -13006,6 +13040,7 @@ ${status === "invalid" ? "" : `<p><strong>Your 8-character invite code</strong><
       } catch (ttsError) {
         console.warn("Elite coaching TTS failed, returning text only:", ttsError);
       }
+      markCue(res, "voice");
 
       recordFired(coachingUserId, cooldown.isMilestone);
       res.json({

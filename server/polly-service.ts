@@ -9,13 +9,12 @@
 import { PollyClient, SynthesizeSpeechCommand } from "@aws-sdk/client-polly";
 import { trackPollyCost } from "./cost-tracking-service";
 
-// The voices in VOICES below are available in each accent's region: neural in us-east-1,
-// eu-west-1 and ap-southeast-2; Curtis (generative) in ap-southeast-2, not eu-west-1.
-//
-// We route each accent to its OPTIMAL region for LATENCY:
-//   eu-west-1      — British, Irish, Scottish (closest to UK)
-//   ap-southeast-2  — Australian, New Zealand (closest to Australia/NZ)
-//   us-east-1      — American (closest to US, also fallback for any)
+// Polly is called by the SERVER, not the phone, so the region that matters is the one nearest
+// the server: Railway US East since 2026-12-15, so us-east-1. The old per-accent regions
+// (Dublin for British, Sydney for Australian/NZ, Singapore for Indian) were picked for where
+// the runner lives, which added a cross-world round trip (plus a TLS handshake after a quiet
+// spell) to every cue. Every voice in VOICES was tested in us-east-1 on 2026-12-19.
+// Per-accent AWS_REGION_<ACCENT> env vars still override, as before.
 //
 // NOTE: Scottish accent is provided using British English (en-GB) voices with Scottish tone
 const credentials = {
@@ -23,9 +22,6 @@ const credentials = {
   secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || "",
 };
 
-/**
- * Map accent to optimal AWS region for Polly Neural TTS
- */
 /**
  * The apps save the accent as shown ("New Zealand", "British"); older rows are lowercase.
  * Every lookup goes through this, so "New Zealand" finds new_zealand. Before 2026-12-01 it
@@ -35,29 +31,23 @@ export function normalizeAccent(accent: string | undefined): string {
   return (accent || "british").trim().toLowerCase().replace(/[\s-]+/g, "_");
 }
 
-function getRegionForAccent(accent: string | undefined): string {
+/** The Polly region for an accent: the server's own region unless an env var says otherwise. */
+export function getRegionForAccent(accent: string | undefined): string {
   const normalizedAccent = normalizeAccent(accent);
-  
-  const regionMap: Record<string, string> = {
-    // EU accents → eu-west-1 (Dublin)
-    british: process.env.AWS_REGION_BRITISH || "eu-west-1",
-    irish: process.env.AWS_REGION_IRISH || "eu-west-1",
-    scottish: process.env.AWS_REGION_SCOTTISH || "eu-west-1",
-    
-    // AP accents → ap-southeast-2 (Sydney)
-    australian: process.env.AWS_REGION_AUSTRALIAN || "ap-southeast-2",
-    new_zealand: process.env.AWS_REGION_NEW_ZEALAND || "ap-southeast-2",
-    
-    // US accent → us-east-1 (N. Virginia)
-    american: process.env.AWS_REGION_AMERICAN || "us-east-1",
-
-    // Added 2026-12-01; each region tested with every voice it serves
-    indian: process.env.AWS_REGION_INDIAN || "ap-southeast-1",
-    singaporean: process.env.AWS_REGION_SINGAPOREAN || "ap-southeast-1",
-    south_african: process.env.AWS_REGION_SOUTH_AFRICAN || "eu-west-1",
+  const serverRegion = process.env.AWS_POLLY_REGION || "us-east-1";
+  const regionMap: Record<string, string | undefined> = {
+    british: process.env.AWS_REGION_BRITISH,
+    irish: process.env.AWS_REGION_IRISH,
+    scottish: process.env.AWS_REGION_SCOTTISH,
+    australian: process.env.AWS_REGION_AUSTRALIAN,
+    new_zealand: process.env.AWS_REGION_NEW_ZEALAND,
+    american: process.env.AWS_REGION_AMERICAN,
+    indian: process.env.AWS_REGION_INDIAN,
+    singaporean: process.env.AWS_REGION_SINGAPOREAN,
+    south_african: process.env.AWS_REGION_SOUTH_AFRICAN,
   };
-  
-  return regionMap[normalizedAccent] || "us-east-1";
+
+  return regionMap[normalizedAccent] || serverRegion;
 }
 
 /**

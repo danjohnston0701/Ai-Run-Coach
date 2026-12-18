@@ -3206,12 +3206,12 @@ export async function generateTTS(
   text = stripEmoji(text);
 
   // Try Polly first if configured
-  const { isPollyConfigured, synthesizeSpeech, mapAccentToPollyVoice } = await import('./polly-service');
+  const { isPollyConfigured, synthesizeSpeech, mapAccentToPollyVoice, getRegionForAccent } = await import('./polly-service');
   
   if (isPollyConfigured()) {
     try {
       const pollyVoice = mapAccentToPollyVoice(coachAccent, coachGender, coachTone);
-      const awsRegion = process.env.AWS_REGION || "ap-southeast-2";
+      const awsRegion = getRegionForAccent(coachAccent);
       console.log(`[TTS] Using Polly Neural — accent: ${coachAccent}, gender: ${coachGender}, voice: ${pollyVoice}, region: ${awsRegion}`);
       const buffer = await synthesizeSpeech(
         text,
@@ -3222,7 +3222,7 @@ export async function generateTTS(
       );
       return buffer;
     } catch (pollyError: any) {
-      console.warn(`[TTS] Polly synthesis failed, falling back to OpenAI. accent: ${coachAccent}, voice: ${mapAccentToPollyVoice(coachAccent, coachGender, coachTone)}, region: ${process.env.AWS_REGION || "ap-southeast-2"}, error:`, pollyError.message);
+      console.warn(`[TTS] Polly synthesis failed, falling back to OpenAI. accent: ${coachAccent}, voice: ${mapAccentToPollyVoice(coachAccent, coachGender, coachTone)}, region: ${getRegionForAccent(coachAccent)}, error:`, pollyError.message);
       // Fall through to OpenAI fallback
     }
   } else {
