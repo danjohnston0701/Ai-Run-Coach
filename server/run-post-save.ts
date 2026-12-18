@@ -52,11 +52,13 @@ function hrSamples(raw: unknown): number[] {
  * from age raised by the runner's recent peaks. Samples are spread evenly over the run's time.
  */
 export async function fillTimeInZones(runId: string): Promise<void> {
-  const [run] = await db.select({ id: runs.id, userId: runs.userId, duration: runs.duration, heartRateData: runs.heartRateData,
+  const [run] = await db.select({ id: runs.id, userId: runs.userId, duration: runs.duration, heartRateData: runs.heartRateData, gpsTrack: runs.gpsTrack,
     z1: runs.timeInZone1, z2: runs.timeInZone2, z3: runs.timeInZone3, z4: runs.timeInZone4, z5: runs.timeInZone5 })
     .from(runs).where(eq(runs.id, runId)).limit(1);
   if (!run || !run.userId || [run.z1, run.z2, run.z3, run.z4, run.z5].some(z => z != null)) return;
-  const hr = hrSamples(run.heartRateData);
+  // Phone runs with a strap keep heart rate on each GPS point, not in heartRateData.
+  let hr = hrSamples(run.heartRateData);
+  if (hr.length < 30) hr = hrSamples(run.gpsTrack);
   const duration = Number(run.duration) || 0;
   if (hr.length < 30 || duration <= 0) return;
   const [u] = await db.select({ dob: users.dob }).from(users).where(eq(users.id, run.userId)).limit(1);
@@ -69,5 +71,5 @@ export async function fillTimeInZones(runId: string): Promise<void> {
   for (const h of hr) secs[zoneForHR(h, maxHR) - 1] += per;
   const [a, b, c, d, e] = secs.map(Math.round);
   await db.update(runs).set({ timeInZone1: a, timeInZone2: b, timeInZone3: c, timeInZone4: d, timeInZone5: e } as any).where(eq(runs.id, runId));
-  console.log(`[afterWatchRunSaved] ${runId}: time in zones ${secs.map(Math.round).join("/")} s (max HR ${maxHR})`);
+  console.log(`[fillTimeInZones] ${runId}: time in zones ${secs.map(Math.round).join("/")} s (max HR ${maxHR})`);
 }

@@ -475,7 +475,7 @@ fun WorkoutDetailScreen(
                             // for regular workouts use targetPace.
                             val workPace = if (isIntervalType) workout.intervalTargetPace else workout.targetPace
                             val basePace = workout.targetPace
-                            if (!workPace.isNullOrBlank()) {
+                            if (isIntervalType && !workPace.isNullOrBlank()) {
                                 Text(
                                     "Work interval target pace: ${workPace}/km",
                                     style = AppTextStyles.small,

@@ -53,11 +53,15 @@ export function isWalkingOrClimbing(cadence?: number | null, grade?: number | nu
 
 const FINAL_TYPES = /^final_(500|250|100)m/;
 const COMPLETE_TYPES = /session_complete|session_end/;
-const FORM_TYPES = /technique|form|cadence|stride|posture/;
+// Not plain "form": it matches perFORMance_summary, which turned halfway into a form tip.
+const FORM_TYPES = /technique|(^|_)form|cadence|stride|posture/;
 const BREATH_TYPES = /breath/;
 const PROGRESS_TYPES = /progress_update|performance_summary|km_split|milestone|halfway/;
 
 export const isFinalStretchType = (t: string) => FINAL_TYPES.test(t);
+/** km splits and halfway: on a heart-rate-led session these are fixed lines, never the AI. */
+export const isProgressMilestone = (t: string, id?: string | null) =>
+  /progress_update|performance_summary|km_split|halfway|milestone/.test(`${t} ${id ?? ""}`);
 export const isCompletionType = (t: string) => COMPLETE_TYPES.test(t);
 
 /** The block added to the live prompt for a heart-rate-led cue. */
@@ -102,8 +106,12 @@ const FASTER = /\bpick (it|the pace|things) up\b|\bspeed up\b|\bfaster\b|\bpush\
 const SLOWER = /\bease (back|off|it back)\b|\bslow (down|it down|it)\b|\bdial (it )?back\b|\bpull back\b|\bback off\b|\bchill it down\b|\bbring it down\b/i;
 
 /** Why a reply breaks the heart-rate-led rules, or null when it's fine. */
-export function hrLedViolation(message: string, status: HrBandStatus): string | null {
+export function hrLedViolation(message: string, status: HrBandStatus, triggerType = ""): string | null {
   if (!message) return "empty";
+  // A form/breathing filler that turns into heart-rate advice skips the 20 s / 3 min heart-rate
+  // rules ("Your heart rate is at 146. Ease back" from a breathing cue, replay 2026-12-18).
+  if ((FORM_TYPES.test(triggerType) || BREATH_TYPES.test(triggerType)) &&
+      /heart ?rate|\bbpm\b|beats per minute|ease (back|off)/i.test(message)) return "filler gives heart-rate advice";
   if (PACE_MENTION.test(message)) return "pace number";
   if (status !== "below" && FASTER.test(message)) return "asks for more effort";
   if (status !== "above" && SLOWER.test(message)) return "asks to ease back while in the band";
@@ -115,7 +123,7 @@ const pick = <T,>(xs: T[], seed: number) => xs[Math.abs(Math.round(seed)) % xs.l
 
 /** A fixed line from the live numbers — used when the AI reply breaks the rules or for the finish. */
 export function hrLedFallback(p: {
-  triggerType: string; hr: number; hrMin?: number | null; hrMax: number; cadence?: number | null;
+  triggerType: string; triggerId?: string | null; hr: number; hrMin?: number | null; hrMax: number; cadence?: number | null;
   grade?: number | null; distanceKm: number; targetDistanceKm?: number | null; runnerName?: string | null;
   isWalk?: boolean;
 }): string {
@@ -136,13 +144,14 @@ export function hrLedFallback(p: {
     return pick(["Check your breathing: you should be able to talk in full sentences. That's the effort for today.",
                  "Breathe low and relaxed. If you can chat, you're at the right effort."], seed);
   }
-  if (PROGRESS_TYPES.test(t)) {
+  if (PROGRESS_TYPES.test(t) || /halfway|km_split/.test(p.triggerId ?? "")) {
     const km = Math.floor(p.distanceKm + 0.05);
-    const where = km >= 1 ? `${km} kilometre${km === 1 ? "" : "s"} done.` : "Nice start.";
+    const halfway = /halfway|performance_summary/.test(`${t} ${p.triggerId ?? ""}`);
+    const where = halfway ? "Halfway." : km >= 1 ? `${km} kilometre${km === 1 ? "" : "s"} done.` : "Nice start.";
     const hrLine = status === "in" ? `Heart rate ${p.hr}, right in range.`
       : status === "above" ? `Heart rate ${p.hr}, just over ${p.hrMax}, so keep it gentle.`
       : status === "below" ? `Heart rate ${p.hr}, nice and easy.` : "";
-    return `${where} ${hrLine} Same easy effort from here.`.replace(/\s+/g, " ").trim();
+    return `${where} ${hrLine} ${halfway ? "Same easy effort for the second half." : "Same easy effort from here."}`.replace(/\s+/g, " ").trim();
   }
   if (status === "above") {
     return walkingOrClimb
@@ -201,6 +210,9 @@ export function isHrLedPlan(plan: SessionCoachingPlan): boolean {
   return (plan.phases ?? []).some(p => (p.targetHRMax ?? 0) > 0) || (plan.targetMetrics?.mainEffortHRMax ?? 0) > 0;
 }
 
+/** Shortest repeat for a periodic (form, breathing, check-in) cue on a heart-rate-led session. */
+export const FILLER_MIN_PERIOD_S = 480;
+
 export function sanitizeSessionPlanForDelivery(plan: SessionCoachingPlan): SessionCoachingPlan {
   if (!plan || !Array.isArray(plan.triggers)) return plan;
   let triggers = plan.triggers.map(t => {
@@ -243,7 +255,12 @@ export function sanitizeSessionPlanForDelivery(plan: SessionCoachingPlan): Sessi
           alternativeMessages: ["Light, quick steps. Cadence {cadence}, relaxed and smooth."] };
       }
       return t;
-    });
+    })
+    // Form/breathing fillers every 4–5 min plus splits and heart-rate cues made a cue every ~85 s
+    // (the replay of Daniel's 18 Dec session): the same rate he called nagging. Each filler repeats
+    // at most every 8 min; the apps also wait for 3 quiet minutes before one.
+    .map(t => t.frequency === "periodic" && (t.frequencySeconds ?? 120) < FILLER_MIN_PERIOD_S
+      ? { ...t, frequencySeconds: FILLER_MIN_PERIOD_S } : t);
 
   // A brief that quotes a pace band or a finishing time sets the wrong target for a heart-rate session.
   let preRunBrief = plan.preRunBrief;

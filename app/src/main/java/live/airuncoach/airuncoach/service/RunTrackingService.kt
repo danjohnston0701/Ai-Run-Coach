@@ -1002,6 +1002,9 @@ class RunTrackingService : Service(), SensorEventListener {
         const val ACTION_PAUSE_TRACKING = "ACTION_PAUSE_TRACKING"
         const val ACTION_RESUME_TRACKING = "ACTION_RESUME_TRACKING"
         const val ACTION_START_SIMULATION = "ACTION_START_SIMULATION"
+        /** Debug builds: replay a recorded run ("t_ms,lat,lng,alt,hr,cadence" per line) in real time. */
+        const val ACTION_START_REPLAY = "ACTION_START_REPLAY"
+        const val EXTRA_REPLAY_PATH = "EXTRA_REPLAY_PATH"
         const val ACTION_START_NAV_SIMULATION = "ACTION_START_NAV_SIMULATION"
         /**
          * Pre-start the service while the phone app is in the foreground (i.e. while the user is
@@ -1612,6 +1615,7 @@ class RunTrackingService : Service(), SensorEventListener {
     private val RECOVERY_HR_HIGH_GRACE_SEC = 90.0
     private val HR_LED_SUSTAIN_MS = 20_000L
     private val HR_LED_MIN_GAP_MS = 180_000L
+    private val HR_LED_FILLER_QUIET_MS = 180_000L
     private val HR_LED_ACK_MIN_AFTER_MS = 60_000L
     private val HR_LED_ACK_MARGIN_BPM = 3
 
@@ -1835,6 +1839,7 @@ class RunTrackingService : Service(), SensorEventListener {
             ACTION_PREPARE_FOR_WATCH,
             ACTION_START_TRACKING_FROM_WATCH,
             ACTION_START_SIMULATION,
+            ACTION_START_REPLAY,
             ACTION_START_NAV_SIMULATION
         )
 
@@ -2051,6 +2056,7 @@ class RunTrackingService : Service(), SensorEventListener {
             ACTION_PAUSE_TRACKING -> pauseTracking()
             ACTION_RESUME_TRACKING -> resumeTracking()
             ACTION_START_SIMULATION -> startSimulation()
+            ACTION_START_REPLAY -> if (live.airuncoach.airuncoach.BuildConfig.DEBUG) startReplay(intent?.getStringExtra(EXTRA_REPLAY_PATH)) else startTracking()
             ACTION_START_NAV_SIMULATION -> startNavigationSimulation()
             ACTION_PREPARE_FOR_WATCH -> prepareForWatch()
             ACTION_START_TRACKING_FROM_WATCH -> {
@@ -2582,6 +2588,64 @@ class RunTrackingService : Service(), SensorEventListener {
                 withContext(Dispatchers.Main) { onNewLocation(point.location) }
                 delay(simulator.tickIntervalMs)
             }
+        }
+    }
+
+    /**
+     * Debug builds only (2026-12-18): replays a recorded run second by second in real time, through
+     * the same paths as a phone run with a heart-rate strap: HR via validateAndUpdateHRBuffer, GPS
+     * via onNewLocation. Lets a real session (plan, coaching, server, audio) be re-run end to end
+     * on the emulator. The file is written by tools/run-replay (one point per line,
+     * "t_ms,lat,lng,alt,hr,cadence", t from the start).
+     */
+    private fun startReplay(path: String?) {
+        if (isTracking || isSimulating) return
+        data class P(val t: Long, val lat: Double, val lng: Double, val alt: Double, val hr: Int, val cad: Int)
+        val points = try {
+            java.io.File(path ?: "").readLines().mapNotNull { line ->
+                val f = line.split(",")
+                if (f.size < 6) null else P(f[0].toLong(), f[1].toDouble(), f[2].toDouble(), f[3].toDouble(), f[4].toInt(), f[5].toInt())
+            }
+        } catch (e: Exception) {
+            Log.e("RunReplay", "Can't read replay file $path", e); emptyList()
+        }
+        if (points.isEmpty()) { startTracking(); return }
+        isSimulating = true
+        startTracking()
+        Log.i("RunReplay", "Replaying ${points.size} points over ${points.last().t / 1000}s")
+        serviceScope.launch {
+            val t0 = System.currentTimeMillis()
+            var prev: P? = null
+            for (p in points) {
+                if (!isSimulating || !isTracking) break
+                val wait = t0 + p.t - System.currentTimeMillis()
+                if (wait > 0) delay(wait)
+                if (p.hr > 20) {
+                    validateAndUpdateHRBuffer(p.hr)?.let { v ->
+                        currentHeartRate = v
+                        heartRateSum += v; heartRateSampleCount++
+                        maxHeartRate = maxOf(maxHeartRate, v)
+                        minHeartRate = if (minHeartRate == 0) v else minOf(minHeartRate, v)
+                    }
+                }
+                if (p.cad > 0) currentCadence = p.cad
+                val speed = prev?.let { q ->
+                    val d = FloatArray(1)
+                    Location.distanceBetween(q.lat, q.lng, p.lat, p.lng, d)
+                    val dt = (p.t - q.t) / 1000f
+                    if (dt > 0) d[0] / dt else 0f
+                } ?: 0f
+                val loc = Location("replay").apply {
+                    latitude = p.lat; longitude = p.lng; altitude = p.alt
+                    accuracy = 4f; this.speed = speed
+                    time = System.currentTimeMillis()
+                    elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos()
+                }
+                withContext(Dispatchers.Main) { onNewLocation(loc) }
+                prev = p
+            }
+            Log.i("RunReplay", "Replay complete")
+            if (isTracking) withContext(Dispatchers.Main) { stopTracking() }
         }
     }
 
@@ -7448,6 +7512,7 @@ class RunTrackingService : Service(), SensorEventListener {
             t.contains("pace") || t.contains("speed") || t.contains("km_split") || t.contains("split") -> "pace"
             t.contains("cadence") || t.contains("stride") || t.contains("turnover") -> "cadence"
             t.contains("breath") || t.contains("respir") -> "breathing"
+            t.contains("performance_summary") -> "progress"  // "perFORMance" isn't a form cue
             t.contains("form") || t.contains("posture") || t.contains("shoulder") || t.contains("technique") -> "form"
             t.contains("motivat") || t.contains("encourage") -> "motivation"
             t.contains("milestone") || t.contains("halfway") || t.contains("finish") || t.contains("progress") || t.contains("session_complete") -> "progress"
@@ -7640,6 +7705,9 @@ class RunTrackingService : Service(), SensorEventListener {
                 if (!isCriticalTrigger(trigger.type, trigger.frequency ?: "")) {
                     if (nonCriticalCueCount >= SESSION_MAX_NON_CRITICAL_CUES) continue
                     if ((now - lastNonCriticalCueMs) < NON_CRITICAL_MIN_GAP_MS) continue
+                    // Heart-rate-led easy runs: a form/breathing filler only after 3 quiet minutes
+                    // (one used to land 17 s after every heart-rate cue).
+                    if (hrLedSteady && lastCueFiredAtMs > 0L && now - lastCueFiredAtMs < HR_LED_FILLER_QUIET_MS) continue
                 }
 
                 triggerLastFiredMs[trigger.id] = now
@@ -8021,7 +8089,11 @@ class RunTrackingService : Service(), SensorEventListener {
                     garminCompanionSessionId = garminWatchManager?.activeCompanionSessionId,
                 )
 
-                val response = withTimeoutOrNull(3_500L) {
+                // Text + Polly takes ~2.5–4.5 s, so a flat 3.5 s threw away about half the replies
+                // and the server still spent the AI call and set the shared cooldown (replay of
+                // Daniel's Zone 2 session, 2026-12-18). Cues with a delivery window (deliverIf: the
+                // halfway-style check-ins) keep 3.5 s; the rest, km splits included, wait up to 7 s.
+                val response = withTimeoutOrNull(if (deliverIf != null) 3_500L else 7_000L) {
                     apiService.getSessionTriggerLive(request)
                 }
 

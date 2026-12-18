@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import { tanakaMaxHR, zoneForHR, ZONE_BOUNDS } from "./heart-rate-zones";
 import { classifySession } from "./plan-quality";
-import { isHrLedCue, isSteadySessionType, isFinalStretchType, isCompletionType, finalStretchLine, completionLine, hrLedPromptBlock, hrLedViolation, hrBandStatus, hrLedFallback, isWalkingOrClimbing } from "./hr-led-coaching";
+import { isHrLedCue, isProgressMilestone, isSteadySessionType, isFinalStretchType, isCompletionType, finalStretchLine, completionLine, hrLedPromptBlock, hrLedViolation, hrBandStatus, hrLedFallback, isWalkingOrClimbing } from "./hr-led-coaching";
 import { COACHING_PHASE_PROMPT, determinePhase, type CoachingPhase } from "../shared/coaching-statements";
 import { runnerProfileBlock, profileIndicatesRaceDay, accountDataWindowNote } from "./runner-profile-service";
 import { resolveActivityType, activityVocab } from "./coaching-activity";
@@ -7605,6 +7605,12 @@ export async function generateSessionTriggerMessage(params: {
     return hrLedFallback({ triggerType: safeTriggerType, hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number,
       cadence: currentCadence, grade: currentGrade, distanceKm: safeDistanceKm, targetDistanceKm, runnerName });
   }
+  // km splits and halfway on a heart-rate session: the fixed line. The AI's version of halfway
+  // ("You're cruising… right on target!") never said halfway (replay of Daniel's run, 2026-12-18).
+  if (hrLed && isProgressMilestone(safeTriggerType, triggerId)) {
+    return hrLedFallback({ triggerType: safeTriggerType, triggerId, hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number,
+      cadence: currentCadence, grade: currentGrade, distanceKm: safeDistanceKm, targetDistanceKm, runnerName });
+  }
   if (steadySession && isCompletionType(safeTriggerType)) {
     return completionLine(safeDistanceKm, targetDistanceKm, runnerName, resolveActivityType(params) === 'walk');
   }
@@ -7797,7 +7803,7 @@ ${toneDirective(coachTone)}${accentDirective(coachAccent)}${runnerProfileBlock(r
   const reply = completion.choices[0].message.content?.trim() ?? '';
   if (hrLed) {
     // The model still slips a pace back in now and then; a broken reply is never spoken.
-    const why = hrLedViolation(reply, hrBandStatus(currentHR, phaseHRMin, phaseHRMax));
+    const why = hrLedViolation(reply, hrBandStatus(currentHR, phaseHRMin, phaseHRMax), safeTriggerType);
     if (why) {
       console.log(`[SessionTrigger] HR-led reply replaced (${why}) [${safeTriggerType}]: "${reply}"`);
       return hrLedFallback({ triggerType: safeTriggerType, hr: currentHR, hrMin: phaseHRMin, hrMax: phaseHRMax as number,

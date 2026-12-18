@@ -14,7 +14,7 @@ import { db } from "./db";
 import { onWatchCompanionSeen, onRunSavedForWatchOnboarding } from "./watch-onboarding";
 import { onRunSaved, onRunDeleted } from "./user-stats-cache";
 import { claimCompanionSessionRun } from "./companion-run-claim";
-import { afterWatchRunSaved } from "./run-post-save";
+import { afterWatchRunSaved, fillTimeInZones } from "./run-post-save";
 import { getRunForReader, getRunForOwner, ONBOARDING_TOUR_DEMO_RUN_ID } from "./run-access";
 import { getRunnerProfile, runnerProfileBlock, persistCoachingObservation, refreshRunnerProfile } from "./runner-profile-service";
 import { 
@@ -3512,9 +3512,20 @@ function transformRunForAndroid(run: any) {
           // (e.g. an older client build that doesn't send the companion session ID, or the
           // watch session hasn't ended/linked yet). Phone GPS and watch GPS commonly disagree
           // by 5–12% due to different satellite acquisition, algorithms, and BLE dropout gaps.
+          // ...and it must be the same outing: starts within 15 min. Distance alone merged a
+          // phone run done hours after a similar-length watch run into that watch run (found
+          // replaying Daniel's 18 Dec session; a second run of the day would vanish the same way).
+          const startMs = (r: any): number | null => {
+            if (r.startedAt) return new Date(r.startedAt).getTime();
+            if (r.completedAt && r.duration) return new Date(r.completedAt).getTime() - Number(r.duration) * 1000;
+            return null;
+          };
+          const phoneStartMs = startedAt ? startedAt.getTime() : null;
           garminDup = garminCandidates.find(r => {
             const rDist = (r as any).distance ?? 0;
-            return rDist > 0 && Math.abs(rDist - distanceRounded) / Math.max(rDist, 0.1) < 0.15;
+            if (!(rDist > 0 && Math.abs(rDist - distanceRounded) / Math.max(rDist, 0.1) < 0.15)) return false;
+            const watchStartMs = startMs(r);
+            return phoneStartMs == null || watchStartMs == null || Math.abs(watchStartMs - phoneStartMs) <= 15 * 60 * 1000;
           });
         }
         if (garminDup) {
@@ -3625,6 +3636,8 @@ function transformRunForAndroid(run: any) {
         stepsData:                stepsDataArr,
       });
       console.log(`[POST /api/runs] Run created successfully with ID: ${run.id}`);
+      // Only the watch path filled time in zones; a phone run with a strap saved none (replay, 2026-12-18).
+      fillTimeInZones(run.id).catch(e => console.warn(`[POST /api/runs] time in zones failed for ${run.id}:`, e?.message));
 
       // Link this newly-created run back to its companion session (if any), so a later
       // watch session/end call finds the link deterministically instead of falling back

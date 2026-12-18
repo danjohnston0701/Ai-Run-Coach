@@ -519,6 +519,7 @@ class RunSessionViewModel @Inject constructor(
                     val body = response.body()
                     activeSessionCoachingPlan = body?.plan
                     coachingGeneratedForWorkoutId = workoutId
+                    RunConfigHolder.setCoachingPlan(workoutId, body?.plan)
                     _coachingGenerationState.value = CoachingGenerationState.READY
                     Log.d("RunSessionViewModel",
                         "AI coaching ready for $workoutId: ${body?.phasesCount} phases, " +
@@ -1547,6 +1548,15 @@ class RunSessionViewModel @Inject constructor(
         // Reset the cancelled flag when setting a new config - allows a new run attempt
         isSetupCancelled = false
         runConfig = config
+        // The workout screen's ViewModel loaded this workout's coaching plan; this instance didn't.
+        if (activeSessionCoachingPlan == null) {
+            RunConfigHolder.coachingPlanFor(config.workoutId)?.let { plan ->
+                activeSessionCoachingPlan = plan
+                coachingGeneratedForWorkoutId = config.workoutId
+                _coachingGenerationState.value = CoachingGenerationState.READY
+                Log.d("RunSessionViewModel", "Adopted coaching plan for ${config.workoutId} from the workout screen (strategy=${plan.cueingStrategy}, triggers=${plan.triggers.size})")
+            }
+        }
         // A group run created on the setup screen (another ViewModel instance) — link this run to it.
         if (config.isGroupRun && groupRunId == null) {
             live.airuncoach.airuncoach.util.SetupGroupRunHolder.idFor(config.groupRunParticipants)?.let { setGroupRunId(it) }
@@ -1958,8 +1968,13 @@ class RunSessionViewModel @Inject constructor(
                 context, AppAnalytics.Event.RUN_STARTED,
                 AppAnalytics.Param.SESSION_TYPE to (runConfig?.activityType?.name?.lowercase() ?: "run"),
             )
+            // Debug builds: `debug_replay_path` in user_prefs replays a recorded run instead of GPS.
+            val replayPath = if (live.airuncoach.airuncoach.BuildConfig.DEBUG)
+                context.getSharedPreferences("user_prefs", Context.MODE_PRIVATE).getString("debug_replay_path", null)?.takeIf { it.isNotBlank() }
+            else null
             val intent = Intent(context, RunTrackingService::class.java).apply {
-                action = RunTrackingService.ACTION_START_TRACKING
+                action = if (replayPath != null) RunTrackingService.ACTION_START_REPLAY else RunTrackingService.ACTION_START_TRACKING
+                replayPath?.let { putExtra(RunTrackingService.EXTRA_REPLAY_PATH, it) }
                 // Pass target distance and time to service if configured
                 runConfig?.let {
                     // Pass activity type (run vs. walk) so in-session coaching uses correct terminology
