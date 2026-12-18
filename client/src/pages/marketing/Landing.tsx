@@ -517,6 +517,10 @@ export function Footer() {
         <div>
           <Logo compact />
           <p className="mt-2 text-xs text-ink-3">© {new Date().getFullYear()} Ai Run Coach.</p>
+          {/* LaunchBuff listing badge: the free listing stays live only while this is on the site (they re-check). */}
+          <a href="https://launchbuff.com/products/ai-run-coach-d8rkrk" target="_blank" rel="noopener noreferrer" title="Featured on LaunchBuff" className="mt-4 inline-block">
+            <img src="https://launchbuff.com/badge-featured-dark.svg" alt="Featured on LaunchBuff" width="160" height="50" loading="lazy" />
+          </a>
         </div>
         <nav className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-ink-2">
           <Link href="/login" className="hover:text-ink">
