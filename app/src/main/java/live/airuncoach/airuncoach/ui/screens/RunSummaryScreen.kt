@@ -2300,7 +2300,8 @@ private data class StatTile(
 
 @Composable
 private fun MainStatsGridFlagship(run: RunSession, lastRunForDelta: RunSession?) {
-    // Fixed 4-tile layout: Avg Pace, Avg Cadence, Elevation Gain, Max Incline
+    // Avg Pace, Avg Cadence, Elevation, Max Incline; with heart rate, a middle row of Avg HR and
+    // Calories (Max HR when there's no calorie figure), so 6 tiles (Daniel, 2026-12-19).
     // Duration removed — already shown in header
     val stats = remember(run, lastRunForDelta) {
         buildList {
@@ -2319,6 +2320,16 @@ private fun MainStatsGridFlagship(run: RunSession, lastRunForDelta: RunSession?)
                 add(StatTile("Avg Cadence", "${run.cadence} spm", R.drawable.icon_repeat_vector, Colors.primary))
             } else {
                 add(StatTile("Avg Cadence", "-- spm", R.drawable.icon_repeat_vector, Colors.textMuted))
+            }
+            // Middle row, only with heart rate.
+            val maxHr = (run.heartRateData.orEmpty() + run.routePoints.mapNotNull { it.heartRate })
+                .filter { it in 40..230 }.maxOrNull()
+            if (run.heartRate in 40..230) {
+                add(StatTile("Avg HR", "${run.heartRate} bpm", R.drawable.icon_heart_vector, Colors.error))
+                when {
+                    run.calories > 0 -> add(StatTile("Calories", "${run.calories} kcal", R.drawable.icon_trending_vector, Colors.warning))
+                    maxHr != null -> add(StatTile("Max HR", "$maxHr bpm", R.drawable.icon_heart_vector, Colors.error))
+                }
             }
             // Bottom left: Elevation = altitude range (highest − lowest point). Product decision
             // (Daniel, 2026-09-20): this is THE elevation number shown for a run — not the
@@ -5170,13 +5181,43 @@ private data class DualSeriesData(
 )
 
 /**
+ * Speed (m/s) at each point from distance over time across the surrounding ±15 s, or null
+ * across a recording gap (> 20 s between points) or with too little movement to tell.
+ * Points must be sorted by timestamp. Only differences between timestamps are used, so it
+ * works for epoch and watch-clock tracks alike.
+ */
+private fun windowedSpeeds(sorted: List<LocationPoint>): List<Float?> {
+    if (sorted.size < 2) return List(sorted.size) { null }
+    val cum = DoubleArray(sorted.size)
+    for (i in 1 until sorted.size) {
+        cum[i] = cum[i - 1] + haversineMeters(sorted[i - 1].latitude, sorted[i - 1].longitude, sorted[i].latitude, sorted[i].longitude)
+    }
+    var lo = 0
+    var hi = 0
+    return sorted.indices.map { i ->
+        val t = sorted[i].timestamp
+        while (sorted[lo].timestamp < t - 15_000) lo++
+        while (hi < sorted.lastIndex && sorted[hi + 1].timestamp <= t + 15_000) hi++
+        val dt = (sorted[hi].timestamp - sorted[lo].timestamp) / 1000.0
+        val dd = cum[hi] - cum[lo]
+        val gap = (lo until hi).any { sorted[it + 1].timestamp - sorted[it].timestamp > 20_000 }
+        if (gap || dt < 10 || dd < 5) null else (dd / dt).toFloat()
+    }
+}
+
+/**
  * Build aligned pace + elevation series over distance.
  * Both series share the same x-axis (distance in km) and same number of data points.
  */
 private fun buildPaceElevationDualSeries(run: RunSession, mode: ChartMode): DualSeriesData {
-    val points = run.routePoints
-    val valid = points.filter {
-        it.latitude != 0.0 && it.longitude != 0.0 && it.speed != null && it.speed > 0.2f
+    // Garmin tracks carry no per-point speed (speed = null on every point), and this chart used
+    // to keep only points with a speed, so it vanished for watch runs (Daniel, 2026-12-18).
+    // Points without one get a speed from distance over time across the surrounding ±15 s.
+    val located = run.routePoints.filter { it.latitude != 0.0 && it.longitude != 0.0 }.sortedBy { it.timestamp }
+    val windowSpeeds = windowedSpeeds(located)
+    val valid = located.mapIndexedNotNull { idx, p ->
+        val speed = p.speed?.takeIf { it > 0.2f } ?: windowSpeeds[idx]?.takeIf { it > 0.2f }
+        speed?.let { p.copy(speed = it) }
     }
     if (valid.size < 4) return DualSeriesData(emptyList(), emptyList(), emptyList())
 

@@ -57,15 +57,19 @@ export function phasePace(p: SessionPhaseRecord): number | null {
 type TP = { t: number; lat: number; lng: number; hr: number | null; cad: number | null; alt: number | null };
 
 /**
- * Track points with seconds from the run start. Watch-companion tracks store elapsed
- * milliseconds rather than epoch ms (the server already fixes elapsed seconds), so a first
- * timestamp far below the run's start time is read as elapsed.
+ * Track points with seconds from the run start. Garmin tracks store the watch's own clock
+ * (milliseconds since it booted, e.g. 429530011), not epoch ms: time then counts from the first
+ * point, as it does when the track is hours away from the run's start. It used to count from 0,
+ * so the effort trace started at the watch's boot time (Daniel's Garmin run, 2026-12-18).
+ * Mirrors Android `trackStartMs` and iOS `SummaryPoint.from`.
  */
 export function trackOf(run: Run): TP[] {
   const pts = (run.routePoints ?? []).filter((p): p is RoutePoint & { timestamp: number } => !!p && Number(p.timestamp) > 0 && isFinite(p.latitude) && isFinite(p.longitude));
   if (pts.length < 10) return [];
   const sorted = [...pts].sort((a, b) => a.timestamp - b.timestamp);
-  const startMs = sorted[0].timestamp < 1e11 ? 0 : Number(run.startTime) || sorted[0].timestamp;
+  const first = sorted[0].timestamp;
+  const runStart = Number(run.startTime) || 0;
+  const startMs = first < 1e11 || !runStart || Math.abs(first - runStart) > 6 * 3600_000 ? first : runStart;
   return sorted.map((p) => ({
     t: (p.timestamp - startMs) / 1000,
     lat: p.latitude,

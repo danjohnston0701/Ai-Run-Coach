@@ -79,6 +79,19 @@ object SummaryColors {
 /** A track point's seconds from the run start. */
 private fun LocationPoint.secFrom(startMs: Long): Double = (timestamp - startMs) / 1000.0
 
+/**
+ * The time the track's clock counts from. Phone tracks carry epoch milliseconds, so that's the
+ * run's start. Garmin tracks carry the watch's own clock (milliseconds since it booted), which
+ * put every point hundreds of hours before the start and left the effort trace blank (Daniel's
+ * Garmin run, 2026-12-18); then, or whenever the track is hours away from the start, time is
+ * counted from the first point. Mirrors iOS `SummaryPoint.from` and web `trackOf`.
+ */
+internal fun trackStartMs(points: List<LocationPoint>, startMs: Long): Long {
+    val first = points.minOfOrNull { it.timestamp } ?: return startMs
+    val notEpoch = first < 100_000_000_000L
+    return if (notEpoch || startMs <= 0L || kotlin.math.abs(first - startMs) > 6 * 3_600_000L) first else startMs
+}
+
 private fun metresBetween(a: LocationPoint, b: LocationPoint): Double {
     val r = 6_371_000.0
     val dLat = Math.toRadians(b.latitude - a.latitude)
@@ -114,7 +127,10 @@ data class PhaseView(
 /** Gaps over this inside a phase make its pace untrustworthy (a 42 s watch drop-out, 2026-11-22). */
 private const val NO_DATA_GAP_SEC = 30.0
 
-fun phaseViews(phases: List<SessionPhaseRecord>, points: List<LocationPoint>, startMs: Long): List<PhaseView> =
+fun phaseViews(phases: List<SessionPhaseRecord>, points: List<LocationPoint>, runStartMs: Long): List<PhaseView> =
+    trackStartMs(points, runStartMs).let { startMs -> phaseViewsFrom(phases, points, startMs) }
+
+private fun phaseViewsFrom(phases: List<SessionPhaseRecord>, points: List<LocationPoint>, startMs: Long): List<PhaseView> =
     phases.filter { it.endSec > it.startSec }.map { p ->
         val gap = longestGapSec(points, startMs, p.startSec.toDouble(), p.endSec.toDouble())
         val noData = gap > NO_DATA_GAP_SEC
@@ -338,6 +354,7 @@ private data class TracePoint(val t: Double, val paceSec: Double?, val hr: Int?)
 
 private fun buildTrace(points: List<LocationPoint>, startMs: Long): List<TracePoint> {
     if (points.size < 10) return emptyList()
+    // startMs here is already trackStartMs (EffortTraceCard).
     val sorted = points.sortedBy { it.timestamp }
     val cum = DoubleArray(sorted.size)
     for (i in 1 until sorted.size) cum[i] = cum[i - 1] + metresBetween(sorted[i - 1], sorted[i])
@@ -359,7 +376,8 @@ private fun buildTrace(points: List<LocationPoint>, startMs: Long): List<TracePo
 }
 
 @Composable
-fun EffortTraceCard(points: List<LocationPoint>, startMs: Long, phases: List<SessionPhaseRecord>?) {
+fun EffortTraceCard(points: List<LocationPoint>, runStartMs: Long, phases: List<SessionPhaseRecord>?) {
+    val startMs = remember(points, runStartMs) { trackStartMs(points, runStartMs) }
     val trace = remember(points, startMs) { buildTrace(points, startMs) }
     if (trace.count { it.paceSec != null } < 10) return
     val end = trace.last().t.coerceAtLeast(1.0)
