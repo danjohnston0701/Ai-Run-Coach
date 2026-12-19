@@ -68,6 +68,8 @@ fun ProfileScreen(
     onNavigateToFitnessLevel: () -> Unit,
     onNavigateToMyData: () -> Unit = {},
     onNavigateToBadges: () -> Unit = {},
+    /** Your year (the Year in Review screen); the card shows in December and January only. */
+    onNavigateToYearInReview: () -> Unit = {},
     onNavigateToGoals: () -> Unit,
     onNavigateToDistanceScale: () -> Unit,
     onNavigateToNotifications: () -> Unit,
@@ -250,6 +252,14 @@ fun ProfileScreen(
             )
         }}
         item { Spacer(modifier = Modifier.height(Spacing.xl)) }
+
+        // December and January: the year's summary, above the badges (2026-12-19, Daniel).
+        val month = java.time.LocalDate.now().monthValue
+        if (month == 12 || month == 1) item {
+            Box(Modifier.padding(horizontal = Spacing.lg)) {
+                YearInReviewCard(onOpen = onNavigateToYearInReview, bottomSpacing = Spacing.lg)
+            }
+        }
 
         item {
             val badgesPreview: live.airuncoach.airuncoach.viewmodel.BadgesPreviewViewModel = androidx.hilt.navigation.compose.hiltViewModel()

@@ -23,7 +23,7 @@ import { pool } from "./db";
 export type BadgeTier = "bronze" | "silver" | "gold" | "platinum" | "legendary";
 export type BadgeCategory =
   | "firsts" | "distance" | "consistency" | "speed" | "endurance"
-  | "climbing" | "training" | "time" | "weather" | "explorer" | "special";
+  | "climbing" | "training" | "time" | "weather" | "explorer" | "special" | "walking" | "sessions";
 
 export const CATEGORY_LABELS: Record<BadgeCategory, string> = {
   firsts: "Firsts",
@@ -37,6 +37,8 @@ export const CATEGORY_LABELS: Record<BadgeCategory, string> = {
   weather: "All Weather",
   explorer: "Explorer",
   special: "Special Days",
+  walking: "Walking",
+  sessions: "Session Types",
 };
 
 export const TIER_POINTS: Record<BadgeTier, number> = {
@@ -59,6 +61,8 @@ export interface BadgeRun {
   rain: boolean;
   plan: boolean;
   reps: boolean;
+  /** Session type as a SESSION_KINDS key ("intervals", "tempo", …), or null for a free run/walk. */
+  kind: string | null;
   coached: boolean;
   watch: boolean;
   group: boolean;
@@ -108,6 +112,16 @@ interface State {
   weekendDoubles: number;
   christmas: number;
   newYear: number;
+  /** Special days got out on (ids of SPECIAL_DAYS, plus "birthday"). */
+  days: Set<string>;
+  bestWalkKm: number;
+  bestWalkSec: number;
+  bestWalkClimb: number;
+  /** Fastest walk pace (s/km) over 3 km+ and over 5 km+. */
+  bestWalkPace3k: number | null;
+  bestWalkPace5k: number | null;
+  /** Sessions done of each SESSION_KINDS type. */
+  kinds: Map<string, number>;
 }
 
 function emptyState(): State {
@@ -121,6 +135,8 @@ function emptyState(): State {
     plan: 0, reps: 0, coached: 0, watch: 0, group: 0, targets: 0,
     negSplits: 0, bestCv: null, routes: new Map(),
     weekendWeeks: new Map(), weekendDoubles: 0, christmas: 0, newYear: 0,
+    days: new Set(), bestWalkKm: 0, bestWalkSec: 0, bestWalkClimb: 0, bestWalkPace3k: null, bestWalkPace5k: null,
+    kinds: new Map(),
   };
 }
 
@@ -141,6 +157,103 @@ export interface BadgeDef {
   unit: string;
   /** Hidden until earned (surprise badges). */
   secret?: boolean;
+}
+
+// ── Session types (2026-12-19, Daniel) ───────────────────────────────────────
+// The setup screen's session types and plan workout types, as runs.workout_type stores them.
+
+const SESSION_KIND_OF: Record<string, string> = {
+  intervals: "intervals", interval: "intervals", speed: "intervals", track: "intervals",
+  hill_repeats: "hills", hills: "hills", hill: "hills",
+  fartlek: "fartlek",
+  tempo: "tempo", threshold: "tempo", tempo_run: "tempo",
+  long_run: "long", long: "long",
+  easy: "easy", easy_run: "easy",
+  recovery: "recovery", recovery_run: "recovery",
+  walk_run: "walk_run",
+  race: "race", walk_race: "race", park_run: "race", parkrun: "race", time_trial: "race",
+};
+
+function sessionKind(workout: string, hasWorkPhase: boolean): string | null {
+  return SESSION_KIND_OF[workout] ?? (hasWorkPhase ? "intervals" : null);
+}
+
+/** [kind, icon, names for 1 / 10 / 25 sessions, what one is called]. */
+const SESSION_KINDS: Array<[string, string, [string, string, string], string]> = [
+  ["intervals", "repeat", ["Interval Initiate", "Interval Engine", "Interval Assassin"], "interval session"],
+  ["hills", "mountain", ["Hill Starter", "Hill Crusher", "King of the Hill"], "hill repeat session"],
+  ["fartlek", "wind", ["Speed Play", "Fartlek Fiend", "Fartlek Phenom"], "fartlek"],
+  ["tempo", "flame", ["Tempo Taster", "Threshold Builder", "Tempo Titan"], "tempo run"],
+  ["long", "route", ["Going Long", "Long Run Regular", "Distance Devotee"], "long run"],
+  ["easy", "leaf", ["Easy Does It", "Aerobic Base", "Zone 2 Zen"], "easy run"],
+  ["recovery", "heart", ["Recovery Run", "Smart Recovery", "Recovery Pro"], "recovery run"],
+  ["walk_run", "walk", ["Walk-Run Starter", "Walk-Run Regular", "Walk-Run Champion"], "walk-run session"],
+  ["race", "flag", ["Race Day", "Racer", "Seasoned Racer"], "race"],
+];
+
+function sessionTypeBadges(): BadgeDef[] {
+  const out: BadgeDef[] = [];
+  const tiers: Array<[number, BadgeTier]> = [[1, "bronze"], [10, "silver"], [25, "gold"]];
+  for (const [kind, icon, names, noun] of SESSION_KINDS) {
+    tiers.forEach(([target, tier], i) => out.push({
+      id: `session_${kind}_${target}`, name: names[i],
+      description: target === 1 ? `Complete ${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun}` : `Complete ${target} ${noun === "fartlek" ? "fartleks" : noun.replace(/(run|session|race)$/, "$1s")}`,
+      category: "sessions", tier, icon,
+      value: (s: State) => s.kinds.get(kind) ?? 0, target, unit: "sessions",
+    }));
+  }
+  out.push(
+    { id: "session_variety_4", name: "Mixing It Up", description: "Do 4 different session types", category: "sessions", tier: "silver", icon: "compass", value: s => s.kinds.size, target: 4, unit: "types" },
+    { id: "session_variety_7", name: "Complete Runner", description: "Do 7 different session types", category: "sessions", tier: "platinum", icon: "spark", value: s => s.kinds.size, target: 7, unit: "types" },
+  );
+  return out;
+}
+
+// ── Special days ──────────────────────────────────────────────────────────────
+
+/** Easter Sunday (Gregorian), as "MM-DD". */
+function easterSunday(year: number): string {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** Global Running Day: the first Wednesday of June. */
+function globalRunningDay(year: number): string {
+  const dow = new Date(Date.UTC(year, 5, 1)).getUTCDay(); // 0 = Sunday
+  return `06-${String(1 + ((3 - dow + 7) % 7)).padStart(2, "0")}`;
+}
+
+interface SpecialDay { id: string; name: string; description: string; tier: BadgeTier; icon: string; on: (md: string, year: number) => boolean }
+
+/** Days on the runner's local calendar. Ids "christmas" and "new_year" predate the list and keep their ids. */
+const SPECIAL_DAYS: SpecialDay[] = [
+  { id: "new_year", name: "Fresh Start", description: "Get out on New Year's Day", tier: "gold", icon: "party", on: md => md === "01-01" },
+  { id: "valentines", name: "Run for Love", description: "Get out on Valentine's Day (14 Feb)", tier: "bronze", icon: "heart", on: md => md === "02-14" },
+  { id: "leap_day", name: "Leap Day Legend", description: "Get out on 29 February", tier: "legendary", icon: "leap", on: md => md === "02-29" },
+  { id: "st_patricks", name: "Lucky Legs", description: "Get out on St Patrick's Day (17 Mar)", tier: "bronze", icon: "clover", on: md => md === "03-17" },
+  { id: "easter", name: "Easter Sunday Hop", description: "Get out on Easter Sunday", tier: "gold", icon: "rabbit", on: (md, y) => md === easterSunday(y) },
+  { id: "world_health", name: "World Health Day", description: "Get out on World Health Day (7 Apr)", tier: "bronze", icon: "heart", on: md => md === "04-07" },
+  { id: "earth_day", name: "Earth Day Miles", description: "Get out on Earth Day (22 Apr)", tier: "bronze", icon: "leaf", on: md => md === "04-22" },
+  { id: "global_running_day", name: "Global Running Day", description: "Get out on Global Running Day (first Wednesday of June)", tier: "silver", icon: "globe", on: (md, y) => md === globalRunningDay(y) },
+  { id: "mental_health", name: "Mind Over Miles", description: "Get out on World Mental Health Day (10 Oct)", tier: "silver", icon: "brain", on: md => md === "10-10" },
+  { id: "halloween", name: "Halloween Spook", description: "Get out on Halloween (31 Oct)", tier: "silver", icon: "mask", on: md => md === "10-31" },
+  { id: "bonfire", name: "Bonfire Night Blaze", description: "Get out on Bonfire Night (5 Nov)", tier: "silver", icon: "flame", on: md => md === "11-05" },
+  { id: "christmas_eve", name: "Christmas Eve Prep", description: "Get out on Christmas Eve", tier: "silver", icon: "tree", on: md => md === "12-24" },
+  { id: "christmas", name: "Festive Miles", description: "Get out on Christmas Day", tier: "gold", icon: "gift", on: md => md === "12-25" },
+  { id: "boxing_day", name: "Boxing Day Burn", description: "Get out on Boxing Day (26 Dec)", tier: "silver", icon: "gift", on: md => md === "12-26" },
+  { id: "nye", name: "Last of the Year", description: "Get out on New Year's Eve", tier: "silver", icon: "party", on: md => md === "12-31" },
+];
+
+function specialDayBadges(): BadgeDef[] {
+  const days: BadgeDef[] = SPECIAL_DAYS.map(d => ({
+    id: d.id, name: d.name, description: d.description, category: "special" as const, tier: d.tier, icon: d.icon,
+    value: (s: State) => s.days.has(d.id) ? 1 : 0, target: 1, unit: "runs",
+  }));
+  days.push({ id: "birthday", name: "Birthday Runner", description: "Get out on your birthday", category: "special", tier: "gold", icon: "cake", value: s => s.days.has("birthday") ? 1 : 0, target: 1, unit: "runs" });
+  return days;
 }
 
 const BADGES: BadgeDef[] = [
@@ -164,7 +277,6 @@ const BADGES: BadgeDef[] = [
   { id: "dist_250", name: "250 km Club", description: "Cover 250 km in total", category: "distance", tier: "gold", icon: "road", value: s => s.totalKm, target: 250, unit: "km" },
   { id: "dist_500", name: "500 km Club", description: "Cover 500 km in total", category: "distance", tier: "platinum", icon: "road", value: s => s.totalKm, target: 500, unit: "km" },
   { id: "dist_1000", name: "Thousand Club", description: "Cover 1,000 km in total", category: "distance", tier: "legendary", icon: "globe", value: s => s.totalKm, target: 1000, unit: "km" },
-  { id: "walk_50", name: "Wanderer", description: "Walk 50 km in total", category: "distance", tier: "silver", icon: "walk", value: s => s.walkKm, target: 50, unit: "km" },
 
   // Consistency
   { id: "runs_3", name: "Getting Going", description: "Record 3 activities", category: "consistency", tier: "bronze", icon: "spark", value: s => s.activities, target: 3, unit: "runs" },
@@ -195,6 +307,10 @@ const BADGES: BadgeDef[] = [
 
   // Endurance (single activity)
   { id: "long_15", name: "Long Hauler", description: "Cover 15 km in one go", category: "endurance", tier: "silver", icon: "route", value: s => s.bestKm, target: 15, unit: "km" },
+  { id: "long_20", name: "20K Finisher", description: "Cover 20 km in one go", category: "endurance", tier: "silver", icon: "route", value: s => s.bestKm, target: 20, unit: "km" },
+  { id: "ultra", name: "Ultra Runner", description: "Go beyond the marathon: 43 km in one go", category: "endurance", tier: "legendary", icon: "infinity", value: s => s.bestKm, target: 43, unit: "km" },
+  { id: "ultra_50", name: "50K Ultra", description: "Cover 50 km in one go", category: "endurance", tier: "legendary", icon: "infinity", value: s => s.bestKm, target: 50, unit: "km" },
+  { id: "ultra_100", name: "100 km Legend", description: "Cover 100 km in one go", category: "endurance", tier: "legendary", icon: "gem", value: s => s.bestKm, target: 100, unit: "km" },
   { id: "time_60", name: "Hour of Power", description: "Keep going for 60 minutes", category: "endurance", tier: "bronze", icon: "timer", value: s => s.bestSec / 60, target: 60, unit: "min" },
   { id: "time_90", name: "Ninety Minutes", description: "Keep going for 90 minutes", category: "endurance", tier: "silver", icon: "timer", value: s => s.bestSec / 60, target: 90, unit: "min" },
   { id: "time_120", name: "Two-Hour Club", description: "Keep going for 2 hours", category: "endurance", tier: "gold", icon: "timer", value: s => s.bestSec / 60, target: 120, unit: "min" },
@@ -203,6 +319,9 @@ const BADGES: BadgeDef[] = [
   { id: "climb_100", name: "Hill Seeker", description: "Climb 100 m in one activity", category: "climbing", tier: "bronze", icon: "mountain", value: s => s.bestClimb, target: 100, unit: "m" },
   { id: "climb_250", name: "Mountain Goat", description: "Climb 250 m in one activity", category: "climbing", tier: "silver", icon: "mountain", value: s => s.bestClimb, target: 250, unit: "m" },
   { id: "climb_500", name: "Summit Hunter", description: "Climb 500 m in one activity", category: "climbing", tier: "gold", icon: "mountain", value: s => s.bestClimb, target: 500, unit: "m" },
+  { id: "climb_1000", name: "Mountaineer", description: "Climb 1,000 m in one activity", category: "climbing", tier: "platinum", icon: "mountain_snow", value: s => s.bestClimb, target: 1000, unit: "m" },
+  { id: "climb_1500", name: "Alpinist", description: "Climb 1,500 m in one activity", category: "climbing", tier: "legendary", icon: "mountain_snow", value: s => s.bestClimb, target: 1500, unit: "m" },
+  { id: "climb_2000", name: "Sky Runner", description: "Climb 2,000 m in one activity", category: "climbing", tier: "legendary", icon: "summit", value: s => s.bestClimb, target: 2000, unit: "m" },
   { id: "climb_total_1000", name: "Kilometre Up", description: "Climb 1,000 m in total", category: "climbing", tier: "silver", icon: "trending_up", value: s => s.totalClimb, target: 1000, unit: "m" },
   { id: "climb_everest", name: "Everesting", description: "Climb the height of Everest (8,849 m) in total", category: "climbing", tier: "legendary", icon: "summit", value: s => s.totalClimb, target: 8849, unit: "m" },
 
@@ -240,10 +359,30 @@ const BADGES: BadgeDef[] = [
   { id: "route_loyal", name: "Local Legend", description: "Run the same route 10 times", category: "explorer", tier: "silver", icon: "pin", value: s => maxOf(s.routes), target: 10, unit: "runs" },
   { id: "group_5", name: "Pack Runner", description: "Join 5 group runs", category: "explorer", tier: "gold", icon: "group", value: s => s.group, target: 5, unit: "runs" },
 
-  // Special days (secret until earned)
-  { id: "christmas", name: "Festive Miles", description: "Get out on Christmas Day", category: "special", tier: "gold", icon: "gift", value: s => s.christmas, target: 1, unit: "runs", secret: true },
-  { id: "new_year", name: "Fresh Start", description: "Get out on New Year's Day", category: "special", tier: "gold", icon: "party", value: s => s.newYear, target: 1, unit: "runs", secret: true },
+  // Special days (shown, so runners can plan for them; 2026-12-19, Daniel)
+  ...specialDayBadges(),
   { id: "weekend_4", name: "Weekend Warrior", description: "Get out on both Saturday and Sunday, 4 weekends", category: "special", tier: "silver", icon: "weekend", value: s => s.weekendDoubles, target: 4, unit: "weekends" },
+
+  ...sessionTypeBadges(),
+
+  // Walking (2026-12-19, Daniel: walkers need their own collection). Walks only.
+  { id: "walk_5k", name: "5K Walker", description: "Walk 5 km in one go", category: "walking", tier: "bronze", icon: "walk", value: s => s.bestWalkKm, target: 5, unit: "km" },
+  { id: "walk_10k", name: "10K Walker", description: "Walk 10 km in one go", category: "walking", tier: "silver", icon: "walk", value: s => s.bestWalkKm, target: 10, unit: "km" },
+  { id: "walk_half", name: "Half Marathon Walker", description: "Walk a half marathon (21.1 km) in one go", category: "walking", tier: "gold", icon: "medal", value: s => s.bestWalkKm, target: 21.0975, unit: "km" },
+  { id: "walk_marathon", name: "Marathon Walker", description: "Walk a full marathon (42.2 km) in one go", category: "walking", tier: "legendary", icon: "crown", value: s => s.bestWalkKm, target: 42.195, unit: "km" },
+  { id: "walk_hour", name: "Hour on Foot", description: "Walk for 60 minutes", category: "walking", tier: "bronze", icon: "timer", value: s => s.bestWalkSec / 60, target: 60, unit: "min" },
+  { id: "walk_2h", name: "Day Hiker", description: "Walk for 2 hours", category: "walking", tier: "silver", icon: "timer", value: s => s.bestWalkSec / 60, target: 120, unit: "min" },
+  { id: "walks_10", name: "Regular Walker", description: "Record 10 walks", category: "walking", tier: "bronze", icon: "footprints", value: s => s.walks, target: 10, unit: "walks" },
+  { id: "walks_25", name: "Walking Habit", description: "Record 25 walks", category: "walking", tier: "silver", icon: "footprints", value: s => s.walks, target: 25, unit: "walks" },
+  { id: "walks_50", name: "Fifty Walks", description: "Record 50 walks", category: "walking", tier: "gold", icon: "footprints", value: s => s.walks, target: 50, unit: "walks" },
+  { id: "walks_100", name: "Hundred Walks", description: "Record 100 walks", category: "walking", tier: "platinum", icon: "shield", value: s => s.walks, target: 100, unit: "walks" },
+  { id: "walk_50", name: "Wanderer", description: "Walk 50 km in total", category: "walking", tier: "silver", icon: "route", value: s => s.walkKm, target: 50, unit: "km" },
+  { id: "walk_100km", name: "Rambler", description: "Walk 100 km in total", category: "walking", tier: "gold", icon: "route", value: s => s.walkKm, target: 100, unit: "km" },
+  { id: "walk_250km", name: "Trailblazer", description: "Walk 250 km in total", category: "walking", tier: "platinum", icon: "map", value: s => s.walkKm, target: 250, unit: "km" },
+  { id: "walk_500km", name: "Pilgrim", description: "Walk 500 km in total", category: "walking", tier: "legendary", icon: "globe", value: s => s.walkKm, target: 500, unit: "km" },
+  { id: "power_walk", name: "Power Walker", description: "Walk 3 km+ at 10:00 /km or quicker", category: "walking", tier: "silver", icon: "bolt", value: s => s.bestWalkPace3k, target: 600, lower: true, unit: "pace" },
+  { id: "race_walk", name: "Race Walker", description: "Walk 5 km+ at 8:30 /km or quicker", category: "walking", tier: "gold", icon: "stopwatch", value: s => s.bestWalkPace5k, target: 510, lower: true, unit: "pace" },
+  { id: "hill_walk", name: "Hill Walker", description: "Climb 150 m on one walk", category: "walking", tier: "silver", icon: "mountain", value: s => s.bestWalkClimb, target: 150, unit: "m" },
 ];
 
 export function badgeCatalog(): BadgeDef[] {
@@ -343,6 +482,7 @@ export function normaliseRun(r: any): BadgeRun | null {
     rain: RAIN_WORDS.test(condition),
     plan: !!r.linked_workout_id,
     reps: REP_TYPES.has(workout) || hasWorkPhase,
+    kind: sessionKind(workout, hasWorkPhase),
     coached: r.ai_coach_enabled === true,
     watch: /watch/.test(source),
     group: !!r.group_run_id,
@@ -374,7 +514,7 @@ function minNullable(a: number | null, b: number | null): number | null {
   return Math.min(a, b);
 }
 
-function applyRun(s: State, r: BadgeRun): void {
+function applyRun(s: State, r: BadgeRun, birthdayMd: string | null = null): void {
   s.activities += 1;
   if (r.walk) { s.walks += 1; s.walkKm += r.km; }
   s.totalKm += r.km;
@@ -421,6 +561,7 @@ function applyRun(s: State, r: BadgeRun): void {
   if (r.windKmh != null && r.windKmh >= 30) s.windy += 1;
   if (r.plan) s.plan += 1;
   if (r.reps) s.reps += 1;
+  if (r.kind) s.kinds.set(r.kind, (s.kinds.get(r.kind) ?? 0) + 1);
   if (r.coached) s.coached += 1;
   if (r.watch) s.watch += 1;
   if (r.group) s.group += 1;
@@ -445,19 +586,44 @@ function applyRun(s: State, r: BadgeRun): void {
   const md = r.date.slice(5, 10);
   if (md === "12-25") s.christmas += 1;
   if (md === "01-01") s.newYear += 1;
+  const year = +r.date.slice(0, 4);
+  for (const d of SPECIAL_DAYS) if (d.on(md, year)) s.days.add(d.id);
+  if (birthdayMd && md === birthdayMd) s.days.add("birthday");
+
+  if (r.walk) {
+    s.bestWalkKm = Math.max(s.bestWalkKm, r.km);
+    s.bestWalkSec = Math.max(s.bestWalkSec, r.sec);
+    if (r.climbM < 3000) s.bestWalkClimb = Math.max(s.bestWalkClimb, r.climbM);
+    const pace = r.sec / r.km;
+    if (r.km >= 3) s.bestWalkPace3k = minNullable(s.bestWalkPace3k, pace);
+    if (r.km >= 5) s.bestWalkPace5k = minNullable(s.bestWalkPace5k, pace);
+  }
+}
+
+/** "MM-DD" of a date of birth (yyyy-mm-dd or dd/mm/yyyy, as users.dob is stored), or null. */
+export function birthdayMonthDay(dob: unknown): string | null {
+  if (dob == null || dob === "") return null;
+  const s = dob instanceof Date ? dob.toISOString() : String(dob).trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/), mo: number, d: number;
+  if (m) { mo = +m[2]; d = +m[3]; }
+  else if ((m = s.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/))) { d = +m[1]; mo = +m[2]; }
+  else return null;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return `${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
 export interface EarnedAward { badgeId: string; runId: string; at: Date }
 
 /** Replays runs (any order) and returns the run that first earned each badge, plus the final state. */
-export function replay(rows: any[]): { awards: EarnedAward[]; state: State } {
+export function replay(rows: any[], dob: unknown = null): { awards: EarnedAward[]; state: State } {
+  const birthdayMd = birthdayMonthDay(dob);
   const runs = rows.map(normaliseRun).filter((r): r is BadgeRun => r != null)
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   const s = emptyState();
   const got = new Set<string>();
   const awards: EarnedAward[] = [];
   for (const r of runs) {
-    applyRun(s, r);
+    applyRun(s, r, birthdayMd);
     for (const def of BADGES) {
       if (got.has(def.id)) continue;
       if (earnedBy(def, s)) {
@@ -480,8 +646,11 @@ export interface StoredBadge { badgeId: string; runId: string | null; earnedAt: 
 
 /** Awards anything new for this runner and returns everything they've earned, plus the final state. */
 export async function syncBadges(userId: string): Promise<{ earned: StoredBadge[]; state: State }> {
-  const { rows } = await pool.query(`SELECT ${RUN_COLUMNS} FROM runs WHERE user_id = $1`, [userId]);
-  const { awards, state } = replay(rows);
+  const [{ rows }, user] = await Promise.all([
+    pool.query(`SELECT ${RUN_COLUMNS} FROM runs WHERE user_id = $1`, [userId]),
+    pool.query(`SELECT dob FROM users WHERE id = $1`, [userId]).catch(() => ({ rows: [] as any[] })),
+  ]);
+  const { awards, state } = replay(rows, user.rows[0]?.dob ?? null);
   if (awards.length > 0) {
     const ids = awards.map(a => a.badgeId);
     const runIds = awards.map(a => a.runId);
@@ -571,6 +740,7 @@ function progressOf(def: BadgeDef, s: State): { progress: number; text: string |
     if (v <= def.target) return { progress: 1, text: null };
     const p = Math.max(0, Math.min(0.99, def.target / v));
     if (def.unit === "time") return { progress: p, text: `Best ${fmtTime(v)} · need ${fmtTime(def.target)}` };
+    if (def.unit === "pace") return { progress: p, text: `Best ${fmtTime(v)} /km · need ${fmtTime(def.target)} /km` };
     return { progress: p, text: `Best ${fmtNum(v, def.unit)}${def.unit} · need ${fmtNum(def.target, def.unit)}${def.unit}` };
   }
   const cur = v ?? 0;

@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -76,6 +77,8 @@ import live.airuncoach.airuncoach.viewmodel.BadgesViewModel
 fun BadgesScreen(
     onNavigateBack: () -> Unit,
     onOpenRun: (String) -> Unit,
+    /** Opens the share editor on the badge showcase cards. */
+    onShare: () -> Unit = {},
     viewModel: BadgesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -92,6 +95,11 @@ fun BadgesScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Colors.textPrimary)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onShare) {
+                        Icon(Icons.Filled.Share, contentDescription = "Share your badges", tint = Colors.primary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Colors.backgroundRoot),

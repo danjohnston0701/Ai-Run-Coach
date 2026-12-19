@@ -96,6 +96,8 @@ data class RunSession(
     val planSessionChoice: String? = null,
     // Phased sessions: the timeline as run (runs.session_phases), for the summary's session chart.
     val sessionPhases: List<SessionPhaseRecord>? = null,
+    // Effort score worked out by the server (server/effort-score.ts); null from older servers / lists.
+    val effortScore: ServerEffortScore? = null,
     
     // Group run context (if this run is part of a group run)
     val groupRunId: String? = null, // ID of the group run this run belongs to

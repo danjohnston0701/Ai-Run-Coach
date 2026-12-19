@@ -11,9 +11,11 @@ export interface ShareTemplate {
   id: string;
   name: string;
   description: string;
-  category: "stats" | "map" | "splits" | "achievement" | "minimal" | "elevation" | "year";
+  category: "stats" | "map" | "splits" | "achievement" | "minimal" | "elevation" | "year" | "badges";
   preview: string;
   aspectRatios: AspectRatio[];
+  /** Also shareable as a video (POST /api/share/video); the apps then offer Image | Video. */
+  video?: boolean;
 }
 
 export type AspectRatio = "1:1" | "9:16" | "4:5";
@@ -23,7 +25,7 @@ interface Dimensions {
   height: number;
 }
 
-const ASPECT_DIMENSIONS: Record<AspectRatio, Dimensions> = {
+export const ASPECT_DIMENSIONS: Record<AspectRatio, Dimensions> = {
   "1:1": { width: 1080, height: 1080 },
   "9:16": { width: 1080, height: 1920 },
   "4:5": { width: 1080, height: 1350 },
@@ -71,6 +73,8 @@ export interface GenerateImageRequest {
   customStickers?: CustomStickerData[];
   ringLayout?: { topLeft?: string; topRight?: string; bottomLeft?: string; bottomRight?: string };
   customCaption?: string;
+  /** Animated templates (Session Ring): the moment to draw, in seconds. Omitted = the finished image. */
+  animT?: number;
 }
 
 export interface RunDataForImage {
@@ -107,6 +111,8 @@ export interface RunDataForImage {
   badges?: ShareBadgesData | null;
   /** The runner's year, for the Year in Review templates (loaded only when used). */
   year?: YearInReview | null;
+  /** The trophy cabinet, for the badge showcase cards (share-badge-showcase.ts). */
+  badgeShowcase?: import("./share-badge-showcase").BadgeShowcaseData | null;
 }
 
 export interface SessionPhase {
@@ -280,6 +286,7 @@ export const TEMPLATES: ShareTemplate[] = [
     category: "stats",
     preview: "grid",
     aspectRatios: ["1:1", "9:16", "4:5"],
+    video: true,
   },
   {
     id: "run-metrics",
@@ -332,6 +339,66 @@ export const TEMPLATES: ShareTemplate[] = [
 ];
 
 /**
+ * Session Ring (share-session-ring.ts): offered only for runs with recorded reps, and first for
+ * them, since both apps open the editor on the first template.
+ */
+export const SESSION_RING_TEMPLATE: ShareTemplate = {
+  id: "session-ring",
+  name: "Session Ring",
+  description: "Your whole session as one ring: every rep bursts out, faster reps further",
+  category: "splits",
+  preview: "session-ring",
+  aspectRatios: ["9:16", "4:5", "1:1"],
+  video: true,
+};
+
+export const HILL_REPEATS_TEMPLATE: ShareTemplate = {
+  id: "hill-repeats",
+  name: "Hill Repeats",
+  description: "Every climb a summit: height = metres climbed, coloured by grade, the time on its flag",
+  category: "splits",
+  preview: "hill-repeats",
+  aspectRatios: ["9:16", "4:5", "1:1"],
+  video: true,
+};
+
+/** Templates that have a video version (`/api/share/video`, share-video.ts). */
+export const VIDEO_TEMPLATE_IDS = new Set(["session-ring", "hill-repeats", "stats-grid", "year-review", "year-highlights", "year-badges", "year-habits",
+  "badges-recent", "badges-rarest", "badges-hardest", "badges-gold", "badges-cabinet"]);
+
+/** The badge showcase cards, offered from the trophy cabinet (`?badges=1`). */
+export function badgeShowcaseTemplates(): ShareTemplate[] {
+  const t = (id: string, name: string, description: string): ShareTemplate =>
+    ({ id, name, description, category: "badges", preview: id, aspectRatios: ["9:16", "4:5", "1:1"], video: true });
+  return [
+    t("badges-recent", "Latest", "Your newest badges, with the day you earned each"),
+    t("badges-rarest", "Rarest", "The badges fewest runners hold"),
+    t("badges-hardest", "Hardest", "Your highest-tier badges and their points"),
+    t("badges-gold", "Gold & Up", "Every gold, platinum and legendary badge you hold"),
+    t("badges-cabinet", "Cabinet", "Your whole trophy cabinet: badges, points and tiers"),
+  ];
+}
+const BADGE_SHOWCASE_SET = new Set(["badges-recent", "badges-rarest", "badges-hardest", "badges-gold", "badges-cabinet"]);
+export const isBadgeShowcaseTemplate = (id: string) => BADGE_SHOWCASE_SET.has(id);
+
+const isHillSession = (run: RunDataForImage) => (run.workoutType || "").toLowerCase() === "hill_repeats";
+
+/**
+ * The template list for one run (both apps open on the first): a hill repeats session with reps
+ * gets Hill Repeats then Session Ring, any other run with reps Session Ring.
+ */
+export function shareTemplatesForRun(run: RunDataForImage | null, now = new Date()): ShareTemplate[] {
+  const list = listShareTemplates(now);
+  if (!run || !hasSessionReps(run)) return list;
+  return isHillSession(run) ? [HILL_REPEATS_TEMPLATE, SESSION_RING_TEMPLATE, ...list] : [SESSION_RING_TEMPLATE, ...list];
+}
+
+/** "Sat, Dec 19, 2026, 10:38 AM" in the runner's zone: the date line of the Session Ring image and video. */
+export function shareDateLine(run: RunDataForImage): string {
+  return [formatDate(run.completedAt, run.timezone), formatTime(run.completedAt, run.timezone)].filter(Boolean).join(", ");
+}
+
+/**
  * Year in Review cards (year-in-review.ts / year-in-review-cards.ts). Listed only in December and
  * January (`listShareTemplates`), after Run Rings, named for the year they cover.
  */
@@ -339,7 +406,7 @@ const YEAR_TEMPLATE_IDS = ["year-review", "year-highlights", "year-badges", "yea
 export const isYearTemplate = (id: string) => (YEAR_TEMPLATE_IDS as readonly string[]).includes(id);
 export function yearTemplates(year: number): ShareTemplate[] {
   const t = (id: string, name: string, description: string): ShareTemplate =>
-    ({ id, name, description, category: "year", preview: id, aspectRatios: ["9:16", "4:5", "1:1"] });
+    ({ id, name, description, category: "year", preview: id, aspectRatios: ["9:16", "4:5", "1:1"], video: true });
   return [
     t("year-review", `Your ${year}`, `Your ${year} in running: kilometres, hours, climbing and every month`),
     t("year-highlights", `${year} Highlights`, `Your longest run, fastest times and biggest week of ${year}`),
@@ -703,7 +770,9 @@ function metricRing(
   cx: number, cy: number, r: number,
   label: string, value: string, unit: string,
   gradId: string, progress: number,
-  trackColorHex: string
+  trackColorHex: string,
+  /** Video: how far round the ring is drawn (0→1) and how visible its text is. Omitted = finished. */
+  draw = 1, textIn = 1,
 ): string {
   const strokeW = Math.round(r * 0.15);
 
@@ -720,12 +789,16 @@ function metricRing(
     ? `<text x="${cx}" y="${unitY}" font-family="${FONT}" font-size="${unitFontSize}" font-weight="500" fill="${C.textMid}" text-anchor="middle" opacity="0.65">${esc(unit)}</text>`
     : "";
 
-  return `
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${gradId})" stroke-width="${strokeW}" filter="url(#ringGlow)"/>
+  const circ = 2 * Math.PI * r;
+  const ring = draw >= 1
+    ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${gradId})" stroke-width="${strokeW}" filter="url(#ringGlow)"/>`
+    : draw <= 0 ? ""
+    : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${gradId})" stroke-width="${strokeW}" stroke-linecap="round" filter="url(#ringGlow)" stroke-dasharray="${circ.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${(circ * (1 - draw)).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>`;
+  const text = `
     <text x="${cx}" y="${labelY}" font-family="${FONT}" font-size="${labelFontSize}" font-weight="700" fill="${C.textDark}" text-anchor="middle" letter-spacing="0.5">${esc(label)}</text>
     <text x="${cx}" y="${valueY}" font-family="${FONT}" font-size="${valueFontSize}" font-weight="800" fill="${C.textDark}" text-anchor="middle">${esc(value)}</text>
-    ${unitText}
-  `;
+    ${unitText}`;
+  return `${ring}${textIn >= 1 ? text : textIn <= 0 ? "" : `<g opacity="${textIn.toFixed(3)}">${text}</g>`}`;
 }
 
 type RingMetricData = { label: string; unit: string; value: string; grad: string; prog: number; track: string };
@@ -804,12 +877,39 @@ function getMetricData(metric: string, run: RunDataForImage): RingMetricData {
   }
 }
 
+/** Run Rings video length: the rings draw in turn, numbers counting, then a short hold. */
+export const RUN_RINGS_ANIM_SECONDS = 4.5;
+
+/** The run with its counting figures at fraction k of their final values (Run Rings video). */
+function runCountedTo(run: RunDataForImage, k: number): RunDataForImage {
+  if (k >= 1) return run;
+  const sc = (v?: number) => v == null ? v : v * k;
+  const minE = run.minElevation, maxE = run.maxElevation;
+  return {
+    ...run,
+    distance: run.distance * k, duration: Math.floor(run.duration * k),
+    avgHeartRate: run.avgHeartRate ? Math.round(run.avgHeartRate * k) : run.avgHeartRate,
+    maxHeartRate: run.maxHeartRate ? Math.round(run.maxHeartRate * k) : run.maxHeartRate,
+    calories: run.calories ? Math.round(run.calories * k) : run.calories,
+    cadence: run.cadence ? Math.round(run.cadence * k) : run.cadence,
+    totalSteps: run.totalSteps ? Math.round(run.totalSteps * k) : run.totalSteps,
+    elevationGain: sc(run.elevationGain), elevationLoss: sc(run.elevationLoss), elevation: sc(run.elevation),
+    minElevation: minE, maxElevation: typeof minE === "number" && typeof maxE === "number" ? minE + (maxE - minE) * k : maxE,
+    gpsTrack: typeof minE === "number" ? run.gpsTrack : [],
+  };
+}
+
 function buildStatsGridSvg(
   w: number, h: number,
   run: RunDataForImage,
   userName?: string,
-  ringLayout?: { topLeft?: string; topRight?: string; bottomLeft?: string; bottomRight?: string }
+  ringLayout?: { topLeft?: string; topRight?: string; bottomLeft?: string; bottomRight?: string },
+  /** Video: seconds into the animation; omitted = the finished image. */
+  t?: number,
 ): string {
+  const still = t == null || t >= RUN_RINGS_ANIM_SECONDS;
+  const step = (t0: number, d: number) => still ? 1 : Math.max(0, Math.min(1, (t! - t0) / d));
+  const ease = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * x);
   const cx = w / 2;
   const contentEndY = h - LOGO_ZONE_H;
 
@@ -832,6 +932,7 @@ function buildStatsGridSvg(
   }
   headerSvg += `<line x1="${cx - 80}" y1="${headerY + 4}" x2="${cx + 80}" y2="${headerY + 4}" stroke="url(#fadeLine)" stroke-width="1.5"/>`;
   headerY += 18;
+  if (!still) headerSvg = `<g opacity="${ease(step(0, 0.5)).toFixed(3)}">${headerSvg}</g>`;
 
   // ── Ring sizing — no overlap guaranteed ────────────────────────────
   const GAP_H = 20;          // minimum gap between outer stroke edges (horizontal)
@@ -865,16 +966,20 @@ function buildStatsGridSvg(
   const row2CY = row1CY + 2 * ringR + GAP_V;
 
   // ── Four rings ───────────────────────────────────────────────────────
-  const rings = [
-    { cx: col1X, cy: row1CY, ...getMetricData(ringLayout?.topLeft     || "distance",      run) },
-    { cx: col2X, cy: row1CY, ...getMetricData(ringLayout?.topRight    || "pace",           run) },
-    { cx: col1X, cy: row2CY, ...getMetricData(ringLayout?.bottomLeft  || "duration",       run) },
-    { cx: col2X, cy: row2CY, ...getMetricData(ringLayout?.bottomRight || "elevationGain",  run) },
+  // Video: ring i draws from 0.4 + 0.35·i s over 1.4 s; its number counts up as it draws.
+  const drawOf = (i: number) => ease(step(0.4 + i * 0.35, 1.4));
+  const slots: Array<[number, number, string]> = [
+    [col1X, row1CY, ringLayout?.topLeft || "distance"],
+    [col2X, row1CY, ringLayout?.topRight || "pace"],
+    [col1X, row2CY, ringLayout?.bottomLeft || "duration"],
+    [col2X, row2CY, ringLayout?.bottomRight || "elevationGain"],
   ];
 
   let ringSvg = "";
-  rings.forEach(r => {
-    ringSvg += metricRing(r.cx, r.cy, ringR, r.label, r.value, r.unit, r.grad, r.prog, r.track);
+  slots.forEach(([x, y, metric], i) => {
+    const k = drawOf(i);
+    const r = getMetricData(metric, runCountedTo(run, k));
+    ringSvg += metricRing(x, y, ringR, r.label, r.value, r.unit, r.grad, r.prog, r.track, k, ease(step(0.4 + i * 0.35, 0.5)));
   });
 
   return `
@@ -2177,189 +2282,12 @@ async function loadLogoBuffer(): Promise<Buffer | null> {
  * JPEG, a fraction of the full PNG's bytes, so the editor updates quickly; Download /
  * Share get the full-size PNG.
  */
-export async function generateShareImage(req: GenerateImageRequest, opts: { preview?: boolean } = {}): Promise<Buffer> {
-  const template = TEMPLATES.find((t) => t.id === req.templateId)
-    ?? (isYearTemplate(req.templateId) ? { id: req.templateId } as ShareTemplate : undefined);
-  if (!template) throw new Error(`Template not found: ${req.templateId}`);
-
-  console.log(`Share image: template=${req.templateId}, gpsTrack=${req.runData.gpsTrack?.length || 0} points, paceData=${req.runData.paceData?.length || 0} splits`);
-
-  const dims = ASPECT_DIMENSIONS[req.aspectRatio] || ASPECT_DIMENSIONS["1:1"];
-  const { width: w, height: h } = dims;
-
-  let svgContent: string;
-
-  switch (template.id) {
-    case "stats-grid":
-      svgContent = buildStatsGridSvg(w, h, req.runData, req.userName, req.ringLayout);
-      break;
-    case "run-metrics":
-      svgContent = buildRunMetricsSvg(w, h, req.runData, req.userName);
-      break;
-    case "route-map":
-      svgContent = buildRouteMapSvg(w, h, req.runData, req.userName);
-      break;
-    case "split-summary":
-      // A phased session's splits are its reps, not its kilometres.
-      svgContent = hasSessionReps(req.runData)
-        ? buildIntervalProgressionSvg(w, h, req.runData, req.userName)
-        : buildSplitSummarySvg(w, h, req.runData, req.userName);
-      break;
-    case "achievement":
-      svgContent = buildAchievementSvg(w, h, req.runData, req.userName);
-      break;
-    case "minimal-dark":
-      svgContent = buildMinimalSvg(w, h, req.runData, req.userName);
-      break;
-    case "elevation-profile":
-      svgContent = buildElevationProfileSvg(w, h, req.runData, req.userName);
-      break;
-    case "year-review":
-    case "year-highlights":
-    case "year-badges":
-    case "year-habits": {
-      const y = req.runData.year;
-      if (!y) throw new Error("Year in Review data missing");
-      const build = { "year-review": buildYearReviewSvg, "year-highlights": buildYearHighlightsSvg, "year-badges": buildYearBadgesSvg, "year-habits": buildYearHabitsSvg }[template.id as typeof YEAR_TEMPLATE_IDS[number]];
-      svgContent = build(w, h, y, req.userName);
-      break;
-    }
-    default:
-      svgContent = buildStatsGridSvg(w, h, req.runData, req.userName, req.ringLayout);
-  }
-
-  let stickersSvg = "";
-  if (req.stickers && req.stickers.length > 0) {
-    stickersSvg = req.stickers.map((s) => buildStickerSvg(s, req.runData, w, h)).join("\n");
-  }
-
-  const hasCustomBg = !!req.customBackground;
-  const backgroundColor = typeof req.backgroundColor === "string"
-    && /^#[0-9A-Fa-f]{6}$/.test(req.backgroundColor)
-      ? req.backgroundColor
-      : null;
-
-  // Replace the template's base canvas colour before rasterization. This keeps
-  // every template layer, ring, and sticker unchanged while allowing a solid
-  // user-selected background instead of the default white.
-  if (backgroundColor && !hasCustomBg) {
-    const bgRectPattern = `<rect width="${w}" height="${h}" fill="`;
-    const bgRectIdx = svgContent.indexOf(bgRectPattern);
-    if (bgRectIdx >= 0) {
-      const fillStart = bgRectIdx + bgRectPattern.length;
-      const fillEnd = svgContent.indexOf('"', fillStart);
-      if (fillEnd >= 0) {
-        svgContent = svgContent.substring(0, fillStart)
-          + backgroundColor
-          + svgContent.substring(fillEnd);
-      }
-    }
-  }
-
-  if (hasCustomBg) {
-    const bgRectPattern = `<rect width="${w}" height="${h}" fill="`;
-    const bgRectIdx = svgContent.indexOf(bgRectPattern);
-    if (bgRectIdx >= 0) {
-      const afterFill = svgContent.indexOf('"/>', bgRectIdx + bgRectPattern.length);
-      if (afterFill >= 0) {
-        svgContent = svgContent.substring(0, bgRectIdx)
-          + `<rect width="${w}" height="${h}" fill="#000000" opacity="0"/>`
-          + svgContent.substring(afterFill + 3);
-      }
-    }
-  }
-
-  const fullSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
-    ${svgContent}
-    ${stickersSvg}
-  </svg>`;
-
-  let svgBuffer = await sharp(Buffer.from(fullSvg))
-    .png(FAST_PNG)
-    .toBuffer();
-
-  if (hasCustomBg) {
-    try {
-      let bgBase64 = req.customBackground!;
-      if (bgBase64.startsWith("data:")) {
-        bgBase64 = bgBase64.split(",")[1] || bgBase64;
-      }
-      const bgRaw = Buffer.from(bgBase64, "base64");
-      let bgPipeline = sharp(bgRaw).rotate().resize(w, h, { fit: "cover", position: "center" });
-
-      const blurAmount = req.backgroundBlur || 0;
-      if (blurAmount > 0) {
-        const sigma = Math.max(0.3, blurAmount / 10);
-        bgPipeline = bgPipeline.blur(sigma);
-      }
-
-      const opacity = Math.min(Math.max(req.backgroundOpacity ?? 1, 0.1), 1);
-      let bgBuffer = await bgPipeline.ensureAlpha().png(FAST_PNG).toBuffer();
-
-      if (opacity < 1) {
-        const fadeOverlay = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="${C.bg}" opacity="${(1 - opacity).toFixed(2)}"/></svg>`;
-        const fadeBuffer = await sharp(Buffer.from(fadeOverlay)).png(FAST_PNG).toBuffer();
-        bgBuffer = await sharp(bgBuffer)
-          .composite([{ input: fadeBuffer, top: 0, left: 0 }])
-          .png(FAST_PNG).toBuffer();
-      }
-
-      svgBuffer = await sharp(bgBuffer)
-        .composite([{ input: svgBuffer, top: 0, left: 0 }])
-        .png(FAST_PNG).toBuffer();
-    } catch (e: any) {
-      console.error("Custom background processing error:", e.message);
-    }
-  }
-
-  if (template.id === "route-map" && req.runData.gpsTrack && req.runData.gpsTrack.length > 1) {
-    const mapRegionH = getRouteMapHeight(w, h);
-    const mapResult = await fetchMapTileWithRoute(req.runData.gpsTrack, w, mapRegionH, req.runData.paceData);
-    if (mapResult) {
-      try {
-        const { buffer: mapBuf, centerLat, centerLng, zoom, reqW, reqH } = mapResult;
-
-        // Layer 1: clean map background — fill (not crop) to avoid geographic shift
-        const mapResized = await sharp(mapBuf)
-          .resize(w, mapRegionH, { fit: "fill" })
-          .png(FAST_PNG).toBuffer();
-
-        // Layer 2: pace-coloured route via Web Mercator projection (full GPS granularity)
-        const routeSvgContent = buildMercatorRouteSvg(
-          w, mapRegionH,
-          req.runData.gpsTrack, req.runData.paceData,
-          centerLat, centerLng, zoom, reqW, reqH,
-          req.runData.paceSamples
-        );
-        const routeSvgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${mapRegionH}" viewBox="0 0 ${w} ${mapRegionH}">${routeSvgContent}</svg>`;
-        const routeBuffer = await sharp(Buffer.from(routeSvgFull)).png(FAST_PNG).toBuffer();
-
-        // Layer 3: stat cards, pace legend, footer — no route drawn here
-        const statsSvg = buildRouteMapSvg(w, h, req.runData, req.userName, true);
-        const statsSvgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${statsSvg}${stickersSvg}</svg>`;
-        const statsBuffer = await sharp(Buffer.from(statsSvgFull)).png(FAST_PNG).toBuffer();
-
-        console.log(`Map composite: map=${mapResized.length}b route=${routeBuffer.length}b stats=${statsBuffer.length}b`);
-
-        svgBuffer = await sharp({
-          create: { width: w, height: h, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 255 } }
-        })
-          .composite([
-            { input: mapResized,  top: 0, left: 0 },
-            { input: routeBuffer, top: 0, left: 0 },
-            { input: statsBuffer, top: 0, left: 0 },
-          ])
-          .png(FAST_PNG)
-          .toBuffer();
-        console.log(`Map composite result: ${svgBuffer.length} bytes`);
-      } catch (e: any) {
-        console.error("Map composite error:", e.message);
-      }
-    }
-  }
-
+/**
+ * The brand banner (gradient bleed, banner, logo, name, URL) as a full-size transparent PNG laid over
+ * the bottom LOGO_ZONE_H of every image. Shared with the Session Ring video, which lays it over each frame.
+ */
+export async function brandOverlayPng(w: number, h: number): Promise<Buffer> {
   const logoBuffer = await getLogoBuffer();
-  {
     // ── Premium brand banner ──────────────────────────────────────────
     const bannerTop = h - LOGO_ZONE_H;
     const gradTop   = bannerTop - LOGO_GRADIENT_H;
@@ -2418,11 +2346,231 @@ export async function generateShareImage(req: GenerateImageRequest, opts: { prev
       composites.push({ input: resizedLogo, top: logoY, left: logoX });
     }
 
-    svgBuffer = await sharp(svgBuffer)
-      .composite(composites)
-      .png(FAST_PNG)
-      .toBuffer();
+    return composites.length === 1 ? brandBuffer : sharp(brandBuffer).composite(composites.slice(1)).png(FAST_PNG).toBuffer();
+}
+
+/** The template's SVG body for this request (no brand banner, stickers or photo), background colour applied. */
+export async function templateSvg(req: GenerateImageRequest, w: number, h: number): Promise<{ template: ShareTemplate; svg: string }> {
+  const template = TEMPLATES.find((t) => t.id === req.templateId)
+    ?? (req.templateId === SESSION_RING_TEMPLATE.id ? SESSION_RING_TEMPLATE : undefined)
+    ?? (req.templateId === HILL_REPEATS_TEMPLATE.id ? HILL_REPEATS_TEMPLATE : undefined)
+    ?? (isYearTemplate(req.templateId) || BADGE_SHOWCASE_SET.has(req.templateId) ? { id: req.templateId } as ShareTemplate : undefined);
+  if (!template) throw new Error(`Template not found: ${req.templateId}`);
+
+  let svgContent: string;
+
+  switch (template.id) {
+    case "stats-grid":
+      svgContent = buildStatsGridSvg(w, h, req.runData, req.userName, req.ringLayout, req.animT);
+      break;
+    case "run-metrics":
+      svgContent = buildRunMetricsSvg(w, h, req.runData, req.userName);
+      break;
+    case "route-map":
+      svgContent = buildRouteMapSvg(w, h, req.runData, req.userName);
+      break;
+    case "split-summary":
+      // A phased session's splits are its reps, not its kilometres.
+      svgContent = hasSessionReps(req.runData)
+        ? buildIntervalProgressionSvg(w, h, req.runData, req.userName)
+        : buildSplitSummarySvg(w, h, req.runData, req.userName);
+      break;
+    case "achievement":
+      svgContent = buildAchievementSvg(w, h, req.runData, req.userName);
+      break;
+    case "minimal-dark":
+      svgContent = buildMinimalSvg(w, h, req.runData, req.userName);
+      break;
+    case "session-ring": {
+      const { buildSessionRingSvg } = await import("./share-session-ring");
+      svgContent = buildSessionRingSvg(w, h, req.runData, req.userName, shareDateLine(req.runData), req.animT);
+      break;
+    }
+    case "hill-repeats": {
+      const { buildHillRepeatsSvg } = await import("./share-hill-repeats");
+      svgContent = buildHillRepeatsSvg(w, h, req.runData, req.userName, shareDateLine(req.runData), req.animT);
+      break;
+    }
+    case "badges-recent":
+    case "badges-rarest":
+    case "badges-hardest":
+    case "badges-gold":
+    case "badges-cabinet": {
+      const { buildBadgeShowcaseSvg } = await import("./share-badge-showcase");
+      svgContent = buildBadgeShowcaseSvg(w, h, template.id, req.runData.badgeShowcase ?? { earned: [], total: 0 }, req.userName, req.animT);
+      break;
+    }
+    case "elevation-profile":
+      svgContent = buildElevationProfileSvg(w, h, req.runData, req.userName);
+      break;
+    case "year-review":
+    case "year-highlights":
+    case "year-badges":
+    case "year-habits": {
+      const y = req.runData.year;
+      if (!y) throw new Error("Year in Review data missing");
+      const build = { "year-review": buildYearReviewSvg, "year-highlights": buildYearHighlightsSvg, "year-badges": buildYearBadgesSvg, "year-habits": buildYearHabitsSvg }[template.id as typeof YEAR_TEMPLATE_IDS[number]];
+      svgContent = build(w, h, y, req.userName, req.animT);
+      break;
+    }
+    default:
+      svgContent = buildStatsGridSvg(w, h, req.runData, req.userName, req.ringLayout);
   }
+
+  const hasCustomBg = !!req.customBackground;
+  const backgroundColor = typeof req.backgroundColor === "string"
+    && /^#[0-9A-Fa-f]{6}$/.test(req.backgroundColor)
+      ? req.backgroundColor
+      : null;
+
+  // Replace the template's base canvas colour before rasterization. This keeps
+  // every template layer, ring, and sticker unchanged while allowing a solid
+  // user-selected background instead of the default white.
+  if (backgroundColor && !hasCustomBg) {
+    const bgRectPattern = `<rect width="${w}" height="${h}" fill="`;
+    const bgRectIdx = svgContent.indexOf(bgRectPattern);
+    if (bgRectIdx >= 0) {
+      const fillStart = bgRectIdx + bgRectPattern.length;
+      const fillEnd = svgContent.indexOf('"', fillStart);
+      if (fillEnd >= 0) {
+        svgContent = svgContent.substring(0, fillStart)
+          + backgroundColor
+          + svgContent.substring(fillEnd);
+      }
+    }
+  }
+
+  if (hasCustomBg) {
+    const bgRectPattern = `<rect width="${w}" height="${h}" fill="`;
+    const bgRectIdx = svgContent.indexOf(bgRectPattern);
+    if (bgRectIdx >= 0) {
+      const afterFill = svgContent.indexOf('"/>', bgRectIdx + bgRectPattern.length);
+      if (afterFill >= 0) {
+        svgContent = svgContent.substring(0, bgRectIdx)
+          + `<rect width="${w}" height="${h}" fill="#000000" opacity="0"/>`
+          + svgContent.substring(afterFill + 3);
+      }
+    }
+  }
+
+  return { template, svg: svgContent };
+}
+
+/** The runner's photo background, sized, blurred and faded as chosen; null without one. */
+export async function customBackgroundPng(req: GenerateImageRequest, w: number, h: number): Promise<Buffer | null> {
+  if (!req.customBackground) return null;
+  try {
+      let bgBase64 = req.customBackground!;
+      if (bgBase64.startsWith("data:")) {
+        bgBase64 = bgBase64.split(",")[1] || bgBase64;
+      }
+      const bgRaw = Buffer.from(bgBase64, "base64");
+      let bgPipeline = sharp(bgRaw).rotate().resize(w, h, { fit: "cover", position: "center" });
+
+      const blurAmount = req.backgroundBlur || 0;
+      if (blurAmount > 0) {
+        const sigma = Math.max(0.3, blurAmount / 10);
+        bgPipeline = bgPipeline.blur(sigma);
+      }
+
+      const opacity = Math.min(Math.max(req.backgroundOpacity ?? 1, 0.1), 1);
+      let bgBuffer = await bgPipeline.ensureAlpha().png(FAST_PNG).toBuffer();
+
+      if (opacity < 1) {
+        const fadeOverlay = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="${C.bg}" opacity="${(1 - opacity).toFixed(2)}"/></svg>`;
+        const fadeBuffer = await sharp(Buffer.from(fadeOverlay)).png(FAST_PNG).toBuffer();
+        bgBuffer = await sharp(bgBuffer)
+          .composite([{ input: fadeBuffer, top: 0, left: 0 }])
+          .png(FAST_PNG).toBuffer();
+      }
+
+    return bgBuffer;
+  } catch (e: any) {
+    console.error("Custom background processing error:", e.message);
+    return null;
+  }
+}
+
+export async function generateShareImage(req: GenerateImageRequest, opts: { preview?: boolean } = {}): Promise<Buffer> {
+  console.log(`Share image: template=${req.templateId}, gpsTrack=${req.runData.gpsTrack?.length || 0} points, paceData=${req.runData.paceData?.length || 0} splits`);
+
+  const dims = ASPECT_DIMENSIONS[req.aspectRatio] || ASPECT_DIMENSIONS["1:1"];
+  const { width: w, height: h } = dims;
+
+  const { template, svg: svgContent } = await templateSvg(req, w, h);
+  const hasCustomBg = !!req.customBackground;
+
+  let stickersSvg = "";
+  if (req.stickers && req.stickers.length > 0) {
+    stickersSvg = req.stickers.map((s) => buildStickerSvg(s, req.runData, w, h)).join("\n");
+  }
+
+  const fullSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+    ${svgContent}
+    ${stickersSvg}
+  </svg>`;
+
+  let svgBuffer = await sharp(Buffer.from(fullSvg))
+    .png(FAST_PNG)
+    .toBuffer();
+
+  const bgPng = hasCustomBg ? await customBackgroundPng(req, w, h) : null;
+  if (bgPng) {
+    svgBuffer = await sharp(bgPng)
+      .composite([{ input: svgBuffer, top: 0, left: 0 }])
+      .png(FAST_PNG).toBuffer();
+  }
+
+  if (template.id === "route-map" && req.runData.gpsTrack && req.runData.gpsTrack.length > 1) {
+    const mapRegionH = getRouteMapHeight(w, h);
+    const mapResult = await fetchMapTileWithRoute(req.runData.gpsTrack, w, mapRegionH, req.runData.paceData);
+    if (mapResult) {
+      try {
+        const { buffer: mapBuf, centerLat, centerLng, zoom, reqW, reqH } = mapResult;
+
+        // Layer 1: clean map background — fill (not crop) to avoid geographic shift
+        const mapResized = await sharp(mapBuf)
+          .resize(w, mapRegionH, { fit: "fill" })
+          .png(FAST_PNG).toBuffer();
+
+        // Layer 2: pace-coloured route via Web Mercator projection (full GPS granularity)
+        const routeSvgContent = buildMercatorRouteSvg(
+          w, mapRegionH,
+          req.runData.gpsTrack, req.runData.paceData,
+          centerLat, centerLng, zoom, reqW, reqH,
+          req.runData.paceSamples
+        );
+        const routeSvgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${mapRegionH}" viewBox="0 0 ${w} ${mapRegionH}">${routeSvgContent}</svg>`;
+        const routeBuffer = await sharp(Buffer.from(routeSvgFull)).png(FAST_PNG).toBuffer();
+
+        // Layer 3: stat cards, pace legend, footer — no route drawn here
+        const statsSvg = buildRouteMapSvg(w, h, req.runData, req.userName, true);
+        const statsSvgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${statsSvg}${stickersSvg}</svg>`;
+        const statsBuffer = await sharp(Buffer.from(statsSvgFull)).png(FAST_PNG).toBuffer();
+
+        console.log(`Map composite: map=${mapResized.length}b route=${routeBuffer.length}b stats=${statsBuffer.length}b`);
+
+        svgBuffer = await sharp({
+          create: { width: w, height: h, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 255 } }
+        })
+          .composite([
+            { input: mapResized,  top: 0, left: 0 },
+            { input: routeBuffer, top: 0, left: 0 },
+            { input: statsBuffer, top: 0, left: 0 },
+          ])
+          .png(FAST_PNG)
+          .toBuffer();
+        console.log(`Map composite result: ${svgBuffer.length} bytes`);
+      } catch (e: any) {
+        console.error("Map composite error:", e.message);
+      }
+    }
+  }
+
+  svgBuffer = await sharp(svgBuffer)
+    .composite([{ input: await brandOverlayPng(w, h), top: 0, left: 0 }])
+    .png(FAST_PNG)
+    .toBuffer();
 
   // Composite custom image stickers (user-placed photos/logos)
   if (req.customStickers && req.customStickers.length > 0) {

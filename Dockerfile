@@ -12,8 +12,9 @@ WORKDIR /app
 # label and number came out blank after the move from Replit (whose Nix env had them).
 # Inter is the SVGs' first available family; DejaVu covers other Latin/symbols;
 # Noto CJK covers Japanese/Chinese/Korean runner names.
+# ffmpeg encodes the Session Ring share video (share-session-ring-video.ts).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends fontconfig fonts-inter fonts-dejavu-core fonts-noto-cjk \
+  && apt-get install -y --no-install-recommends fontconfig fonts-inter fonts-dejavu-core fonts-noto-cjk ffmpeg \
   && fc-cache -f \
   && rm -rf /var/lib/apt/lists/*
 

@@ -40,7 +40,21 @@ export function tanakaMaxHr(age: number | null | undefined) {
 
 export type Effort = { score: number; label: string; color: string; factors: [string, string][] };
 
+function effortColor(score: number): string {
+  return score >= 80 ? "#FF5252" : score >= 60 ? "#FF9800" : score >= 40 ? "#FFC107" : score >= 20 ? "#8BC34A" : "#4CAF50";
+}
+
 export function effortScore(run: Run, age: number | null): Effort {
+  // The server's score (server/effort-score.ts: relative to this runner, counts reps and climbs)
+  // wins; the formula below is only for servers that don't send one. Same as both apps.
+  const server = (run as any).effortScore as { score: number; label: string; factors?: string[][] } | undefined;
+  if (server && typeof server.score === "number") {
+    const score = clamp(Math.round(server.score), 0, 100);
+    return {
+      score, label: server.label, color: effortColor(score),
+      factors: (server.factors ?? []).filter((f) => f.length >= 2).map((f) => [f[0], f[1]] as [string, string]),
+    };
+  }
   const durationMin = (Number(run.duration) || 0) / 60000;
   const distanceKm = (Number(run.distance) || 0) / 1000;
   const factors: [string, string][] = [];

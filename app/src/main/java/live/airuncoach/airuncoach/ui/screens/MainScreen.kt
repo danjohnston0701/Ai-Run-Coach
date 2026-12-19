@@ -480,6 +480,7 @@ fun MainScreen(
                     onNavigateToFitnessLevel = { navController.navigate("fitness_level") },
                     onNavigateToMyData = { navController.navigate("my_data") },
                     onNavigateToBadges = { navController.navigate("badges") },
+                    onNavigateToYearInReview = { navController.navigate("year_in_review") },
                     onNavigateToGoals = { navController.navigate("goals") },
                     onNavigateToDistanceScale = { navController.navigate("distance_scale") },
                     onNavigateToTour = { navController.navigate("onboarding_tour") },
@@ -987,6 +988,15 @@ fun MainScreen(
                 BadgesScreen(
                     onNavigateBack = { navController.popBackStack() },
                     onOpenRun = { id -> navController.navigate("run_summary/$id") },
+                    onShare = { navController.navigate("share_badges") },
+                )
+            }
+            // Badge showcase share cards (from the trophy cabinet)
+            composable("share_badges") {
+                ShareImageEditorScreen(
+                    runId = "",
+                    badges = true,
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
             // Compare 2–3 runs (comma-separated IDs)

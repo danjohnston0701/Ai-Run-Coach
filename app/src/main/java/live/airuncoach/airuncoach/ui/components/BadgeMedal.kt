@@ -19,6 +19,18 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.Park
+import androidx.compose.material.icons.filled.TheaterComedy
+import androidx.compose.material.icons.filled.CrueltyFree
+import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.Grass
+import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.FilterHdr
+import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.AddRoad
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -144,6 +156,18 @@ fun badgeIcon(key: String): ImageVector = when (key) {
     "party" -> Icons.Filled.Celebration
     "weekend" -> Icons.Filled.Weekend
     "lock" -> Icons.Filled.Lock
+    "tree" -> Icons.Filled.Park
+    "mask" -> Icons.Filled.TheaterComedy
+    "rabbit" -> Icons.Filled.CrueltyFree
+    "cake" -> Icons.Filled.Cake
+    "heart" -> Icons.Filled.Favorite
+    "brain" -> Icons.Filled.Psychology
+    "leaf" -> Icons.Filled.Eco
+    "clover" -> Icons.Filled.Grass
+    "infinity" -> Icons.Filled.AllInclusive
+    "gem" -> Icons.Filled.Diamond
+    "mountain_snow" -> Icons.Filled.FilterHdr
+    "leap" -> Icons.Filled.EventRepeat
     else -> Icons.Filled.EmojiEvents
 }
 

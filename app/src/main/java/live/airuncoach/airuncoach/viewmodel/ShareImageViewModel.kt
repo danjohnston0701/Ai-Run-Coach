@@ -18,6 +18,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.delay
@@ -61,6 +62,8 @@ data class ShareEditorState(
     val runId: String = "",
     /** Set when the editor was opened from My Data → Your year: year cards only, no run. */
     val year: Int? = null,
+    /** Opened from the trophy cabinet: badge showcase cards only, no run. */
+    val badges: Boolean = false,
     // Custom background
     val customBackgroundBase64: String? = null,
     val backgroundColor: String? = null,
@@ -77,7 +80,16 @@ data class ShareEditorState(
     ),
     val showRingPicker: Boolean = false,
     val ringPickerPosition: String? = null,
-)
+    // Video (templates with video = true, i.e. Session Ring)
+    /** Share/Download the animated version instead of the still image. */
+    val shareAsVideo: Boolean = false,
+    /** The finished video for the selected template + size, on this phone; null while it's being made. */
+    val videoPath: String? = null,
+    val isMakingVideo: Boolean = false,
+) {
+    val canShareVideo: Boolean get() = selectedTemplate?.video == true
+    val videoMode: Boolean get() = shareAsVideo && canShareVideo
+}
 
 @HiltViewModel
 class ShareImageViewModel @Inject constructor(
@@ -89,17 +101,31 @@ class ShareImageViewModel @Inject constructor(
     val state: StateFlow<ShareEditorState> = _state.asStateFlow()
 
     private var previewJob: Job? = null
+    private var videoJob: Job? = null
+    /** Completes with the video file (or null on failure) for the render in progress. */
+    private var videoResult: CompletableDeferred<String?>? = null
+    /** What the current/last video was made from (the request without stickers). */
+    private var videoRequest: ShareImageRequest? = null
+    /** Videos already on this phone, by what they were made from. */
+    private val madeVideos = mutableMapOf<ShareImageRequest, String>()
 
     fun initialize(runId: String) {
         if (_state.value.runId == runId && _state.value.templates.isNotEmpty()) return
-        _state.update { it.copy(runId = runId, year = null) }
+        _state.update { it.copy(runId = runId, year = null, badges = false) }
         loadTemplates()
+    }
+
+    /** Profile → Badges & Awards: the badge showcase cards, with no run behind them. */
+    fun initializeBadges(templateId: String? = null) {
+        if (_state.value.badges && _state.value.templates.isNotEmpty()) return
+        _state.update { it.copy(runId = "", year = null, badges = true) }
+        loadTemplates(templateId)
     }
 
     /** My Data → Your year: the year share cards, with no run behind them. */
     fun initializeYear(year: Int, templateId: String? = null) {
         if (_state.value.year == year && _state.value.templates.isNotEmpty()) return
-        _state.update { it.copy(runId = "", year = year) }
+        _state.update { it.copy(runId = "", year = year, badges = false) }
         loadTemplates(templateId)
     }
 
@@ -107,7 +133,7 @@ class ShareImageViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(isLoadingTemplates = true, error = null) }
             try {
-                val response = apiService.getShareTemplates(_state.value.year)
+                val response = apiService.getShareTemplates(_state.value.year, _state.value.runId.ifEmpty { null }, if (_state.value.badges) 1 else null)
                 val defaultTemplate = response.templates.firstOrNull { it.id == preferredTemplateId }
                     ?: response.templates.firstOrNull()
                 val defaultRatio = if (defaultTemplate?.aspectRatios?.contains("9:16") == true) "9:16"
@@ -118,11 +144,14 @@ class ShareImageViewModel @Inject constructor(
                         stickers = response.stickers,
                         selectedTemplate = defaultTemplate,
                         selectedAspectRatio = defaultRatio,
-                        isLoadingTemplates = false
+                        isLoadingTemplates = false,
+                        // A template that animates opens on Video: that's the reason it's first.
+                        shareAsVideo = defaultTemplate?.video == true
                     )
                 }
                 // Load initial preview
                 requestPreviewDebounced()
+                if (_state.value.videoMode) ensureVideo()
             } catch (e: Exception) {
                 Log.e("ShareImageVM", "Failed to load templates", e)
                 _state.update {
@@ -143,18 +172,111 @@ class ShareImageViewModel @Inject constructor(
             it.copy(
                 selectedTemplate = template,
                 selectedAspectRatio = validRatio,
-                error = null
+                error = null,
+                shareAsVideo = template.video == true && (it.shareAsVideo || it.selectedTemplate?.video != true),
+                videoPath = null
             )
         }
         requestPreviewDebounced()
+        if (_state.value.videoMode) ensureVideo() else cancelVideo()
+    }
+
+    /** The Image | Video switch. */
+    fun setShareAsVideo(on: Boolean) {
+        _state.update { it.copy(shareAsVideo = on, error = null) }
+        if (_state.value.videoMode) ensureVideo()
+    }
+
+    private fun cancelVideo() {
+        videoJob?.cancel()
+        videoResult?.complete(null)
+        videoJob = null
+        videoResult = null
+        videoRequest = null
+        _state.update { it.copy(isMakingVideo = false) }
+    }
+
+    /** The request a video is made from: the preview's, without stickers (videos don't draw them). */
+    private fun videoRequestNow(): ShareImageRequest? =
+        buildRequest()?.copy(stickers = emptyList(), customStickers = null)
+
+    /**
+     * Makes (or fetches) the video for the current card, size, background and ring layout. The
+     * server renders it once (~10–40 s) and keeps it; we ask every few seconds until it's ready,
+     * then download it to the cache. Called again after every edit; does nothing if nothing that
+     * shows in the video changed.
+     */
+    private fun ensureVideo() {
+        val s = _state.value
+        if (!s.videoMode) return
+        val request = videoRequestNow() ?: return
+        madeVideos[request]?.let { path ->
+            if (File(path).exists()) {
+                if (videoRequest != request) cancelVideo()
+                videoRequest = request
+                _state.update { it.copy(videoPath = path, isMakingVideo = false) }
+                return
+            }
+        }
+        if (request == videoRequest && videoResult?.isCompleted == false) return
+        cancelVideo()
+        val result = CompletableDeferred<String?>()
+        videoResult = result
+        videoRequest = request
+        _state.update { it.copy(isMakingVideo = true, videoPath = null) }
+        videoJob = viewModelScope.launch {
+            try {
+                val started = System.currentTimeMillis()
+                var videoId: String? = null
+                while (videoId == null) {
+                    val status = apiService.requestShareVideo(request)
+                    when (status.status) {
+                        "ready" -> videoId = status.videoId ?: throw IllegalStateException("no video id")
+                        "rendering" -> {
+                            if (System.currentTimeMillis() - started > 4 * 60_000) throw IllegalStateException("timed out")
+                            delay((status.retryAfterSeconds ?: 3) * 1000L)
+                        }
+                        else -> throw IllegalStateException(status.error ?: "failed")
+                    }
+                }
+                val file = File(File(context.cacheDir, "share_videos").apply { mkdirs() }, "AiRunCoach_${request.templateId}_$videoId.mp4")
+                if (!(file.exists() && file.length() > 0)) withContext(Dispatchers.IO) {
+                    val body = apiService.downloadShareVideo(videoId)
+                    val tmp = File(file.parentFile, file.name + ".part")
+                    body.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                    tmp.renameTo(file)
+                }
+                madeVideos[request] = file.absolutePath
+                if (videoRequest == request) {
+                    _state.update { it.copy(videoPath = file.absolutePath, isMakingVideo = false) }
+                }
+                result.complete(file.absolutePath)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                result.complete(null)
+                throw e
+            } catch (e: Exception) {
+                Log.e("ShareImageVM", "Video failed", e)
+                _state.update { it.copy(isMakingVideo = false, error = "Couldn't make the video. Try again, or share the image.") }
+                result.complete(null)
+            }
+        }
+    }
+
+    /** The video file once it's ready, starting the render if nothing is running. */
+    private suspend fun awaitVideo(): String? {
+        _state.value.videoPath?.let { if (File(it).exists()) return it }
+        if (videoResult == null || videoResult?.isCompleted == true) ensureVideo()
+        _state.value.videoPath?.let { return it }
+        return videoResult?.await()
     }
 
     fun selectAspectRatio(ratio: String) {
         _state.update { s ->
             val next = s.copy(selectedAspectRatio = ratio, error = null)
-            next.copy(placedStickers = next.placedStickers.map { clampSticker(next, it) })
+            next.copy(placedStickers = next.placedStickers.map { clampSticker(next, it) }, videoPath = null)
         }
         requestPreviewDebounced()
+        if (_state.value.videoMode) ensureVideo()
     }
 
     fun addSticker(widget: StickerWidget) {
@@ -468,6 +590,8 @@ class ShareImageViewModel @Inject constructor(
         previewJob?.cancel()
         previewJob = viewModelScope.launch {
             delay(400) // Debounce
+            // A background or ring change shows in the video too: make the new one.
+            if (_state.value.videoMode && videoRequestNow() != videoRequest) ensureVideo()
             loadPreview()
         }
     }
@@ -478,6 +602,7 @@ class ShareImageViewModel @Inject constructor(
         return ShareImageRequest(
             runId = s.runId.ifBlank { null },
             year = s.year,
+            badges = if (s.badges) true else null,
             templateId = template.id,
             aspectRatio = s.selectedAspectRatio,
             stickers = s.placedStickers,
@@ -509,6 +634,7 @@ class ShareImageViewModel @Inject constructor(
     }
 
     fun saveToGallery() {
+        if (_state.value.videoMode) { saveVideoToGallery(); return }
         viewModelScope.launch {
             _state.update { it.copy(isSaving = true, error = null, successMessage = null) }
             try {
@@ -532,6 +658,7 @@ class ShareImageViewModel @Inject constructor(
     }
 
     fun shareImage() {
+        if (_state.value.videoMode) { shareVideo(); return }
         viewModelScope.launch {
             _state.update { it.copy(isGenerating = true, error = null) }
             try {
@@ -546,6 +673,68 @@ class ShareImageViewModel @Inject constructor(
                 Log.e("ShareImageVM", "Share failed", e)
                 _state.update { it.copy(isGenerating = false, error = "Failed to share image.") }
             }
+        }
+    }
+
+    private fun saveVideoToGallery() {
+        viewModelScope.launch {
+            _state.update { it.copy(isSaving = true, error = null, successMessage = null) }
+            val path = awaitVideo()
+            if (path == null) {
+                _state.update { it.copy(isSaving = false, error = it.error ?: "Couldn't make the video.") }
+                return@launch
+            }
+            try {
+                withContext(Dispatchers.IO) { writeVideoToGallery(File(path)) }
+                _state.update { it.copy(isSaving = false, successMessage = "Video saved to gallery!") }
+                delay(3000)
+                _state.update { it.copy(successMessage = null) }
+            } catch (e: Exception) {
+                Log.e("ShareImageVM", "Video save failed", e)
+                _state.update { it.copy(isSaving = false, error = "Failed to save the video.") }
+            }
+        }
+    }
+
+    private fun shareVideo() {
+        viewModelScope.launch {
+            _state.update { it.copy(isGenerating = true, error = null) }
+            val path = awaitVideo()
+            _state.update { it.copy(isGenerating = false) }
+            if (path == null) {
+                _state.update { it.copy(error = it.error ?: "Couldn't make the video.") }
+                return@launch
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(path))
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, shareText())
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, shareTitle()).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
+    }
+
+    private fun writeVideoToGallery(file: File) {
+        val filename = "AIRunCoach_${System.currentTimeMillis()}.mp4"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Ai Run Coach")
+            }
+            val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore insert failed")
+            context.contentResolver.openOutputStream(uri)?.use { os -> file.inputStream().use { it.copyTo(os) } }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Ai Run Coach")
+            if (!dir.exists()) dir.mkdirs()
+            file.copyTo(File(dir, filename), overwrite = true)
         }
     }
 
@@ -597,15 +786,27 @@ class ShareImageViewModel @Inject constructor(
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            val year = _state.value.year
-            putExtra(Intent.EXTRA_TEXT, if (year != null) "My $year in running #AIRunCoach" else "Check out my run stats! #AIRunCoach")
+            putExtra(Intent.EXTRA_TEXT, shareText())
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val title = if (_state.value.year != null) "Share your year" else "Share your run"
-        context.startActivity(Intent.createChooser(shareIntent, title).apply {
+        context.startActivity(Intent.createChooser(shareIntent, shareTitle()).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
+    }
+
+    private fun shareText(): String {
+        val s = _state.value
+        return when {
+            s.badges -> "My badges and awards #AIRunCoach"
+            s.year != null -> "My ${s.year} in running #AIRunCoach"
+            else -> "Check out my run! #AIRunCoach"
+        }
+    }
+
+    private fun shareTitle(): String {
+        val s = _state.value
+        return when { s.badges -> "Share your badges"; s.year != null -> "Share your year"; else -> "Share your run" }
     }
 
     private fun decodePreview(dataUri: String?): androidx.compose.ui.graphics.ImageBitmap? = try {

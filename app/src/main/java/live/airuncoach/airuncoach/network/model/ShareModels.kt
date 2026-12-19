@@ -10,7 +10,22 @@ data class ShareTemplate(
     val name: String,
     val description: String,
     val category: String,
-    val aspectRatios: List<String>
+    val aspectRatios: List<String>,
+    /** Also shareable as a video (Session Ring): the editor offers Image | Video. */
+    val video: Boolean? = null
+)
+
+/** POST /api/share/video: starts or joins the render (server/share-session-ring-video.ts). */
+/**
+ * POST /api/share/video takes the same body as /api/share/preview (stickers are ignored: videos
+ * don't draw them). status: "ready" (GET /api/share/video/{videoId} returns the MP4),
+ * "rendering" (ask again after retryAfterSeconds), "failed".
+ */
+data class ShareVideoStatus(
+    val status: String,
+    val videoId: String? = null,
+    val error: String? = null,
+    val retryAfterSeconds: Int? = null
 )
 
 data class StickerWidget(
@@ -37,7 +52,9 @@ data class ShareImageRequest(
     val customStickers: List<CustomSticker>? = null,
     val ringLayout: Map<String, String>? = null,
     val customCaption: String? = null,
-    val year: Int? = null
+    val year: Int? = null,
+    /** From the trophy cabinet: a badge showcase card, no run and no year. */
+    val badges: Boolean? = null
 )
 
 data class PlacedSticker(

@@ -144,6 +144,8 @@ const RULES: Rule[] = [
 
   // Sharing
   { method: "POST", path: "/api/share/generate", action: "Generated share image" },
+  // Logged on the download, not POST /api/share/video (the apps repeat that while it renders).
+  { method: "GET", path: "/api/share/video/:videoId", action: "Downloaded share video" },
   { method: "POST", path: "/api/runs/:id/share-link", action: "Created run share link" },
 
   // Friends

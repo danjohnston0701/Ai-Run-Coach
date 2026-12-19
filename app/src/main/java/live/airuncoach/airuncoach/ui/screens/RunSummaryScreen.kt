@@ -6367,6 +6367,18 @@ private data class EffortResult(
 )
 
 private fun calculateEffortScore(run: RunSession, userAge: Int? = null): EffortResult {
+    // The server's score (relative to this runner, counts reps and climbs) wins; the formula
+    // below is only for servers that don't send one.
+    run.effortScore?.let { e ->
+        val color = when {
+            e.score >= 80 -> Colors.error
+            e.score >= 60 -> Color(0xFFFF9800)
+            e.score >= 40 -> Color(0xFFFFC107)
+            e.score >= 20 -> Color(0xFF8BC34A)
+            else -> Color(0xFF4CAF50)
+        }
+        return EffortResult(e.score.coerceIn(0, 100), e.label, color, e.factors.filter { it.size >= 2 }.map { it[0] to it[1] })
+    }
     // Multi-factor effort score:
     // 1. Duration factor (longer = harder)
     // 2. Pace factor (faster = harder)

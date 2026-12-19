@@ -62,12 +62,18 @@ fun ShareImageEditorScreen(
     /** From My Data → Your year: the year cards for this year, with no run (runId is then ""). */
     year: Int? = null,
     initialTemplateId: String? = null,
+    /** From the trophy cabinet: the badge showcase cards, with no run. */
+    badges: Boolean = false,
     viewModel: ShareImageViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
 
-    LaunchedEffect(runId, year) {
-        if (year != null) viewModel.initializeYear(year, initialTemplateId) else viewModel.initialize(runId)
+    LaunchedEffect(runId, year, badges) {
+        when {
+            badges -> viewModel.initializeBadges(initialTemplateId)
+            year != null -> viewModel.initializeYear(year, initialTemplateId)
+            else -> viewModel.initialize(runId)
+        }
     }
 
     val context = LocalContext.current
@@ -128,7 +134,10 @@ fun ShareImageEditorScreen(
                     PreviewAreaFullBleed(
                         previewBitmap = state.previewBitmap,
                         isLoading = state.isLoadingPreview,
-                        placedStickers = state.placedStickers,
+                        videoMode = state.videoMode,
+                        videoPath = state.videoPath,
+                        isMakingVideo = state.isMakingVideo,
+                        placedStickers = if (state.videoMode) emptyList() else state.placedStickers,
                         stickers = state.stickers,
                         aspectRatio = state.selectedAspectRatio,
                         onStickerDrag = { id, x, y -> viewModel.updateStickerPosition(id, x, y) },
@@ -178,6 +187,10 @@ fun ShareImageEditorScreen(
                         onToggleRings = { isRingsPanelExpanded = !isRingsPanelExpanded },
                         ringLayout = state.ringLayout,
                         onRingPositionClick = { position -> viewModel.openRingPicker(position) },
+                        // Image | Video (templates that animate, i.e. Session Ring)
+                        canShareVideo = state.canShareVideo,
+                        shareAsVideo = state.shareAsVideo,
+                        onShareAsVideo = { viewModel.setShareAsVideo(it) },
                         // Actions
                         isSaving = state.isSaving,
                         isGenerating = state.isGenerating,
@@ -345,10 +358,74 @@ fun ShareImageEditorScreen(
 
 /* ═══════════════════════ FULL-BLEED PREVIEW ═══════════════════════ */
 
+/** Segmented pill: share the still image or the animated video. */
+@Composable
+private fun ImageVideoSwitch(video: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color.Black.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, Colors.border.copy(alpha = 0.4f)),
+        modifier = modifier.height(40.dp)
+    ) {
+        Row(modifier = Modifier.padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf(false to "Image", true to "Video").forEach { (isVideo, label) ->
+                val selected = isVideo == video
+                Surface(
+                    onClick = { if (!selected) onChange(isVideo) },
+                    shape = RoundedCornerShape(17.dp),
+                    color = if (selected) Colors.primary else Color.Transparent,
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            if (isVideo) Icons.Default.PlayCircle else Icons.Default.Image,
+                            contentDescription = null,
+                            tint = if (selected) Colors.buttonText else Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            label,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Colors.buttonText else Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Loops the finished share video, silent, filling its box (same aspect as the preview card). */
+@Composable
+private fun LoopingVideo(path: String, modifier: Modifier = Modifier) {
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            android.widget.VideoView(ctx).apply {
+                setOnPreparedListener { mp -> mp.isLooping = true; mp.setVolume(0f, 0f); start() }
+                setVideoPath(path)
+                tag = path
+            }
+        },
+        update = { view ->
+            if (view.tag != path) { view.tag = path; view.setVideoPath(path) }
+        },
+        onRelease = { it.stopPlayback() },
+        modifier = modifier
+    )
+}
+
 @Composable
 private fun PreviewAreaFullBleed(
     previewBitmap: androidx.compose.ui.graphics.ImageBitmap?,
     isLoading: Boolean,
+    videoMode: Boolean = false,
+    videoPath: String? = null,
+    isMakingVideo: Boolean = false,
     placedStickers: List<PlacedSticker>,
     stickers: List<StickerWidget>,
     aspectRatio: String,
@@ -399,6 +476,34 @@ private fun PreviewAreaFullBleed(
                                 .clip(RoundedCornerShape(20.dp)),
                             contentScale = ContentScale.Crop
                         )
+                    }
+                }
+
+                // Video: play it once it's made; until then the still with a "making" note
+                if (videoMode && videoPath != null) {
+                    LoopingVideo(
+                        path = videoPath,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(20.dp))
+                    )
+                } else if (videoMode && isMakingVideo && !isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF050A12).copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(
+                                color = Colors.primary,
+                                modifier = Modifier.size(36.dp),
+                                strokeWidth = 3.dp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text("Making your video…", style = AppTextStyles.body, color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("About 30 seconds", style = AppTextStyles.caption, color = Colors.textSecondary)
+                        }
                     }
                 }
 
@@ -512,6 +617,10 @@ private fun ControlStrip(
     onToggleRings: () -> Unit,
     ringLayout: Map<String, String>,
     onRingPositionClick: (String) -> Unit,
+    // Image | Video
+    canShareVideo: Boolean = false,
+    shareAsVideo: Boolean = false,
+    onShareAsVideo: (Boolean) -> Unit = {},
     // Actions
     isSaving: Boolean,
     isGenerating: Boolean,
@@ -552,6 +661,24 @@ private fun ControlStrip(
                         .clip(RoundedCornerShape(2.dp))
                         .background(Colors.border)
                 )
+            }
+
+            // Image | Video for templates that animate
+            if (canShareVideo) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 12.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (shareAsVideo) "Animated, ready for Stories and Reels" else "Still image",
+                        style = AppTextStyles.caption,
+                        color = Colors.textSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ImageVideoSwitch(video = shareAsVideo, onChange = onShareAsVideo)
+                }
             }
 
             // Template chips row + compact size dropdown on the far right

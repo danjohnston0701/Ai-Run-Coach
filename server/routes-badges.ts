@@ -78,6 +78,19 @@ export async function loadShareBadges(userId: string, runId: string): Promise<Sh
   }
 }
 
+/** The trophy cabinet for the badge showcase share cards (share-badge-showcase.ts). */
+export async function loadBadgeShowcase(userId: string, timezone?: string) {
+  const [{ earned, state }, rarity] = await Promise.all([syncBadges(userId), badgeRarity()]);
+  const views = buildBadgeViews(earned, state, rarity);
+  return {
+    total: views.length,
+    timezone,
+    earned: views.filter(v => v.earned).map(v => ({
+      name: v.name, tier: v.tier, icon: v.icon, points: v.points, rarityPercent: v.rarityPercent, earnedAt: v.earnedAt,
+    })),
+  };
+}
+
 export function registerBadgeRoutes(app: Express): void {
   app.get("/api/badges", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     const userId = req.user?.userId;
@@ -90,7 +103,9 @@ export function registerBadgeRoutes(app: Express): void {
         .slice(0, 6);
       res.json({
         summary: summaryOf(views),
-        categories: Object.entries(CATEGORY_LABELS).map(([id, label]) => ({ id, label })),
+        // Mostly walks: their Walking collection comes first.
+        categories: Object.entries(CATEGORY_LABELS).map(([id, label]) => ({ id, label }))
+          .sort((a, b) => state.walks * 2 > state.activities ? Number(b.id === "walking") - Number(a.id === "walking") : 0),
         tierPoints: TIER_POINTS,
         badges: views,
         recent,

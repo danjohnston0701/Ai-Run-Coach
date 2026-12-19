@@ -744,8 +744,21 @@ interface ApiService {
     @GET("/api/share/templates")
     suspend fun getShareTemplates(
         /** Set from My Data → Your year: only the year cards, no run stickers. */
-        @Query("year") year: Int? = null
+        @Query("year") year: Int? = null,
+        /** The run being shared: the server puts Session Ring first for a run with reps. */
+        @Query("runId") runId: String? = null,
+        /** 1 from the trophy cabinet: only the badge showcase cards. */
+        @Query("badges") badges: Int? = null
     ): ShareTemplatesResponse
+
+    /** Share video: start/join the render (same body as the preview); repeat until status is "ready". */
+    @POST("/api/share/video")
+    suspend fun requestShareVideo(@Body request: ShareImageRequest): ShareVideoStatus
+
+    /** The finished share video (MP4), by the id POST /api/share/video returned. */
+    @Streaming
+    @GET("/api/share/video/{videoId}")
+    suspend fun downloadShareVideo(@Path("videoId") videoId: String): okhttp3.ResponseBody
 
     /** My Data → Your year (server/routes-year-in-review.ts). No year = the server's pick. */
     @GET("/api/year-in-review")

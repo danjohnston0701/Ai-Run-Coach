@@ -2627,6 +2627,19 @@ function transformRunForAndroid(run: any) {
       const run = access.run;
       console.log(`[GET /api/runs/${req.params.id}] Run found (${access.reason}) - userId: ${run.userId}, distance: ${run.distance}`);
       const transformedRun = transformRunForAndroid(run);
+      // Effort score (server/effort-score.ts): one calculation for every app, relative to the runner.
+      try {
+        const [{ computeEffortScore }, { pool }] = await Promise.all([import("./effort-score"), import("./db")]);
+        const histRes = await pool.query(
+          `SELECT distance, duration, moving_time AS "movingTime", completed_at AS "completedAt", max_heart_rate AS "maxHeartRate"
+             FROM runs WHERE user_id = $1 AND id <> $2 AND completed_at < $3 AND completed_at > $3::timestamp - interval '120 days'`,
+          [run.userId, run.id, run.completedAt ?? new Date()],
+        );
+        const owner = await storage.getUser(run.userId);
+        (transformedRun as any).effortScore = computeEffortScore({ run, history: histRes.rows, dob: owner?.dob });
+      } catch (e: any) {
+        console.warn(`[GET /api/runs/${req.params.id}] effort score failed:`, e?.message ?? e);
+      }
       res.json(transformedRun);
     } catch (error: any) {
       console.error("[GET /api/runs/:id] Get run error:", error);
@@ -19377,9 +19390,26 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
    * Returns the rendered image, or null when this isn't a year-only request.
    */
   async function yearOnlyShareRequest(req: AuthenticatedRequest, opts: { preview: boolean }): Promise<Buffer | null | "bad-year"> {
-    const { templateId, runId, year: rawYear, aspectRatio, customBackground, backgroundColor, backgroundOpacity, backgroundBlur, customStickers } = req.body ?? {};
-    if (runId || rawYear == null) return null;
-    const { isYearTemplate, generateShareImage } = await import("./share-image-service");
+    const { templateId, runId, year: rawYear, badges, aspectRatio, customBackground, backgroundColor, backgroundOpacity, backgroundBlur, customStickers } = req.body ?? {};
+    if (runId) return null;
+    const { isYearTemplate, isBadgeShowcaseTemplate, generateShareImage } = await import("./share-image-service");
+    // From the trophy cabinet: a badge showcase card, no run.
+    if (badges && templateId && isBadgeShowcaseTemplate(templateId)) {
+      const { loadBadgeShowcase } = await import("./routes-badges");
+      const userId = req.user!.userId;
+      const user = await storage.getUser(userId);
+      return generateShareImage({
+        templateId, aspectRatio: aspectRatio || "9:16", stickers: [],
+        runData: { distance: 0, duration: 0, badgeShowcase: await loadBadgeShowcase(userId, user?.timezone || undefined) } as any,
+        userName: user?.name || undefined,
+        customBackground: customBackground || undefined,
+        backgroundColor: backgroundColor || undefined,
+        backgroundOpacity: backgroundOpacity ?? undefined,
+        backgroundBlur: backgroundBlur ?? undefined,
+        customStickers: customStickers || undefined,
+      }, { preview: opts.preview });
+    }
+    if (rawYear == null) return null;
     if (!templateId || !isYearTemplate(templateId)) return null;
     const { yearReviewTimezone, parseReviewYear } = await import("./routes-year-in-review");
     const userId = req.user!.userId;
@@ -19402,18 +19432,116 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
     }, { preview: opts.preview });
   }
 
-  app.get("/api/share/templates", async (req: Request, res: Response) => {
+  app.get("/api/share/templates", optionalAuthMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { listShareTemplates, yearTemplates, STICKER_WIDGETS } = await import("./share-image-service");
+      const { listShareTemplates, shareTemplatesForRun, yearTemplates, badgeShowcaseTemplates, STICKER_WIDGETS } = await import("./share-image-service");
+      // ?badges=1 : the share editor opened from the trophy cabinet, with no run.
+      if (req.query.badges === "1" || req.query.badges === "true") {
+        return res.json({ templates: badgeShowcaseTemplates(), stickers: [] });
+      }
       // ?year= : the share editor opened from My Data → Your year, with no run (routes-year-in-review.ts).
       const year = Number(req.query.year);
       if (Number.isInteger(year) && year >= 2005 && year <= new Date().getUTCFullYear() + 1) {
         return res.json({ templates: yearTemplates(year), stickers: [] });
       }
+      // ?runId= (signed in, own run): templates for that run, e.g. Session Ring first for a run with reps.
+      const runId = typeof req.query.runId === "string" ? req.query.runId : null;
+      if (runId && req.user) {
+        const run = await storage.getRun(runId).catch(() => null);
+        if (run && run.userId === req.user.userId) {
+          return res.json({ templates: shareTemplatesForRun(buildShareRunData(run)), stickers: STICKER_WIDGETS });
+        }
+      }
       res.json({ templates: listShareTemplates(), stickers: STICKER_WIDGETS });
     } catch (error: any) {
       console.error("Get templates error:", error);
       res.status(500).json({ error: "Failed to get templates" });
+    }
+  });
+
+  // Share videos (server/share-video.ts): the "Video" choice for animated templates. POST takes the
+  // same body as /api/share/generate (a run, or a year from My Data) and answers
+  // {status: ready | rendering | failed, videoId}, waiting up to 20 s; the apps repeat it every few
+  // seconds until ready, then GET /api/share/video/:videoId. Finished videos are kept, so a second
+  // share is instant.
+  async function shareVideoInput(req: AuthenticatedRequest) {
+    const b = req.body || {};
+    const { VIDEO_TEMPLATE_IDS, isYearTemplate, isBadgeShowcaseTemplate, hasSessionReps } = await import("./share-image-service");
+    const templateId = String(b.templateId || "");
+    if (!VIDEO_TEMPLATE_IDS.has(templateId)) return { error: 400, message: "This design has no video" } as const;
+    const aspectRatio = (["9:16", "4:5", "1:1"].includes(b.aspectRatio) ? b.aspectRatio : "9:16") as "9:16" | "4:5" | "1:1";
+    const userId = req.user!.userId;
+    const extras = {
+      backgroundColor: typeof b.backgroundColor === "string" ? b.backgroundColor : undefined,
+      customBackground: typeof b.customBackground === "string" && b.customBackground ? b.customBackground : undefined,
+      backgroundOpacity: typeof b.backgroundOpacity === "number" ? b.backgroundOpacity : undefined,
+      backgroundBlur: typeof b.backgroundBlur === "number" ? b.backgroundBlur : undefined,
+      ringLayout: templateId === "stats-grid" && b.ringLayout && typeof b.ringLayout === "object" ? b.ringLayout : undefined,
+    };
+    const user = await storage.getUser(userId);
+    if (!b.runId && b.badges && isBadgeShowcaseTemplate(templateId)) {
+      const { loadBadgeShowcase } = await import("./routes-badges");
+      return { input: { ownerId: userId, label: "badges", request: {
+        templateId, aspectRatio, stickers: [], userName: user?.name || undefined, ...extras,
+        runData: { distance: 0, duration: 0, badgeShowcase: await loadBadgeShowcase(userId, user?.timezone || undefined) } as any,
+      } } };
+    }
+    if (!b.runId) {
+      // My Data → Your year: a year card with no run.
+      if (!isYearTemplate(templateId) || b.year == null) return { error: 400, message: "runId or year is required" } as const;
+      const { yearReviewTimezone, parseReviewYear } = await import("./routes-year-in-review");
+      const timezone = await yearReviewTimezone(userId);
+      const year = parseReviewYear(b.year, timezone);
+      if (year == null) return { error: 400, message: "Invalid year" } as const;
+      const { loadYearInReview } = await import("./year-in-review");
+      return { input: { ownerId: userId, label: `year-${year}`, request: {
+        templateId, aspectRatio, stickers: [], userName: user?.name || undefined, ...extras,
+        runData: { distance: 0, duration: 0, timezone, year: await loadYearInReview(userId, year, timezone) } as any,
+      } } };
+    }
+    const runId = String(b.runId);
+    const run = await storage.getRun(runId);
+    if (!run) return { error: 404, message: "Run not found" } as const;
+    if (run.userId !== userId) return { error: 403, message: "You can only share your own runs" } as const;
+    const notifPrefs = await storage.getNotificationPreferences(userId);
+    const timezone = notifPrefs?.coachingPlanReminderTimezone || user?.timezone || "UTC";
+    const runData = { ...buildShareRunData(run, timezone), year: await shareYearIfUsed(userId, templateId, run, user?.timezone || timezone) };
+    if ((templateId === "session-ring" || templateId === "hill-repeats") && !hasSessionReps(runData)) {
+      return { error: 422, message: "This run has no reps to animate" } as const;
+    }
+    return { input: { ownerId: userId, label: runId, request: { templateId, aspectRatio, stickers: [], userName: user?.name || undefined, ...extras, runData } } };
+  }
+
+  app.post("/api/share/video", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const got = await shareVideoInput(req);
+      if ("error" in got) return res.status(got.error as number).json({ status: "failed", error: got.message });
+      const { startShareVideo, waitForShareVideo } = await import("./share-video");
+      const started = startShareVideo(got.input);
+      if (started.status === "failed") return res.status(500).json({ status: "failed", error: "Couldn't make the video. Try again." });
+      if (started.status === "ready") return res.json({ status: "ready", videoId: started.key });
+      const ready = await waitForShareVideo(started.key, 20_000);
+      res.json(ready ? { status: "ready", videoId: started.key } : { status: "rendering", videoId: started.key, retryAfterSeconds: 3 });
+    } catch (error: any) {
+      console.error("Share video error:", error);
+      res.status(500).json({ status: "failed", error: "Couldn't make the video. Try again." });
+    }
+  });
+
+  app.get("/api/share/video/:videoId", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { shareVideoFileFor } = await import("./share-video");
+      const file = shareVideoFileFor(String(req.params.videoId), req.user!.userId);
+      if (!file) return res.status(404).json({ error: "Video not ready", status: "rendering" });
+      res.set({
+        "Content-Type": "video/mp4",
+        "Content-Disposition": `inline; filename="ai-run-coach-${String(req.params.videoId).slice(0, 8)}.mp4"`,
+        "Cache-Control": "private, max-age=3600",
+      });
+      res.sendFile(file);
+    } catch (error: any) {
+      console.error("Share video download error:", error);
+      res.status(500).json({ error: "Failed to send video" });
     }
   });
 
@@ -19425,7 +19553,7 @@ Include ${plan[0].daysPerWeek} workouts per week.`;
         res.set({
           "Content-Type": "image/png",
           "Content-Length": yearImage.length.toString(),
-          "Content-Disposition": `inline; filename="ai-run-coach-year-${req.body.year}.png"`,
+          "Content-Disposition": `inline; filename="ai-run-coach-${req.body.badges ? "badges" : `year-${req.body.year}`}.png"`,
           "Cache-Control": "private, max-age=600",
         });
         return res.send(yearImage);
